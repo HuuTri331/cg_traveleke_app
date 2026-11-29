@@ -2,13 +2,26 @@
 import Header from '@/components/common/HeaderCommon';
 import Footer from '@/components/common/FooterCommon';
 
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
-  useEffect,
-  useState,
-} from 'react';
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Eye,
+  FileText,
+  MessageSquare,
+  Sparkles,
+  Star,
+  XCircle,
+} from 'lucide-react';
+import { useToast } from '@/components/ui/Toast';
 
 import {
   bookingApi,
+  AdminBookingDetail,
   BookingHistory as BookingHistoryType,
 } from '@/services/api/booking.api';
 import { bookingPresenceApi } from '@/services/api/booking-presence.api';
@@ -42,8 +55,27 @@ const getImageUrl = (
   return `${BACKEND_URL}${url}`;
 };
 
+function getApiErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybeAxios = err as {
+      response?: { data?: { message?: string | string[] } };
+      message?: string;
+    };
+    const msg = maybeAxios.response?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (typeof maybeAxios.message === 'string' && maybeAxios.message.trim()) {
+      return maybeAxios.message;
+    }
+  }
+  return fallback;
+}
+
 export default function BookingHistory() {
-  const { customer } = useCustomerAuth();
+  const router = useRouter();
+  const toast = useToast();
+  const { customer, isCustomerAuthenticated, isCustomerLoading } = useCustomerAuth();
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [
     bookings,
     setBookings,
@@ -90,6 +122,31 @@ export default function BookingHistory() {
 
   // Đợt 5: Modal đánh giá nhân viên phục vụ theo từng giai đoạn (1-5 sao)
   const [ratingModalBooking, setRatingModalBooking] = useState<BookingHistoryType | null>(null);
+
+  // Modal xem chi tiết đơn đặt phòng khi click vào Mã đơn hàng
+  const [detailModal, setDetailModal] = useState<{
+    isOpen: boolean;
+    loading: boolean;
+    detail: AdminBookingDetail | null;
+  }>({
+    isOpen: false,
+    loading: false,
+    detail: null,
+  });
+
+  const handleOpenBookingDetail = async (bookingId: string) => {
+    setDetailModal({ isOpen: true, loading: true, detail: null });
+    try {
+      const res = await bookingApi.getOne(bookingId);
+      setDetailModal({ isOpen: true, loading: false, detail: res.data });
+    } catch (err: unknown) {
+      toast.error(
+        'Không thể mở chi tiết đơn hàng',
+        getApiErrorMessage(err, 'Không thể tải thông tin chi tiết đơn đặt phòng.'),
+      );
+      setDetailModal({ isOpen: false, loading: false, detail: null });
+    }
+  };
 
   // Đợt 4: Modal liên hệ khách sạn / gửi yêu cầu hỗ trợ gắn với booking
   const [supportModal, setSupportModal] = useState<{
@@ -148,13 +205,25 @@ export default function BookingHistory() {
         body: '',
         sending: false,
       }));
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Không thể gửi tin nhắn hỗ trợ.');
+    } catch (err: unknown) {
+      toast.error('Không thể gửi tin nhắn', getApiErrorMessage(err, 'Không thể gửi tin nhắn hỗ trợ.'));
       setSupportModal((prev) => ({ ...prev, sending: false }));
     }
   };
 
   useEffect(() => {
+    if (!isCustomerLoading && !isCustomerAuthenticated) {
+      router.replace('/customer-login?redirect=%2Fbooking-history');
+    }
+  }, [isCustomerLoading, isCustomerAuthenticated, router]);
+
+  useEffect(() => {
+    const tick = setInterval(() => setNowMs(Date.now()), 5000);
+    return () => clearInterval(tick);
+  }, []);
+
+  useEffect(() => {
+    if (isCustomerLoading || !isCustomerAuthenticated) return;
     const fetchBookings = async () => {
       try {
         setLoading(true);
@@ -172,7 +241,7 @@ export default function BookingHistory() {
     };
 
     fetchBookings();
-  }, [customer?.id]);
+  }, [customer?.id, isCustomerLoading, isCustomerAuthenticated]);
 
   // Lắng nghe sự kiện Realtime cập nhật trạng thái đơn đặt phòng tức thì
   useEffect(() => {
@@ -210,7 +279,12 @@ export default function BookingHistory() {
             return {
               ...item,
               paymentStatus: payload.status,
-              status: payload.status === 'PAID' ? 'PENDING' : item.status,
+              status:
+                payload.status === 'PAID'
+                  ? 'PENDING'
+                  : payload.status === 'FAILED'
+                  ? 'PAYMENT_FAILED'
+                  : item.status,
             };
           }
           return item;
@@ -218,28 +292,71 @@ export default function BookingHistory() {
       );
     };
 
+    const handlePaymentExpired = (payload: { bookingId: string; bookingCode: string }) => {
+      setBookings((prev) =>
+        prev.map((item) => {
+          if (
+            (item.bookingCode && item.bookingCode === payload.bookingCode) ||
+            String(item.id) === String(payload.bookingId)
+          ) {
+            return {
+              ...item,
+              status: 'PAYMENT_EXPIRED',
+              paymentStatus: 'EXPIRED',
+            };
+          }
+          return item;
+        }),
+      );
+    };
+
+    const handleCheckoutReminder = (payload: {
+      bookingId: string;
+      bookingCode: string;
+      hotelName?: string;
+      checkOutAt?: string;
+    }) => {
+      toast.info(
+        `Sắp tới giờ trả phòng (${payload.bookingCode})`,
+        `Kỳ lưu trú tại ${payload.hotelName || 'khách sạn'} sắp kết thúc${
+          payload.checkOutAt ? ` lúc ${formatDate(payload.checkOutAt)}` : ''
+        }. Vui lòng chuẩn bị hành lý để quầy lễ tân hỗ trợ thủ tục trả phòng.`,
+      );
+    };
+
     socket.on(REALTIME_EVENTS.BOOKING_STATUS_CHANGED, handleStatusChanged);
     socket.on('payment.status_changed', handlePaymentChanged);
+    socket.on('booking.payment_expired', handlePaymentExpired);
+    socket.on('booking.checkout_reminder', handleCheckoutReminder);
 
     return () => {
       socket.off(REALTIME_EVENTS.BOOKING_STATUS_CHANGED, handleStatusChanged);
       socket.off('payment.status_changed', handlePaymentChanged);
+      socket.off('booking.payment_expired', handlePaymentExpired);
+      socket.off('booking.checkout_reminder', handleCheckoutReminder);
     };
-  }, [customer?.id]);
+  }, [customer?.id, toast]);
 
   const handleRetryPayment = async (bookingId: string) => {
     setRetryingId(bookingId);
     try {
-      const res = await bookingApi.retryPayment(bookingId);
+      const res = (await bookingApi.retryPayment(bookingId)) as {
+        paymentUrl?: string;
+        data?: { paymentUrl?: string };
+      };
       const paymentUrl = res.paymentUrl || res.data?.paymentUrl;
       if (paymentUrl) {
         window.location.assign(paymentUrl);
       } else {
-        alert('Không nhận được liên kết thanh toán mới.');
+        toast.error('Không nhận được liên kết thanh toán mới.');
       }
-    } catch (err: any) {
-      const msg = err.response?.data?.message || err.message;
-      alert(msg || 'Không thể tạo phiên thanh toán mới.');
+    } catch (err: unknown) {
+      const msg = getApiErrorMessage(err, 'Không thể tạo phiên thanh toán mới.');
+      toast.error('Chưa thể mở thanh toán', msg);
+      bookingApi
+        .getHistory()
+        .then((data) => setBookings(Array.isArray(data) ? data : []))
+        .catch(() => {});
     } finally {
       setRetryingId(null);
     }
@@ -247,7 +364,7 @@ export default function BookingHistory() {
 
   const handleOpenCancelModal = (booking: BookingHistoryType) => {
     if (new Date() >= new Date(booking.checkInAt)) {
-      alert('Đơn đã đến hoặc qua giờ nhận phòng nên không thể yêu cầu hủy/hoàn.');
+      toast.warning('Đã qua hạn yêu cầu hủy', 'Đơn đã đến hoặc qua giờ nhận phòng nên không thể yêu cầu hủy/hoàn.');
       return;
     }
     setCancelModal({
@@ -266,18 +383,17 @@ export default function BookingHistory() {
         bookingId: cancelModal.booking.id,
         reason: cancelModal.reason.trim(),
       });
-      alert('Đã gửi yêu cầu hủy và hoàn tiền thành công. Quản lý khách sạn sẽ xét duyệt.');
+      toast.success('Đã gửi yêu cầu hủy', 'Quản lý khách sạn sẽ xét duyệt yêu cầu hoàn tiền của bạn.');
       setCancelModal({
         isOpen: false,
         booking: null,
         reason: '',
         submitting: false,
       });
-      // Refresh
       const data = await bookingApi.getHistory();
       setBookings(Array.isArray(data) ? data : []);
-    } catch (err: any) {
-      alert(err.response?.data?.message || err.message || 'Không thể gửi yêu cầu hủy đơn.');
+    } catch (err: unknown) {
+      toast.error('Không thể gửi yêu cầu hủy', getApiErrorMessage(err, 'Không thể gửi yêu cầu hủy đơn.'));
       setCancelModal((prev) => ({ ...prev, submitting: false }));
     }
   };
@@ -290,7 +406,7 @@ export default function BookingHistory() {
         expectedArrivalAt: new Date(lateNoticeModal.expectedArrivalAt).toISOString(),
         note: lateNoticeModal.note.trim() || undefined,
       });
-      alert('Đã gửi thông báo dự kiến đến muộn tới lễ tân khách sạn thành công!');
+      toast.success('Đã gửi thông báo đến muộn', 'Quầy lễ tân khách sạn đã ghi nhận giờ dự kiến nhận phòng của bạn.');
       setLateNoticeModal({
         isOpen: false,
         booking: null,
@@ -300,57 +416,130 @@ export default function BookingHistory() {
       });
       const data = await bookingApi.getHistory();
       setBookings(Array.isArray(data) ? data : []);
-    } catch (err: any) {
-      alert(err.response?.data?.message || err.message || 'Không thể gửi thông báo.');
+    } catch (err: unknown) {
+      toast.error('Không thể gửi thông báo', getApiErrorMessage(err, 'Không thể gửi thông báo.'));
       setLateNoticeModal((prev) => ({ ...prev, submitting: false }));
     }
   };
 
-  if (loading) {
+  if (isCustomerLoading || !isCustomerAuthenticated || loading) {
     return (
-      <div className="luxury-site py-20 text-center font-semibold text-[#1E4752]">
-        Đang tải lịch sử đặt phòng...
+      <div className="luxury-site min-h-dvh bg-white text-[#1E4752] flex flex-col">
+        <Header />
+        <section className="flex-1 mx-auto w-full max-w-6xl px-4 py-10 space-y-5">
+          <div className="space-y-2">
+            <div className="h-4 w-36 rounded lux-shimmer" />
+            <div className="h-9 w-64 rounded-lg lux-shimmer" />
+          </div>
+          {[0, 1].map((i) => (
+            <div key={i} className="rounded-2xl border border-[#1E4752]/10 bg-white p-6 grid md:grid-cols-[260px_1fr] gap-6">
+              <div className="h-52 rounded-xl lux-shimmer" />
+              <div className="space-y-3 py-2">
+                <div className="h-5 w-48 rounded lux-shimmer" />
+                <div className="h-6 w-2/3 rounded lux-shimmer" />
+                <div className="h-16 w-full rounded-xl lux-shimmer" />
+              </div>
+            </div>
+          ))}
+        </section>
+        <Footer />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="luxury-site py-20 text-center font-semibold text-[#1E4752]">
-        {error}
+      <div className="luxury-site min-h-dvh bg-white text-[#1E4752] flex flex-col">
+        <Header />
+        <section className="flex-1 mx-auto w-full max-w-xl px-4 py-16 flex items-center justify-center">
+          <div className="w-full rounded-2xl border border-[#1E4752]/15 bg-[#E8A700]/12 p-8 text-center space-y-3">
+            <p className="text-sm font-bold text-[#1E4752]">{error}</p>
+            <Link
+              href="/hotels_home"
+              className="inline-flex items-center justify-center rounded-xl bg-[#1E4752] px-5 py-2.5 text-xs font-semibold text-white"
+            >
+              Khám phá khách sạn
+            </Link>
+          </div>
+        </section>
+        <Footer />
       </div>
     );
   }
 
   return (
-    <main className="luxury-site min-h-screen bg-white text-[#1E4752]">
-      <div className="sticky top-0 z-50 w-full bg-white border-b border-[#1E4752]/10">
-        <Header />
-      </div>
-      <section className="mx-auto max-w-6xl px-4 py-10 lux-fade-up">
-        <div className="mb-8">
-          <span className="inline-block rounded-full bg-[#E8A700]/20 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#1E4752] mb-2">
+    <div className="luxury-site min-h-dvh bg-white text-[#1E4752] flex flex-col">
+      <Header />
+      <section className="flex-1 mx-auto w-full max-w-6xl px-4 py-10">
+        <div className="mb-8 border-b border-[#1E4752]/10 pb-6">
+          <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E4752]/75 mb-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
             Hành trình của bạn
           </span>
-          <h1 className="font-display text-3xl font-bold text-[#1E4752]">
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E4752] tracking-tight">
             Lịch sử đặt phòng
           </h1>
 
-          <p className="mt-2 text-sm text-[#1E4752]/75">
-            Xem lại những phòng bạn
-            đã đặt và quản lý kỳ lưu trú.
+          <p className="mt-1.5 text-sm text-[#1E4752]/75">
+            Theo dõi trạng thái thanh toán, lễ tân phụ trách và quản lý kỳ lưu trú của bạn.
           </p>
         </div>
 
         {bookings.length === 0 ? (
-          <div className="rounded-3xl border border-[#1E4752]/15 bg-white p-10 text-center text-[#1E4752]/75 shadow-xs">
-            Bạn chưa có lịch sử đặt
-            phòng.
+          <div className="rounded-2xl border border-[#1E4752]/12 bg-white p-12 text-center space-y-4 shadow-2xs">
+            <div className="w-14 h-14 rounded-2xl bg-[#1E4752]/[0.05] text-[#1E4752] flex items-center justify-center mx-auto">
+              <Building2 className="w-7 h-7 opacity-60" />
+            </div>
+            <p className="text-sm font-bold text-[#1E4752]">
+              Bạn chưa có lịch sử đặt phòng
+            </p>
+            <Link
+              href="/hotels_home"
+              className="inline-flex items-center justify-center rounded-xl bg-[#E8A700] hover:bg-[#d99b00] px-5 py-2.5 text-xs sm:text-sm font-bold text-[#1E4752] transition"
+            >
+              Khám phá khách sạn ngay
+            </Link>
           </div>
         ) : (
           <div className="space-y-6">
             {bookings.map(
-              (booking) => (
+              (booking) => {
+                const isPaidOrder =
+                  booking.paymentStatus === 'PAID' ||
+                  ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW', 'CLOSED_NO_SHOW'].includes(
+                    booking.status,
+                  );
+                const cutoffMs = booking.gatewayExpireAt
+                  ? new Date(booking.gatewayExpireAt).getTime()
+                  : booking.holdExpiresAt
+                    ? new Date(booking.holdExpiresAt).getTime()
+                    : null;
+                const isFailedOrder =
+                  !isPaidOrder &&
+                  (booking.status === 'PAYMENT_FAILED' || booking.paymentStatus === 'FAILED');
+                const isExpiredOrder =
+                  !isPaidOrder &&
+                  !isFailedOrder &&
+                  (booking.status === 'PAYMENT_EXPIRED' ||
+                    booking.paymentStatus === 'EXPIRED' ||
+                    (booking.status === 'PAYMENT_PENDING' && cutoffMs !== null && cutoffMs <= nowMs));
+                const isActiveUnpaidOrder =
+                  !isPaidOrder &&
+                  !isExpiredOrder &&
+                  !isFailedOrder &&
+                  (booking.status === 'PAYMENT_PENDING' || booking.paymentStatus === 'PENDING');
+                const canReopenUnpaidOrder =
+                  (isExpiredOrder || isFailedOrder) &&
+                  booking.status !== 'CANCELLED' &&
+                  booking.status !== 'REJECTED' &&
+                  new Date(booking.checkOutAt).getTime() > nowMs;
+                const effectiveDisplayStatus = isFailedOrder
+                  ? 'PAYMENT_FAILED'
+                  : isExpiredOrder
+                  ? 'PAYMENT_EXPIRED'
+                  : booking.status;
+
+                return (
                 <div
                   key={booking.id}
                   className="lux-card-hover overflow-hidden rounded-3xl border border-[#1E4752]/15 bg-white shadow-xs"
@@ -377,19 +566,23 @@ export default function BookingHistory() {
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
                           <p className="text-xs font-bold uppercase tracking-wider text-[#1E4752]/65">
-                            Mã đặt phòng
+                            Mã đặt phòng (Nhấn để xem chi tiết)
                           </p>
 
-                          <h2 className="mt-0.5 text-xl font-black text-[#1E4752] font-mono tabular-nums">
-                            {
-                              booking.bookingCode
-                            }
-                          </h2>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenBookingDetail(booking.id)}
+                            title="Nhấn vào mã đơn để xem chi tiết hóa đơn & dịch vụ"
+                            className="mt-0.5 inline-flex items-center gap-2 text-xl font-black text-[#1E4752] hover:text-[#E8A700] underline decoration-[#1E4752]/30 hover:decoration-[#E8A700] underline-offset-4 font-mono tabular-nums transition cursor-pointer"
+                          >
+                            <span>{booking.bookingCode}</span>
+                            <Eye className="w-4 h-4 shrink-0 opacity-75" />
+                          </button>
                         </div>
 
                         <BookingStatus
                           status={
-                            booking.status
+                            effectiveDisplayStatus
                           }
                         />
                       </div>
@@ -498,10 +691,11 @@ export default function BookingHistory() {
                           <div className="mt-4 rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/4 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="space-y-1">
                               <h4 className="font-bold text-[#1E4752] text-xs flex items-center gap-1.5">
-                                <span>⏰</span> Kế hoạch nhận phòng
+                                <Clock className="w-3.5 h-3.5 text-[#1E4752]" />
+                                <span>Kế hoạch nhận phòng</span>
                               </h4>
                               {booking.lateArrivalExpectedAt ? (
-                                <p className="text-xs text-[#1E4752]/80">
+                                <p className="text-xs text-[#1E4752]/80 tabular-nums">
                                   Bạn đã báo dự kiến đến lúc: <strong>{formatDate(booking.lateArrivalExpectedAt)}</strong>
                                   {booking.lateArrivalNote ? ` ("${booking.lateArrivalNote}")` : ''}.
                                 </p>
@@ -512,6 +706,7 @@ export default function BookingHistory() {
                               )}
                             </div>
                             <button
+                              type="button"
                               onClick={() => {
                                 setLateNoticeModal({
                                   isOpen: true,
@@ -521,7 +716,7 @@ export default function BookingHistory() {
                                   submitting: false,
                                 });
                               }}
-                              className="lux-press shrink-0 px-3.5 py-2 text-xs font-extrabold rounded-xl bg-[#1E4752] hover:bg-[#1E4752]/90 text-white shadow-xs transition cursor-pointer"
+                              className="shrink-0 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white shadow-2xs transition cursor-pointer"
                             >
                               {booking.lateArrivalExpectedAt ? 'Cập nhật giờ đến' : 'Báo dự kiến đến muộn'}
                             </button>
@@ -533,20 +728,25 @@ export default function BookingHistory() {
                           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                             <div className="space-y-1">
                               <h4 className="font-bold text-[#1E4752] text-sm flex items-center gap-1.5">
-                                <span>🏨</span> Khách sạn đang tiếp tục giữ phòng cho bạn
+                                <Building2 className="w-4 h-4 text-[#1E4752]" />
+                                <span>Khách sạn đang tiếp tục giữ phòng cho bạn</span>
                               </h4>
-                              <p className="text-xs text-[#1E4752]/80 leading-relaxed">
+                              <p className="text-xs text-[#1E4752]/80 leading-relaxed tabular-nums">
                                 Đơn đặt phòng của bạn đã thanh toán và được bảo đảm suất phòng cho đến hạn trả phòng (<strong>{formatDate(booking.checkOutAt)}</strong>). Khi đến khách sạn, bạn chỉ cần xuất trình mã <strong>{booking.bookingCode}</strong> tại quầy lễ tân để làm thủ tục nhận phòng.
                               </p>
                               {booking.lateArrivalExpectedAt && (
-                                <p className="mt-2 text-xs text-[#1E4752] bg-white/80 rounded-md p-2 border border-[#E8A700]/40">
-                                  ⏰ Bạn đã thông báo dự kiến đến lúc: <strong>{formatDate(booking.lateArrivalExpectedAt)}</strong>
-                                  {booking.lateArrivalNote ? ` ("${booking.lateArrivalNote}")` : ''}
+                                <p className="mt-2 text-xs text-[#1E4752] bg-white/80 rounded-md p-2 border border-[#E8A700]/40 flex items-center gap-1.5 tabular-nums">
+                                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    Bạn đã thông báo dự kiến đến lúc: <strong>{formatDate(booking.lateArrivalExpectedAt)}</strong>
+                                    {booking.lateArrivalNote ? ` ("${booking.lateArrivalNote}")` : ''}
+                                  </span>
                                 </p>
                               )}
                             </div>
                             {new Date() < new Date(booking.checkOutAt) && (
                               <button
+                                type="button"
                                 onClick={() => {
                                   setLateNoticeModal({
                                     isOpen: true,
@@ -556,7 +756,7 @@ export default function BookingHistory() {
                                     submitting: false,
                                   });
                                 }}
-                                className="lux-press shrink-0 px-3.5 py-2 text-xs font-extrabold rounded-xl bg-[#E8A700] hover:bg-[#E8A700]/90 text-[#1E4752] shadow-xs transition cursor-pointer"
+                                className="shrink-0 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#E8A700] hover:bg-[#d99b00] text-[#1E4752] shadow-2xs transition cursor-pointer"
                               >
                                 {booking.lateArrivalExpectedAt ? 'Cập nhật giờ đến' : 'Báo dự kiến đến muộn'}
                               </button>
@@ -572,34 +772,84 @@ export default function BookingHistory() {
                       )}
 
                       {booking.status === 'CHECKED_IN' && booking.actualCheckInAt && (
-                        <div className="mt-4 rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/6 p-3 text-xs text-[#1E4752] flex items-center gap-2">
-                          <span className="text-[#E8A700] font-bold">✓</span>
+                        <div className="mt-4 rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/6 p-3 text-xs text-[#1E4752] flex items-center gap-2 tabular-nums">
+                          <CheckCircle2 className="w-4 h-4 text-[#1E4752] shrink-0" />
                           <span>Đã nhận phòng thực tế lúc: <strong>{formatDate(booking.actualCheckInAt)}</strong></span>
                         </div>
                       )}
 
                       <div className="mt-6 border-t border-[#1E4752]/10 pt-5 space-y-4">
-                        {booking.paymentStatus === 'PAID' && (
+                        {isPaidOrder && !booking.actualCheckInAt && booking.status !== 'CANCELLED' && booking.status !== 'CLOSED_NO_SHOW' && (
+                          <div className="rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/4 p-3.5 text-xs text-[#1E4752] leading-relaxed">
+                            <strong className="font-bold text-[#1E4752] flex items-center gap-1.5 mb-0.5">
+                              <CheckCircle2 className="w-4 h-4 text-[#1E4752] shrink-0" />
+                              <span>Đơn hàng đã hoàn tất thanh toán — Đã khóa thanh toán lặp lại</span>
+                            </strong>
+                            <span className="tabular-nums">
+                              Bộ phận Lễ tân khách sạn đang phân công nhân viên phục vụ hỗ trợ thủ tục{' '}
+                              <strong>Check-in / Check-out và nhận phòng</strong> cho quý khách khi tới ngày bắt đầu nhận phòng ({formatDate(booking.checkInAt)}).
+                            </span>
+                          </div>
+                        )}
+
+                        {isExpiredOrder && (
+                          <div className="rounded-xl border border-[#E8A700]/45 bg-[#E8A700]/12 p-3.5 text-xs text-[#1E4752] leading-relaxed">
+                            <strong className="font-bold text-[#1E4752] flex items-center gap-1.5 mb-0.5">
+                              <AlertTriangle className="w-4 h-4 text-[#1E4752] shrink-0" />
+                              <span>Đơn hàng đã quá thời hạn thanh toán 20 phút</span>
+                            </strong>
+                            <span>
+                              {canReopenUnpaidOrder
+                                ? 'Phiên giữ chỗ 20 phút trước đó đã hết hạn. Bạn có thể bấm nút "Thanh toán lại" bên dưới để mở lại lượt thanh toán mới cho chính đơn hàng này.'
+                                : 'Đơn đặt phòng này đã quá thời điểm lưu trú nên không thể mở lại thanh toán. Vui lòng tạo đơn đặt phòng mới.'}
+                            </span>
+                          </div>
+                        )}
+
+                        {isFailedOrder && (
+                          <div className="rounded-xl border border-[#E8A700]/55 bg-[#E8A700]/15 p-3.5 text-xs text-[#1E4752] leading-relaxed">
+                            <strong className="font-bold text-[#1E4752] flex items-center gap-1.5 mb-0.5">
+                              <XCircle className="w-4 h-4 text-[#1E4752] shrink-0" />
+                              <span>Giao dịch thanh toán thất bại</span>
+                            </strong>
+                            <span>
+                              {canReopenUnpaidOrder
+                                ? 'Quá trình chuyển tiền thanh toán trước đó chưa thành công hoặc bị gián đoạn. Bạn có thể bấm "Thanh toán lại" bên dưới để thực hiện thanh toán lại cho đơn hàng này.'
+                                : 'Đơn đặt phòng này đã quá thời điểm lưu trú nên không thể thanh toán lại.'}
+                            </span>
+                          </div>
+                        )}
+
+                        {isPaidOrder && (
                           <BookingBenefitPanel bookingId={booking.id} mode="CUSTOMER" />
                         )}
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <div className="flex items-center gap-2">
                             <span className="text-[#1E4752]/75 text-sm font-semibold">Thanh toán:</span>
-                            {booking.paymentStatus === 'PAID' ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#1E4752] px-3 py-1 text-xs font-extrabold text-white">
-                                <span className="text-[#E8A700]">✓</span> Đã thanh toán {booking.vnpTransactionNo ? `(#${booking.vnpTransactionNo})` : ''}
+                            {isPaidOrder ? (
+                              <span className="tabular-nums inline-flex items-center gap-1.5 rounded-full bg-[#1E4752] px-3 py-1 text-xs font-bold text-white">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[#E8A700]" />
+                                <span>Đã thanh toán {booking.vnpTransactionNo ? `(#${booking.vnpTransactionNo})` : ''}</span>
                               </span>
-                            ) : booking.status === 'PAYMENT_PENDING' || booking.paymentStatus === 'PENDING' ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#E8A700]/20 px-3 py-1 text-xs font-extrabold text-[#1E4752]">
-                                ⏳ Chờ thanh toán (15 phút)
+                            ) : isActiveUnpaidOrder ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8A700]/20 px-3 py-1 text-xs font-bold text-[#1E4752]">
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>Chờ hoàn tất thanh toán (20 phút)</span>
                               </span>
-                            ) : booking.status === 'PAYMENT_EXPIRED' || booking.paymentStatus === 'EXPIRED' ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#1E4752]/12 px-3 py-1 text-xs font-bold text-[#1E4752]">
-                                ✕ Hết hạn thanh toán
+                            ) : isFailedOrder ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8A700]/25 px-3 py-1 text-xs font-bold text-[#1E4752]">
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Thanh toán thất bại</span>
+                              </span>
+                            ) : isExpiredOrder ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4752]/12 px-3 py-1 text-xs font-bold text-[#1E4752]">
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Hết hạn thanh toán (20 phút)</span>
                               </span>
                             ) : booking.status === 'PAYMENT_REVIEW' ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#E8A700]/25 px-3 py-1 text-xs font-extrabold text-[#1E4752]">
-                                ⚠ Cần đối soát / Hoàn tiền
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8A700]/25 px-3 py-1 text-xs font-bold text-[#1E4752]">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                <span>Cần đối soát / Hoàn tiền</span>
                               </span>
                             ) : (
                               <span className="text-xs text-[#1E4752]/65">Chưa ghi nhận</span>
@@ -607,38 +857,45 @@ export default function BookingHistory() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xl font-black text-[#1E4752] mr-2 tabular-nums">
-                              {Number(booking.estimatedTotal).toLocaleString('vi-VN')} <span className="text-[#E8A700]">₫</span>
+                            <span className="text-xl font-extrabold text-[#1E4752] mr-2 tabular-nums">
+                              {Number(booking.estimatedTotal).toLocaleString('vi-VN')} ₫
                             </span>
 
-                            {/* Đợt 4: Nút Liên hệ khách sạn / Yêu cầu hỗ trợ */}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenBookingDetail(booking.id)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border border-[#1E4752]/20 bg-white text-[#1E4752] hover:bg-[#1E4752]/5 transition cursor-pointer"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Chi tiết đơn</span>
+                            </button>
+
                             {booking.status !== 'CANCELLED' &&
                               booking.status !== 'REJECTED' &&
-                              booking.status !== 'PAYMENT_EXPIRED' && (
+                              !isExpiredOrder &&
+                              !isFailedOrder && (
                                 <button
                                   type="button"
                                   onClick={() => handleOpenSupportModal(booking)}
-                                  className="lux-press px-3.5 py-2 text-xs font-bold rounded-xl border border-[#1E4752]/20 bg-white text-[#1E4752] hover:bg-[#1E4752]/5 transition cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border border-[#1E4752]/20 bg-white text-[#1E4752] hover:bg-[#1E4752]/5 transition cursor-pointer"
                                 >
-                                  💬 Liên hệ / Hỗ trợ
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>Liên hệ / Hỗ trợ</span>
                                 </button>
                               )}
 
-                            {/* Đợt 5: Nút Đánh giá 1-5 sao nhân viên thực tế phục vụ */}
-                            {(booking.status === 'CONFIRMED' ||
-                              booking.status === 'CHECKED_IN' ||
-                              booking.status === 'COMPLETED' ||
-                              booking.paymentStatus === 'PAID') && (
+                            {isPaidOrder && (
                               <button
                                 type="button"
                                 onClick={() => setRatingModalBooking(booking)}
-                                className="lux-press px-3.5 py-2 text-xs font-extrabold rounded-xl border border-[#E8A700] bg-[#E8A700]/15 text-[#1E4752] hover:bg-[#E8A700]/25 transition cursor-pointer"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border border-[#E8A700] bg-[#E8A700]/15 text-[#1E4752] hover:bg-[#E8A700]/25 transition cursor-pointer"
                               >
-                                ★ Đánh giá nhân viên
+                                <Star className="w-3.5 h-3.5 fill-[#E8A700] text-[#E8A700]" />
+                                <span>Đánh giá nhân viên</span>
                               </button>
                             )}
 
-                            {booking.paymentStatus === 'PAID' &&
+                            {isPaidOrder &&
                               (booking.status === 'PENDING' || booking.status === 'CONFIRMED') && (
                                 <button
                                   onClick={() => handleOpenCancelModal(booking)}
@@ -658,20 +915,35 @@ export default function BookingHistory() {
                                 </button>
                               )}
 
-                            {(booking.status === 'PAYMENT_PENDING' ||
-                              booking.paymentStatus === 'PENDING' ||
-                              booking.status === 'PAYMENT_EXPIRED' ||
-                              booking.paymentStatus === 'EXPIRED') && (
+                            {/* TRƯỜNG HỢP 1: Khách thoát ra khi phiên thanh toán VẪN CÒN HẠN -> Cho quay về tiếp tục thanh toán */}
+                            {isActiveUnpaidOrder && (
+                              <>
+                                <Link
+                                  href={`/process-order?bookingId=${encodeURIComponent(booking.id)}`}
+                                  className="lux-press px-3.5 py-2 text-xs font-bold rounded-xl border border-[#1E4752]/25 bg-white text-[#1E4752] hover:bg-[#1E4752]/5 transition"
+                                >
+                                  Trang thanh toán đơn
+                                </Link>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRetryPayment(booking.id)}
+                                  disabled={retryingId === booking.id}
+                                  className="lux-press px-4 py-2 bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] disabled:opacity-50 text-white text-sm font-extrabold rounded-xl shadow-xs transition cursor-pointer"
+                                >
+                                  {retryingId === booking.id ? 'Đang mở cổng...' : 'Tiếp tục thanh toán'}
+                                </button>
+                              </>
+                            )}
+
+                            {/* TRƯỜNG HỢP 2: Quá thời hạn thanh toán 20 phút HOẶC Thanh toán thất bại -> Hiển thị nút "Thanh toán lại" mở lượt mới */}
+                            {canReopenUnpaidOrder && (
                               <button
+                                type="button"
                                 onClick={() => handleRetryPayment(booking.id)}
                                 disabled={retryingId === booking.id}
                                 className="lux-press px-4 py-2 bg-[#E8A700] hover:bg-[#E8A700]/90 disabled:opacity-50 text-[#1E4752] text-sm font-extrabold rounded-xl shadow-xs transition cursor-pointer"
                               >
-                                {retryingId === booking.id
-                                  ? 'Đang xử lý...'
-                                  : booking.status === 'PAYMENT_EXPIRED' || booking.paymentStatus === 'EXPIRED'
-                                  ? 'Thanh toán lại'
-                                  : 'Thanh toán ngay'}
+                                {retryingId === booking.id ? 'Đang mở lượt mới...' : 'Thanh toán lại'}
                               </button>
                             )}
                           </div>
@@ -680,7 +952,8 @@ export default function BookingHistory() {
                     </div>
                   </div>
                 </div>
-              ),
+                );
+              },
             )}
           </div>
         )}
@@ -741,7 +1014,8 @@ export default function BookingHistory() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E4752]/55 p-4 backdrop-blur-xs">
           <div className="lux-scale-in w-full max-w-md rounded-3xl border border-[#1E4752]/15 bg-white p-6 shadow-xl">
             <h3 className="font-display text-lg font-bold text-[#1E4752] flex items-center gap-2">
-              <span>⏰</span> Báo Dự Kiến Đến Muộn
+              <Clock className="w-5 h-5 text-[#1E4752]" />
+              <span>Báo dự kiến đến muộn</span>
             </h3>
             <p className="mt-1 text-xs text-[#1E4752]/70">
               Mã đơn: <strong className="font-mono">{lateNoticeModal.booking?.bookingCode || lateNoticeModal.booking?.id}</strong>
@@ -834,8 +1108,9 @@ export default function BookingHistory() {
           <div className="lux-scale-in w-full max-w-lg rounded-3xl border border-[#1E4752]/15 bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-[#1E4752]/10 pb-3">
               <div>
-                <h3 className="font-display text-base font-bold text-[#1E4752]">
-                  💬 Liên Hệ Khách Sạn / Yêu Cầu Hỗ Trợ
+                <h3 className="font-display text-base font-bold text-[#1E4752] flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-[#1E4752]" />
+                  <span>Liên hệ khách sạn / Yêu cầu hỗ trợ</span>
                 </h3>
                 <p className="text-xs text-[#1E4752]/70 mt-0.5">
                   Đơn đặt phòng: <strong className="font-mono">{supportModal.booking.bookingCode || supportModal.booking.id}</strong> • {supportModal.booking.hotelName}
@@ -904,10 +1179,178 @@ export default function BookingHistory() {
         </div>
       )}
 
-      <div className="mt-16 bg-white border-t border-[#1E4752]/10">
-        <Footer />
-      </div>
-    </main>
+      {/* MODAL CHI TIẾT ĐƠN ĐẶT PHÒNG KHI CLICK MÃ ĐƠN HÀNG */}
+      {detailModal.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E4752]/55 p-4 backdrop-blur-xs">
+          <div className="lux-scale-in w-full max-w-2xl rounded-3xl border border-[#1E4752]/15 bg-white p-6 sm:p-7 shadow-xl max-h-[90vh] overflow-y-auto text-[#1E4752]">
+            <div className="flex items-start justify-between gap-4 border-b border-[#1E4752]/10 pb-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#1E4752]/65">
+                  Chi tiết hóa đơn & kỳ lưu trú
+                </p>
+                <h3 className="font-display text-xl font-bold text-[#1E4752] font-mono tabular-nums mt-0.5">
+                  {detailModal.detail?.bookingCode || 'Đang tải...'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailModal({ isOpen: false, loading: false, detail: null })}
+                className="lux-press rounded-xl border border-[#1E4752]/20 px-3.5 py-1.5 text-xs font-bold text-[#1E4752] hover:bg-[#1E4752]/5 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+
+            {detailModal.loading || !detailModal.detail ? (
+              <div className="py-12 space-y-3">
+                <div className="h-6 w-48 rounded lux-shimmer mx-auto" />
+                <div className="h-24 w-full rounded-2xl lux-shimmer" />
+                <div className="h-24 w-full rounded-2xl lux-shimmer" />
+              </div>
+            ) : (
+              <div className="mt-5 space-y-5 text-xs sm:text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#1E4752]/4 p-4 border border-[#1E4752]/12">
+                  <div>
+                    <p className="font-bold text-base text-[#1E4752]">
+                      {detailModal.detail.hotelName || 'Khách sạn'}
+                    </p>
+                    {detailModal.detail.hotelAddress && (
+                      <p className="text-xs text-[#1E4752]/70 mt-0.5">
+                        {detailModal.detail.hotelAddress}
+                      </p>
+                    )}
+                    <p className="text-xs font-semibold text-[#1E4752] mt-1.5">
+                      Hạng phòng: <strong>{detailModal.detail.roomName || `#${detailModal.detail.roomId}`}</strong> •{' '}
+                      {detailModal.detail.quantity || detailModal.detail.requestedRoomCount} phòng •{' '}
+                      {detailModal.detail.totalGuests} khách
+                    </p>
+                  </div>
+                  <BookingStatus status={detailModal.detail.status} />
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3 tabular-nums">
+                  <div className="rounded-xl border border-[#1E4752]/12 p-3.5">
+                    <p className="text-[11px] font-bold uppercase text-[#1E4752]/60">Nhận phòng</p>
+                    <p className="font-bold mt-0.5">{formatDate(detailModal.detail.checkInAt)}</p>
+                    {detailModal.detail.actualCheckInAt && (
+                      <p className="text-[11px] text-[#1E4752]/75 mt-1">
+                        Thực tế nhận phòng: {formatDate(detailModal.detail.actualCheckInAt)}
+                      </p>
+                    )}
+                  </div>
+                  <div className="rounded-xl border border-[#1E4752]/12 p-3.5">
+                    <p className="text-[11px] font-bold uppercase text-[#1E4752]/60">Trả phòng</p>
+                    <p className="font-bold mt-0.5">{formatDate(detailModal.detail.checkOutAt)}</p>
+                    {detailModal.detail.actualCheckOutAt && (
+                      <p className="text-[11px] text-[#1E4752]/75 mt-1">
+                        Thực tế trả phòng: {formatDate(detailModal.detail.actualCheckOutAt)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {detailModal.detail.responsibleContact && (
+                  <div className="rounded-xl border border-[#1E4752]/20 bg-[#E8A700]/12 px-4 py-3 text-xs">
+                    <span className="font-semibold">Lễ tân phục vụ kỳ lưu trú: </span>
+                    <strong>{detailModal.detail.responsibleContact.publicName}</strong> (
+                    {detailModal.detail.responsibleContact.roleLabel} •{' '}
+                    {detailModal.detail.responsibleContact.supportGroup})
+                  </div>
+                )}
+
+                {((detailModal.detail.serviceSnapshots && detailModal.detail.serviceSnapshots.length > 0) ||
+                  (detailModal.detail.serviceRequests && detailModal.detail.serviceRequests.length > 0)) && (
+                  <div className="rounded-2xl border border-[#1E4752]/12 p-4 space-y-2.5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#1E4752]/75 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#E8A700]" />
+                      <span>Dịch vụ đi kèm & Gói dịch vụ trong hóa đơn</span>
+                    </p>
+                    <div className="divide-y divide-[#1E4752]/10">
+                      {(detailModal.detail.serviceSnapshots || []).map((snap) => {
+                        const isFree = Boolean(snap.isComplimentary) || Number(snap.basePrice || 0) === 0;
+                        return (
+                          <div key={`snap-${snap.id}`} className="py-2 flex items-start justify-between gap-3 text-xs">
+                            <div>
+                              <p className="font-semibold text-[#1E4752]">{snap.serviceName}</p>
+                              {snap.note && <p className="text-[11px] text-[#1E4752]/70 mt-0.5">{snap.note}</p>}
+                            </div>
+                            <span className="shrink-0 font-bold tabular-nums">
+                              {isFree
+                                ? 'Miễn phí đi kèm'
+                                : `${Number(snap.basePrice || 0).toLocaleString('vi-VN')} ₫ / ${snap.unit || 'lần'}`}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      {(detailModal.detail.serviceRequests || []).map((sr) => (
+                        <div key={`sr-${sr.id}`} className="py-2 flex items-start justify-between gap-3 text-xs">
+                          <div>
+                            <p className="font-semibold text-[#1E4752]">
+                              {sr.serviceName} (×{sr.quantity})
+                            </p>
+                            <p className="text-[11px] text-[#1E4752]/65">Trạng thái phục vụ: {sr.status}</p>
+                          </div>
+                          <span className="shrink-0 font-bold tabular-nums">
+                            {Number(sr.totalPrice || 0).toLocaleString('vi-VN')} ₫
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-[#1E4752]/15 bg-[#1E4752]/[0.03] p-4 space-y-2 tabular-nums text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[#1E4752]/70">Người đặt / Liên hệ:</span>
+                    <span className="font-semibold">
+                      {detailModal.detail.contactName} • {detailModal.detail.contactPhone}
+                    </span>
+                  </div>
+                  {detailModal.detail.vnpTransactionNo && (
+                    <div className="flex justify-between">
+                      <span className="text-[#1E4752]/70">Mã giao dịch VNPay:</span>
+                      <span className="font-mono font-bold">#{detailModal.detail.vnpTransactionNo}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between pt-2 border-t border-[#1E4752]/10 text-sm">
+                    <span className="font-bold">Tổng tiền hóa đơn:</span>
+                    <span className="font-extrabold text-base text-[#1E4752]">
+                      {Number(detailModal.detail.estimatedTotal || 0).toLocaleString('vi-VN')} ₫
+                    </span>
+                  </div>
+                </div>
+
+                {detailModal.detail.statusLogs && detailModal.detail.statusLogs.length > 0 && (
+                  <div className="rounded-2xl border border-[#1E4752]/12 p-4 space-y-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#1E4752]/75">
+                      Lịch sử trạng thái đơn hàng
+                    </p>
+                    <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                      {detailModal.detail.statusLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="rounded-xl bg-[#1E4752]/[0.03] px-3 py-2 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                        >
+                          <div>
+                            <span className="font-bold">{log.newStatus}</span>
+                            {log.note && <span className="text-[#1E4752]/75"> — {log.note}</span>}
+                          </div>
+                          <span className="text-[11px] text-[#1E4752]/60 tabular-nums shrink-0">
+                            {formatDate(log.changedAt)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <Footer />
+    </div>
   );
 }
 
@@ -929,17 +1372,17 @@ function BookingStatus({ status }: { status: string }) {
     { label: string; bg: string; text: string }
   > = {
     PAYMENT_PENDING: {
-      label: 'Chờ thanh toán VNPay',
+      label: 'Chờ thanh toán VNPay (20 phút)',
       bg: 'bg-[#E8A700]/20',
       text: 'text-[#1E4752]',
     },
     PENDING: {
-      label: 'Đang chờ khách sạn duyệt',
-      bg: 'bg-[#E8A700]/20',
-      text: 'text-[#1E4752]',
+      label: 'Đã thanh toán • Chờ nhận phòng',
+      bg: 'bg-[#1E4752]',
+      text: 'text-white',
     },
     CONFIRMED: {
-      label: 'Khách sạn đã xác nhận',
+      label: 'Đã thanh toán • Đã xác nhận',
       bg: 'bg-[#1E4752]',
       text: 'text-white',
     },
@@ -954,7 +1397,7 @@ function BookingStatus({ status }: { status: string }) {
       text: 'text-[#E8A700]',
     },
     COMPLETED: {
-      label: 'Hoàn thành',
+      label: 'Hoàn tất trả phòng',
       bg: 'bg-[#1E4752]',
       text: 'text-white',
     },
@@ -964,8 +1407,13 @@ function BookingStatus({ status }: { status: string }) {
       text: 'text-[#1E4752]/75',
     },
     PAYMENT_EXPIRED: {
-      label: 'Hết hạn thanh toán',
+      label: 'Hết hạn thanh toán (20 phút)',
       bg: 'bg-[#1E4752]/12',
+      text: 'text-[#1E4752]',
+    },
+    PAYMENT_FAILED: {
+      label: 'Thanh toán thất bại',
+      bg: 'bg-[#E8A700]/25',
       text: 'text-[#1E4752]',
     },
     PAYMENT_REVIEW: {

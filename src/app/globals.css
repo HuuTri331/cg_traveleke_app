@@ -5,19 +5,23 @@
 @import "../styles/theme-tokens.css";
 
 :root {
+  color-scheme: light;
   --background: #f8fafc;
-  --foreground: #1e293b;
+  --foreground: #0f172a;
   --card: #ffffff;
-  --card-foreground: #1e293b;
+  --card-foreground: #0f172a;
   --border: #e2e8f0;
+  --ops-accent: #1e4752;
+  --ops-gold: #e8a700;
 }
 
 .dark {
-  --background: #0f172a;
-  --foreground: #f8fafc;
-  --card: #1e293b;
-  --card-foreground: #f8fafc;
-  --border: #334155;
+  color-scheme: dark;
+  --background: #091016;
+  --foreground: #f1f5f9;
+  --card: #0f1922;
+  --card-foreground: #f1f5f9;
+  --border: #1e2d3a;
 }
 
 body {
@@ -26,10 +30,53 @@ body {
   font-family: var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-underline-offset: 3px;
 }
 
-input, textarea, select, button, option {
+::selection {
+  background-color: rgba(30, 71, 82, 0.18);
+  color: #0f172a;
+}
+
+.dark ::selection {
+  background-color: rgba(232, 167, 0, 0.28);
+  color: #ffffff;
+}
+
+input,
+textarea,
+select,
+button,
+option {
   font-family: inherit;
+}
+
+input,
+textarea {
+  caret-color: #1e4752;
+}
+
+.dark input,
+.dark textarea {
+  caret-color: #e8a700;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(30, 71, 82, 0.55);
+  outline-offset: 2px;
+}
+
+.dark a:focus-visible,
+.dark button:focus-visible,
+.dark input:focus-visible,
+.dark select:focus-visible,
+.dark textarea:focus-visible {
+  outline: 2px solid rgba(232, 167, 0, 0.65);
+  outline-offset: 2px;
 }
 
 /* Hide Next.js Dev Badge Indicator */
@@ -40,7 +87,7 @@ nextjs-portal,
   display: none !important;
 }
 
-/* Custom modern scrollbar */
+/* Themed browser scrollbars */
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -51,12 +98,20 @@ nextjs-portal,
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(156, 163, 175, 0.4);
+  background: rgba(30, 71, 82, 0.24);
   border-radius: 9999px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(156, 163, 175, 0.7);
+  background: rgba(30, 71, 82, 0.45);
+}
+
+.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+}
+
+.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(232, 167, 0, 0.45);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -68,38 +123,92 @@ nextjs-portal,
 }
 
 /* ==========================================================================
-   TRAVELEKE LUXURY HOSPITALITY SYSTEM
-   Palette: Strictly White (#FFFFFF), Deep Teal (#1E4752), Gold (#E8A700)
-   Scoped to .luxury-site so Admin / Dashboard UI remains completely unaffected
+   TRAVELEKE LUXURY HOSPITALITY SYSTEM (Customer Persuade & Experience Mode)
+   Palette: Crisp Porcelain (#FFFFFF), Deep Andaman Teal (#1E4752), Burnished Gold (#E8A700)
    ========================================================================== */
 .luxury-site {
   --lux-bg: #ffffff;
   --lux-ink: #1e4752;
   --lux-gold: #e8a700;
-  --lux-ink-subtle: rgba(30, 71, 82, 0.65);
-  --lux-ink-faint: rgba(30, 71, 82, 0.06);
-  --lux-ink-border: rgba(30, 71, 82, 0.12);
-  --lux-gold-subtle: rgba(232, 167, 0, 0.08);
-  --lux-gold-border: rgba(232, 167, 0, 0.3);
+  --lux-ink-subtle: rgba(30, 71, 82, 0.72);
+  --lux-ink-faint: rgba(30, 71, 82, 0.045);
+  --lux-ink-border: rgba(30, 71, 82, 0.14);
+  --lux-gold-subtle: rgba(232, 167, 0, 0.1);
+  --lux-gold-border: rgba(232, 167, 0, 0.36);
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   background-color: #ffffff;
   color: #1e4752;
 }
 
+.luxury-site ::selection {
+  background-color: rgba(232, 167, 0, 0.24);
+  color: #1e4752;
+}
+
+.luxury-site input,
+.luxury-site textarea,
+.luxury-site select {
+  caret-color: #1e4752;
+}
+
+.ops-auth-surface ::selection {
+  background-color: rgba(232, 167, 0, 0.28);
+  color: #ffffff;
+}
+
+.ops-auth-surface input {
+  caret-color: #e8a700;
+}
+
 .font-display {
   font-family: var(--font-display), Georgia, Cambria, "Times New Roman", Times, serif;
+  letter-spacing: -0.02em;
+}
+
+.font-mono {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes luxSlowDrift {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.07) translate3d(-1%, -1%, 0);
+  }
+}
+
+.lux-photo-drift {
+  animation: luxSlowDrift 22s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+  will-change: transform;
+}
+
+.lux-input-field {
+  transition:
+    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease;
+}
+
+.lux-input-field:hover:not(:disabled):not(:focus) {
+  border-color: rgba(30, 71, 82, 0.38);
+}
+
+.lux-input-field:focus {
+  border-color: #1e4752;
+  box-shadow: 0 0 0 3.5px rgba(232, 167, 0, 0.22);
+  background-color: #ffffff;
+}
+
 @keyframes luxFadeUp {
   from {
     opacity: 0;
-    transform: translate3d(0, 18px, 0);
+    transform: translate3d(0, 16px, 0);
   }
   to {
     opacity: 1;
@@ -110,7 +219,7 @@ nextjs-portal,
 @keyframes luxScaleIn {
   from {
     opacity: 0;
-    transform: scale(0.96) translate3d(0, 8px, 0);
+    transform: scale(0.97) translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
@@ -127,88 +236,86 @@ nextjs-portal,
   }
 }
 
-@keyframes luxPulseRing {
-  0% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(232, 167, 0, 0.5);
-  }
-  70% {
-    transform: scale(1);
-    box-shadow: 0 0 0 10px rgba(232, 167, 0, 0);
-  }
-  100% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(232, 167, 0, 0);
-  }
-}
-
 .lux-fade-up {
-  animation: luxFadeUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: luxFadeUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .lux-scale-in {
-  animation: luxScaleIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: luxScaleIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .lux-stagger-1 {
-  animation-delay: 60ms;
+  animation-delay: 50ms;
 }
 .lux-stagger-2 {
-  animation-delay: 120ms;
+  animation-delay: 100ms;
 }
 .lux-stagger-3 {
-  animation-delay: 180ms;
+  animation-delay: 150ms;
 }
 .lux-stagger-4 {
-  animation-delay: 240ms;
+  animation-delay: 200ms;
 }
 
 .lux-shimmer {
   background: linear-gradient(
     90deg,
-    rgba(30, 71, 82, 0.04) 25%,
-    rgba(232, 167, 0, 0.10) 50%,
-    rgba(30, 71, 82, 0.04) 75%
+    rgba(30, 71, 82, 0.045) 25%,
+    rgba(232, 167, 0, 0.11) 50%,
+    rgba(30, 71, 82, 0.045) 75%
   );
   background-size: 200% 100%;
   animation: luxShimmer 1.8s infinite linear;
 }
 
+.ops-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.12) 25%,
+    rgba(148, 163, 184, 0.24) 50%,
+    rgba(148, 163, 184, 0.12) 75%
+  );
+  background-size: 200% 100%;
+  animation: luxShimmer 1.6s infinite linear;
+}
+
 .lux-card-hover {
   transition:
-    transform 0.4s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.4s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .lux-card-hover:hover {
-  transform: translate3d(0, -4px, 0);
-  box-shadow: 0 20px 44px -12px rgba(30, 71, 82, 0.12);
+  transform: translate3d(0, -3px, 0);
+  box-shadow: 0 18px 40px -14px rgba(30, 71, 82, 0.13);
   border-color: rgba(232, 167, 0, 0.45);
 }
 
 .lux-press {
   transition:
-    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
 .lux-press:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .lux-fade-up,
   .lux-scale-in,
-  .lux-shimmer {
+  .lux-shimmer,
+  .ops-skeleton,
+  .lux-photo-drift {
     animation: none !important;
   }
   .lux-card-hover,
-  .lux-press {
+  .lux-press,
+  .lux-input-field {
     transition: none !important;
     transform: none !important;
   }
 }
-

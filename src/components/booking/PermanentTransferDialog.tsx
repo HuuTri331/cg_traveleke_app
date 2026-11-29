@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { ArrowRightLeft, AlertTriangle, AlertCircle, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, AlertCircle } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
@@ -19,10 +19,23 @@ interface PermanentTransferDialogProps {
 }
 
 const REASON_CODE_OPTIONS = [
-  { value: 'EMPLOYMENT_ENDED', label: 'Nhân sự nghỉ việc hẳn / Rời biên chế khách sạn' },
-  { value: 'ROLE_CHANGED', label: 'Nhân sự chuyển bộ phận / Không còn giữ vai trò Lễ tân' },
-  { value: 'ADMIN_OVERRIDE', label: 'Điều chuyển đặc biệt bởi Quản trị viên (Admin Override)' },
+  { value: 'EMPLOYMENT_ENDED', label: 'Nhân sự nghỉ việc / rời biên chế khách sạn' },
+  { value: 'ROLE_CHANGED', label: 'Nhân sự chuyển bộ phận / đổi vai trò' },
+  { value: 'ADMIN_OVERRIDE', label: 'Điều chuyển bởi quản trị viên' },
 ];
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybeErr = err as { response?: { data?: { message?: string } }; message?: string };
+    if (typeof maybeErr.response?.data?.message === 'string' && maybeErr.response.data.message.trim()) {
+      return maybeErr.response.data.message;
+    }
+    if (typeof maybeErr.message === 'string' && maybeErr.message.trim()) {
+      return maybeErr.message;
+    }
+  }
+  return fallback;
+}
 
 export function PermanentTransferDialog({
   isOpen,
@@ -55,7 +68,10 @@ export function PermanentTransferDialog({
           ['ACCEPTED', 'IN_PROGRESS'].includes(t.status),
         );
         setOpenTasks(inProgress);
-        const defaults: Record<string, { action: 'HANDOVER' | 'CONTINUE'; leaseUntil: string; reason: string }> = {};
+        const defaults: Record<
+          string,
+          { action: 'HANDOVER' | 'CONTINUE'; leaseUntil: string; reason: string }
+        > = {};
         const defaultLease = new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 16);
         for (const t of inProgress) {
           defaults[String(t.id)] = {
@@ -77,15 +93,15 @@ export function PermanentTransferDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!toStaffUserId) {
-      setErrorMsg('Vui lòng chọn nhân viên tiếp nhận trách nhiệm chính');
+      setErrorMsg('Vui lòng chọn nhân viên tiếp nhận trách nhiệm chính.');
       return;
     }
     if (!reasonCode) {
-      setErrorMsg('Vui lòng chọn mã lý do bàn giao');
+      setErrorMsg('Vui lòng chọn phân loại lý do bàn giao.');
       return;
     }
     if (!reason.trim()) {
-      setErrorMsg('Bắt buộc phải nhập lý do bàn giao trách nhiệm chính');
+      setErrorMsg('Bắt buộc nhập lý do bàn giao trách nhiệm chính.');
       return;
     }
 
@@ -93,13 +109,16 @@ export function PermanentTransferDialog({
     for (const t of openTasks) {
       const dec = taskDecisionsMap[String(t.id)];
       if (!dec || !dec.reason.trim()) {
-        setErrorMsg(`Vui lòng chọn phương án xử lý và lý do cho nhiệm vụ đang dở dang #${t.id}`);
+        setErrorMsg(`Vui lòng nhập phương án xử lý và lý do cho nhiệm vụ đang mở #${t.id}.`);
         return;
       }
       taskDecisions.push({
         taskId: String(t.id),
         action: dec.action,
-        leaseUntil: dec.action === 'CONTINUE' && dec.leaseUntil ? new Date(dec.leaseUntil).toISOString() : undefined,
+        leaseUntil:
+          dec.action === 'CONTINUE' && dec.leaseUntil
+            ? new Date(dec.leaseUntil).toISOString()
+            : undefined,
         reason: dec.reason.trim(),
       });
     }
@@ -118,95 +137,98 @@ export function PermanentTransferDialog({
       });
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setErrorMsg(
-        err?.response?.data?.message ||
-          err?.message ||
-          'Không thể bàn giao trách nhiệm chính đơn đặt phòng',
-      );
+    } catch (err: unknown) {
+      setErrorMsg(extractErrorMessage(err, 'Không thể bàn giao trách nhiệm chính đơn đặt phòng.'));
     } finally {
       setSubmitting(false);
     }
   };
 
+  const controlClass =
+    'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Bàn giao trách nhiệm chính (Permanent Transfer)">
-      <form onSubmit={handleSubmit} className="space-y-4">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Bàn Giao Trách Nhiệm Chính Đơn Đặt Phòng"
+      maxWidth="lg"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
         {errorMsg && (
-          <div className="flex items-center gap-2 p-3 text-sm text-red-700 bg-red-50 rounded-lg border border-red-200">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300">
+            <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
           <div className="flex items-center gap-1.5 font-semibold mb-1">
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <span>Lưu ý quan trọng khi chuyển giao chính:</span>
+            <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>Lưu ý khi chuyển giao người phụ trách chính:</span>
           </div>
-          <p>
-            Hành động này sẽ cập nhật nhân sự phụ trách chính thức của đơn đặt phòng.
-            Tất cả các ủy quyền tạm thời đang hoạt động sẽ được tự động kết thúc.
-            Lịch sử phục vụ và KPI trước đó của nhân sự cũ vẫn được bảo lưu trọn vẹn.
+          <p className="text-[11px] leading-relaxed">
+            Thao tác này cập nhật chủ sở hữu chính thức của đơn đặt phòng và kết thúc các ủy quyền tạm thời
+            đang mở. Lịch sử phục vụ cùng chỉ số KPI trước đó của nhân sự cũ vẫn được bảo lưu nguyên vẹn.
           </p>
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Nhân sự tiếp nhận phụ trách chính <span className="text-red-500">*</span>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Nhân sự tiếp nhận phụ trách chính <span className="text-rose-500">*</span>
           </label>
           <select
             value={toStaffUserId}
             onChange={(e) => setToStaffUserId(e.target.value)}
             required
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+            className={controlClass}
           >
             <option value="">-- Chọn nhân sự tiếp quản --</option>
             {availableStaffList
               .filter((st) => String(st.id) !== String(currentHandlerId))
               .map((st) => (
                 <option key={st.id} value={st.id}>
-                  {st.fullName} {st.role ? `(${st.role})` : ''} - #{st.id}
+                  {st.fullName} {st.role ? `(${st.role})` : ''} · #{st.id}
                 </option>
               ))}
           </select>
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Phân loại lý do bàn giao <span className="text-red-500">*</span>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Phân loại lý do bàn giao <span className="text-rose-500">*</span>
           </label>
           <select
             value={reasonCode}
             onChange={(e) => setReasonCode(e.target.value)}
             required
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+            className={controlClass}
           >
             {REASON_CODE_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
-                {opt.label} ({opt.value})
+                {opt.label}
               </option>
             ))}
           </select>
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Lý do bàn giao chi tiết <span className="text-red-500">*</span>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Lý do bàn giao chi tiết <span className="text-rose-500">*</span>
           </label>
           <Textarea
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             required
-            placeholder="Ví dụ: Nhân sự nghỉ việc hoặc chuyển bộ phận công tác..."
+            placeholder="Ví dụ: Nhân sự chuyển bộ phận công tác hoặc điều phối lại khối lượng trực ca..."
             rows={3}
           />
         </div>
 
         {openTasks.length > 0 && (
-          <div className="space-y-2 border border-indigo-200 bg-indigo-50/40 rounded-lg p-3">
-            <p className="text-xs font-bold text-indigo-900">
-              Quyết định bàn giao cho {openTasks.length} nhiệm vụ đang thực hiện (ACCEPTED / IN_PROGRESS):
+          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/50">
+            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+              Phương án xử lý {openTasks.length} nhiệm vụ đang thực hiện:
             </p>
             {openTasks.map((t) => {
               const dec = taskDecisionsMap[String(t.id)] || {
@@ -215,8 +237,11 @@ export function PermanentTransferDialog({
                 reason: '',
               };
               return (
-                <div key={t.id} className="bg-white border border-gray-200 rounded p-2.5 space-y-2 text-xs">
-                  <div className="font-semibold text-gray-800">
+                <div
+                  key={t.id}
+                  className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <div className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
                     #{t.id} — {t.title || t.type} ({t.status})
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -225,13 +250,16 @@ export function PermanentTransferDialog({
                       onChange={(e) =>
                         setTaskDecisionsMap((prev) => ({
                           ...prev,
-                          [String(t.id)]: { ...dec, action: e.target.value as 'HANDOVER' | 'CONTINUE' },
+                          [String(t.id)]: {
+                            ...dec,
+                            action: e.target.value as 'HANDOVER' | 'CONTINUE',
+                          },
                         }))
                       }
-                      className="px-2 py-1.5 border border-gray-300 rounded text-xs"
+                      className={controlClass}
                     >
-                      <option value="HANDOVER">HANDOVER — Bàn giao cho chủ đơn mới</option>
-                      <option value="CONTINUE">CONTINUE — Người đang làm giữ lease hoàn tất</option>
+                      <option value="HANDOVER">Bàn giao sang người phụ trách mới</option>
+                      <option value="CONTINUE">Người đang làm tiếp tục hoàn tất</option>
                     </select>
                     {dec.action === 'CONTINUE' && (
                       <input
@@ -243,7 +271,7 @@ export function PermanentTransferDialog({
                             [String(t.id)]: { ...dec, leaseUntil: e.target.value },
                           }))
                         }
-                        className="px-2 py-1.5 border border-gray-300 rounded text-xs"
+                        className={`${controlClass} tabular-nums`}
                       />
                     )}
                   </div>
@@ -256,8 +284,8 @@ export function PermanentTransferDialog({
                         [String(t.id)]: { ...dec, reason: e.target.value },
                       }))
                     }
-                    placeholder="Lý do xử lý nhiệm vụ này..."
-                    className="w-full px-2 py-1.5 border border-gray-300 rounded text-xs"
+                    placeholder="Ghi chú xử lý nhiệm vụ này..."
+                    className={controlClass}
                   />
                 </div>
               );
@@ -265,16 +293,15 @@ export function PermanentTransferDialog({
           </div>
         )}
 
-        <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
-          <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
+        <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={submitting}>
             Hủy
           </Button>
-          <Button type="submit" disabled={submitting}>
-            {submitting ? 'Đang chuyển giao...' : 'Xác nhận bàn giao'}
+          <Button type="submit" size="sm" isLoading={submitting} disabled={submitting}>
+            Xác nhận bàn giao
           </Button>
         </div>
       </form>
     </Modal>
   );
 }
-

@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import {
-  Users,
   UserPlus,
   Search,
   ShieldCheck,
@@ -13,18 +13,21 @@ import {
   Edit2,
   RefreshCw,
   AlertTriangle,
-  CheckCircle2,
-  X,
-  Sparkles,
   Phone,
   Mail,
-  Calendar,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { usersApi } from '@/services/api/users.api';
 import { UserProfile, CreateStaffDto, UpdateStaffDto } from '@/types/auth';
 import { useToast } from '@/components/ui/Toast';
+import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
+
+const fieldCls =
+  'w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/25';
 
 export default function StaffManagementPage() {
   const { user: currentUser, isAdmin } = useAuth();
@@ -36,13 +39,11 @@ export default function StaffManagementPage() {
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'ADMIN' | 'EMPLOYEE'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'BLOCKED'>('ALL');
 
-  // Modals state
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<UserProfile | null>(null);
 
-  // Form states
   const [createForm, setCreateForm] = useState<CreateStaffDto>({
     fullName: '',
     email: '',
@@ -62,7 +63,6 @@ export default function StaffManagementPage() {
   const [newRole, setNewRole] = useState<'ADMIN' | 'EMPLOYEE'>('EMPLOYEE');
   const [submitting, setSubmitting] = useState(false);
 
-  // Fetch staff list
   const fetchStaffList = useCallback(async () => {
     if (!isAdmin) return;
     setLoading(true);
@@ -79,10 +79,9 @@ export default function StaffManagementPage() {
   }, [isAdmin, error]);
 
   useEffect(() => {
-    fetchStaffList();
+    void Promise.resolve().then(fetchStaffList);
   }, [fetchStaffList]);
 
-  // Handle Create Staff
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!createForm.fullName.trim() || !createForm.email.trim()) {
@@ -106,7 +105,7 @@ export default function StaffManagementPage() {
         role: 'EMPLOYEE',
         gender: 'MALE',
       });
-      fetchStaffList();
+      void fetchStaffList();
     } catch (err: unknown) {
       if (err instanceof Error) {
         error('Tạo tài khoản thất bại', err.message);
@@ -116,7 +115,6 @@ export default function StaffManagementPage() {
     }
   };
 
-  // Handle Edit Staff
   const handleEditStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStaff) return;
@@ -132,7 +130,7 @@ export default function StaffManagementPage() {
       success('Thành công', `Đã cập nhật thông tin nhân viên "${selectedStaff.fullName}".`);
       setShowEditModal(false);
       setSelectedStaff(null);
-      fetchStaffList();
+      void fetchStaffList();
     } catch (err: unknown) {
       if (err instanceof Error) {
         error('Cập nhật thất bại', err.message);
@@ -142,7 +140,6 @@ export default function StaffManagementPage() {
     }
   };
 
-  // Handle Role Change
   const handleChangeRole = async () => {
     if (!selectedStaff) return;
     setSubmitting(true);
@@ -151,7 +148,7 @@ export default function StaffManagementPage() {
       success('Thành công', `Đã đổi vai trò của "${selectedStaff.fullName}" thành ${newRole}.`);
       setShowRoleModal(false);
       setSelectedStaff(null);
-      fetchStaffList();
+      void fetchStaffList();
     } catch (err: unknown) {
       if (err instanceof Error) {
         error('Đổi vai trò thất bại', err.message);
@@ -161,22 +158,21 @@ export default function StaffManagementPage() {
     }
   };
 
-  // Handle Status Toggle (Active / Blocked)
   const handleToggleStatus = async (staff: UserProfile) => {
     if (staff.id === currentUser?.id) {
-      info('Cảnh báo', 'Bạn không thể tự khoá tài khoản của mình.');
+      info('Cảnh báo', 'Bạn không thể tự khóa tài khoản của mình.');
       return;
     }
 
     const nextStatus = staff.status === 'ACTIVE' ? 'BLOCKED' : 'ACTIVE';
-    const actionLabel = nextStatus === 'BLOCKED' ? 'khoá' : 'mở khoá';
+    const actionLabel = nextStatus === 'BLOCKED' ? 'khóa' : 'mở khóa';
 
     if (!confirm(`Bạn có chắc chắn muốn ${actionLabel} tài khoản "${staff.fullName}"?`)) return;
 
     try {
       await usersApi.updateStatus(staff.id, { status: nextStatus });
       success('Thành công', `Đã ${actionLabel} tài khoản "${staff.fullName}".`);
-      fetchStaffList();
+      void fetchStaffList();
     } catch (err: unknown) {
       if (err instanceof Error) {
         error('Lỗi', err.message);
@@ -184,7 +180,6 @@ export default function StaffManagementPage() {
     }
   };
 
-  // Handle Delete Staff
   const handleDeleteStaff = async (staff: UserProfile) => {
     if (staff.id === currentUser?.id) {
       info('Cảnh báo', 'Bạn không thể tự xóa tài khoản của mình.');
@@ -196,7 +191,7 @@ export default function StaffManagementPage() {
     try {
       await usersApi.deleteStaff(staff.id);
       success('Thành công', `Đã xóa tài khoản "${staff.fullName}".`);
-      fetchStaffList();
+      void fetchStaffList();
     } catch (err: unknown) {
       if (err instanceof Error) {
         error('Xóa thất bại', err.message);
@@ -204,23 +199,21 @@ export default function StaffManagementPage() {
     }
   };
 
-  // If not admin, block access
   if (!isAdmin) {
     return (
-      <div className="flex flex-col items-center justify-center p-8 bg-white dark:bg-gray-900 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm text-center my-12 max-w-lg mx-auto">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-500 mb-4 ring-4 ring-amber-500/20">
-          <AlertTriangle className="h-8 w-8" />
+      <div className="flex flex-col items-center justify-center p-8 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs text-center my-12 max-w-lg mx-auto">
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 mb-3">
+          <AlertTriangle className="h-6 w-6" />
         </div>
-        <h2 className="text-xl font-bold text-gray-900 dark:text-white">Quyền Truy Cập Bị Giới Hạn</h2>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mt-2 max-w-sm">
-          Trang Quản Lý Nhân Sự chỉ dành riêng cho tài khoản có vai trò <strong>Quản Trị Viên (ADMIN)</strong>.
+        <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+          Quyền truy cập bị giới hạn
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm">
+          Trang quản lý nhân sự chỉ dành cho tài khoản <strong>Quản trị viên (Admin)</strong>.
         </p>
-        <button
-          onClick={() => (window.location.href = '/hotels')}
-          className="mt-6 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl transition-all shadow-md cursor-pointer"
-        >
-          Quay lại danh sách khách sạn
-        </button>
+        <Link href="/hotels" className="mt-5">
+          <Button size="sm">Quay lại danh sách khách sạn</Button>
+        </Link>
       </div>
     );
   }
@@ -230,7 +223,6 @@ export default function StaffManagementPage() {
     return 'EMPLOYEE';
   };
 
-  // Filter staff list
   const filteredStaff = staffList.filter((s) => {
     const matchesSearch =
       s.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -243,115 +235,102 @@ export default function StaffManagementPage() {
   });
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Top Banner & Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-gray-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-xs">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500 text-white shadow-md shadow-amber-500/30">
-              <Users className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-xl font-black text-gray-900 dark:text-white tracking-tight">
-                Quản Lý Nhân Viên & Phân Quyền
-              </h1>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                Xem danh sách, phân công vai trò và quản lý tài khoản nhân sự hệ thống
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            onClick={fetchStaffList}
-            disabled={loading}
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-800 dark:text-gray-300 transition-colors shadow-xs cursor-pointer"
-            title="Làm mới danh sách"
-          >
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-          </button>
-
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs rounded-xl shadow-md shadow-brand-500/30 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <UserPlus className="h-4 w-4" />
-            <span>Thêm Nhân Viên Mới</span>
-          </button>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <Breadcrumb
+        pageTitle="Quản lý nhân viên & phân quyền"
+        description="Quản lý danh sách nhân sự nội bộ, cấp tài khoản vận hành và phân quyền hệ thống."
+        actions={
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={fetchStaffList}
+              disabled={loading}
+              leftIcon={<RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />}
+            >
+              Làm mới
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => setShowCreateModal(true)}
+              leftIcon={<UserPlus className="h-4 w-4" />}
+            >
+              Thêm nhân viên mới
+            </Button>
+          </>
+        }
+      />
 
       {/* Filter and Search Bar */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white dark:bg-gray-900 p-4 rounded-2xl border border-gray-200 dark:border-gray-800 shadow-xs">
-        {/* Search */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
         <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm theo tên, email, SĐT..."
-            className="w-full pl-9 pr-4 py-2 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-hidden focus:border-brand-500 transition-all font-medium"
+            className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
           />
         </div>
 
-        {/* Role Filter */}
         <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-gray-500 shrink-0">Vai trò:</label>
+          <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+            Vai trò:
+          </label>
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value as 'ALL' | 'ADMIN' | 'EMPLOYEE')}
-            className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-xs text-gray-800 dark:text-gray-200 focus:outline-hidden focus:border-brand-500 font-medium"
+            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500/25 font-medium"
           >
             <option value="ALL">Tất cả vai trò</option>
-            <option value="ADMIN">Quản Trị Viên (Admin)</option>
-            <option value="EMPLOYEE">Nhân Viên (Employee)</option>
+            <option value="ADMIN">Quản trị viên (Admin)</option>
+            <option value="EMPLOYEE">Nhân viên (Employee)</option>
           </select>
         </div>
 
-        {/* Status Filter */}
         <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-gray-500 shrink-0">Trạng thái:</label>
+          <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+            Trạng thái:
+          </label>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'BLOCKED')}
-            className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-xs text-gray-800 dark:text-gray-200 focus:outline-hidden focus:border-brand-500 font-medium"
+            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500/25 font-medium"
           >
             <option value="ALL">Tất cả trạng thái</option>
             <option value="ACTIVE">Đang hoạt động</option>
-            <option value="BLOCKED">Đang bị khoá</option>
+            <option value="BLOCKED">Đang bị khóa</option>
           </select>
         </div>
       </div>
 
       {/* Staff Table */}
-      <div className="bg-white dark:bg-gray-900 rounded-3xl border border-gray-200 dark:border-gray-800 overflow-hidden shadow-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-gray-50/80 dark:bg-gray-800/40 text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-800 font-bold uppercase tracking-wider text-2xs">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 font-semibold text-xs">
               <tr>
-                <th className="px-6 py-4">Nhân sự</th>
-                <th className="px-6 py-4">Liên hệ</th>
-                <th className="px-6 py-4">Vai trò (Role)</th>
-                <th className="px-6 py-4">Trạng thái</th>
-                <th className="px-6 py-4">Lần đăng nhập</th>
-                <th className="px-6 py-4 text-right">Hành động</th>
+                <th className="px-5 py-3.5">Nhân sự</th>
+                <th className="px-5 py-3.5">Liên hệ</th>
+                <th className="px-5 py-3.5">Vai trò</th>
+                <th className="px-5 py-3.5">Trạng thái</th>
+                <th className="px-5 py-3.5">Đăng nhập gần nhất</th>
+                <th className="px-5 py-3.5 text-right">Hành động</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-800/60">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
               {loading ? (
-                <tr>
-                  <td colSpan={6} className="text-center py-12 text-gray-400">
-                    <div className="flex flex-col items-center justify-center gap-2">
-                      <div className="h-6 w-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
-                      <span>Đang tải danh sách nhân viên...</span>
-                    </div>
-                  </td>
-                </tr>
+                [0, 1, 2, 3].map((i) => (
+                  <tr key={i}>
+                    <td colSpan={6} className="p-3">
+                      <div className="h-12 w-full rounded-lg ops-skeleton" />
+                    </td>
+                  </tr>
+                ))
               ) : filteredStaff.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-12 text-gray-400">
+                  <td colSpan={6} className="text-center py-12 text-slate-500 dark:text-slate-400">
                     Không tìm thấy nhân viên nào phù hợp.
                   </td>
                 </tr>
@@ -364,96 +343,67 @@ export default function StaffManagementPage() {
                   return (
                     <tr
                       key={staff.id}
-                      className="hover:bg-gray-50/70 dark:hover:bg-gray-800/30 transition-colors"
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                     >
-                      {/* Name & Avatar */}
-                      <td className="px-6 py-4">
+                      <td className="px-5 py-3.5">
                         <div className="flex items-center gap-3">
                           <div
                             className={cn(
-                              'h-9 w-9 rounded-xl flex items-center justify-center font-bold text-xs text-white shadow-xs uppercase shrink-0',
+                              'h-9 w-9 rounded-lg flex items-center justify-center font-bold text-xs uppercase shrink-0',
                               isStaffAdmin
-                                ? 'bg-gradient-to-tr from-amber-600 to-amber-400'
-                                : 'bg-gradient-to-tr from-brand-600 to-indigo-500'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                                : 'bg-brand-600 text-[#E8A700]',
                             )}
                           >
                             {staff.fullName ? staff.fullName.slice(0, 2) : 'NV'}
                           </div>
                           <div>
-                            <div className="font-bold text-gray-900 dark:text-white flex items-center gap-1.5">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                               <span>{staff.fullName}</span>
                               {isCurrent && (
-                                <span className="text-3xs px-1.5 py-0.2 rounded-md bg-brand-50 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 font-bold border border-brand-200 dark:border-brand-500/30">
-                                  Bạn
-                                </span>
+                                <Badge variant="brand" size="sm">Bạn</Badge>
                               )}
                             </div>
-                            <span className="text-xs-plus text-gray-400 flex items-center gap-1">
+                            <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
                               <Mail className="h-3 w-3" /> {staff.email}
                             </span>
                           </div>
                         </div>
                       </td>
 
-                      {/* Contact */}
-                      <td className="px-6 py-4">
-                        <span className="text-gray-600 dark:text-gray-300 flex items-center gap-1">
-                          <Phone className="h-3 w-3 text-gray-400" />
+                      <td className="px-5 py-3.5">
+                        <span className="text-slate-700 dark:text-slate-300 flex items-center gap-1 text-xs">
+                          <Phone className="h-3 w-3 text-slate-400" />
                           {staff.phone || 'Chưa cập nhật'}
                         </span>
                       </td>
 
-                      {/* Role Badge */}
-                      <td className="px-6 py-4">
-                        <span
-                          className={cn(
-                            'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs-plus font-bold border',
-                            isStaffAdmin
-                              ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
-                              : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30'
-                          )}
-                        >
-                          {isStaffAdmin ? (
-                            <ShieldCheck className="h-3.5 w-3.5 text-amber-500" />
-                          ) : (
-                            <UserCheck className="h-3.5 w-3.5 text-indigo-500" />
-                          )}
-                          {isStaffAdmin ? 'Quản Trị Viên (Admin)' : 'Nhân Viên (Employee)'}
-                        </span>
+                      <td className="px-5 py-3.5">
+                        {isStaffAdmin ? (
+                          <Badge variant="warning" size="sm">Quản trị viên (Admin)</Badge>
+                        ) : (
+                          <Badge variant="brand" size="sm">Nhân viên (Employee)</Badge>
+                        )}
                       </td>
 
-                      {/* Status Badge */}
-                      <td className="px-6 py-4">
-                        <span
-                          className={cn(
-                            'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-bold',
-                            staff.status === 'ACTIVE'
-                              ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400'
-                              : 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400'
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              'h-1.5 w-1.5 rounded-full',
-                              staff.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-rose-500'
-                            )}
-                          />
-                          {staff.status === 'ACTIVE' ? 'Hoạt động' : 'Bị khoá'}
-                        </span>
+                      <td className="px-5 py-3.5">
+                        {staff.status === 'ACTIVE' ? (
+                          <Badge variant="success" dot size="sm">Hoạt động</Badge>
+                        ) : (
+                          <Badge variant="danger" dot size="sm">Bị khóa</Badge>
+                        )}
                       </td>
 
-                      {/* Last Login */}
-                      <td className="px-6 py-4 text-gray-500 dark:text-gray-400 text-xs-plus">
+                      <td className="px-5 py-3.5 text-slate-500 dark:text-slate-400 text-xs">
                         {staff.lastLoginAt
                           ? new Date(staff.lastLoginAt).toLocaleString('vi-VN')
                           : 'Chưa từng đăng nhập'}
                       </td>
 
-                      {/* Actions */}
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {/* Edit info */}
+                      <td className="px-5 py-3.5 text-right">
+                        <div className="flex items-center justify-end gap-1">
                           <button
+                            type="button"
                             onClick={() => {
                               setSelectedStaff(staff);
                               setEditForm({
@@ -464,37 +414,37 @@ export default function StaffManagementPage() {
                               });
                               setShowEditModal(true);
                             }}
-                            className="p-1.5 rounded-lg text-gray-500 hover:text-brand-600 hover:bg-brand-50 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                             title="Chỉnh sửa thông tin"
                           >
                             <Edit2 className="h-4 w-4" />
                           </button>
 
-                          {/* Change role */}
                           <button
+                            type="button"
                             onClick={() => {
                               setSelectedStaff(staff);
                               setNewRole(currentStaffRole === 'ADMIN' ? 'EMPLOYEE' : 'ADMIN');
                               setShowRoleModal(true);
                             }}
                             disabled={isCurrent}
-                            className="p-1.5 rounded-lg text-gray-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                             title="Phân lại vai trò"
                           >
                             <ShieldCheck className="h-4 w-4" />
                           </button>
 
-                          {/* Toggle status (Lock/Unlock) */}
                           <button
+                            type="button"
                             onClick={() => handleToggleStatus(staff)}
                             disabled={isCurrent}
                             className={cn(
                               'p-1.5 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer',
                               staff.status === 'ACTIVE'
-                                ? 'text-gray-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-gray-800'
-                                : 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-gray-800'
+                                ? 'text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30'
+                                : 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800',
                             )}
-                            title={staff.status === 'ACTIVE' ? 'Khoá tài khoản' : 'Mở khoá tài khoản'}
+                            title={staff.status === 'ACTIVE' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}
                           >
                             {staff.status === 'ACTIVE' ? (
                               <Lock className="h-4 w-4" />
@@ -503,11 +453,11 @@ export default function StaffManagementPage() {
                             )}
                           </button>
 
-                          {/* Delete staff */}
                           <button
+                            type="button"
                             onClick={() => handleDeleteStaff(staff)}
                             disabled={isCurrent}
-                            className="p-1.5 rounded-lg text-gray-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                             title="Xóa nhân viên"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -524,303 +474,226 @@ export default function StaffManagementPage() {
       </div>
 
       {/* CREATE STAFF MODAL */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-lg bg-white dark:bg-gray-900 rounded-3xl p-6 sm:p-8 border border-gray-200 dark:border-gray-800 shadow-2xl animate-in zoom-in-95">
-            <div className="flex items-center justify-between pb-4 border-b border-gray-100 dark:border-gray-800 mb-5">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-500 text-white shadow-md shadow-brand-500/30">
-                  <UserPlus className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                    Tạo Tài Khoản Nhân Viên Mới
-                  </h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Cấp tài khoản truy cập vào bảng điều khiển
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowCreateModal(false)}
-                className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-              >
-                <X className="h-5 w-5" />
-              </button>
+      <Modal
+        isOpen={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title="Tạo tài khoản nhân viên mới"
+        subtitle="Cấp tài khoản truy cập vào bảng điều khiển vận hành"
+        maxWidth="lg"
+      >
+        <form onSubmit={handleCreateStaff} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Họ và tên nhân viên *
+            </label>
+            <input
+              type="text"
+              required
+              value={createForm.fullName}
+              onChange={(e) => setCreateForm({ ...createForm, fullName: e.target.value })}
+              placeholder="Nguyễn Văn A"
+              className={fieldCls}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Email đăng nhập *
+            </label>
+            <input
+              type="email"
+              required
+              value={createForm.email}
+              onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
+              placeholder="nhanvien@traveleke.vn"
+              className={fieldCls}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Số điện thoại
+              </label>
+              <input
+                type="tel"
+                value={createForm.phone}
+                onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value })}
+                placeholder="0912345678"
+                className={`tabular-nums ${fieldCls}`}
+              />
             </div>
 
-            <form onSubmit={handleCreateStaff} className="space-y-4">
-              {/* Full Name */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Họ và tên nhân viên <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={createForm.fullName}
-                  onChange={(e) => setCreateForm({ ...createForm, fullName: e.target.value })}
-                  placeholder="Nguyễn Văn A"
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-hidden focus:border-brand-500"
-                />
-              </div>
-
-              {/* Email */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Email đăng nhập <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={createForm.email}
-                  onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
-                  placeholder="nhanvien@traveleke.vn"
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-hidden focus:border-brand-500"
-                />
-              </div>
-
-              {/* Phone & Gender */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                    Số điện thoại
-                  </label>
-                  <input
-                    type="tel"
-                    value={createForm.phone}
-                    onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value })}
-                    placeholder="0912345678"
-                    className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-hidden focus:border-brand-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                    Vai trò (Role)
-                  </label>
-                  <select
-                    value={createForm.role}
-                    onChange={(e) =>
-                      setCreateForm({ ...createForm, role: e.target.value as 'EMPLOYEE' | 'ADMIN' })
-                    }
-                    className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white focus:outline-hidden focus:border-brand-500 font-medium"
-                  >
-                    <option value="EMPLOYEE">Nhân Viên (Vận hành)</option>
-                    <option value="ADMIN">Quản Trị Viên (Toàn quyền)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Password */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Mật khẩu khởi tạo
-                </label>
-                <input
-                  type="text"
-                  value={createForm.password}
-                  onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
-                  placeholder="Để trống để tự động gán mặc định là 123456789"
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-hidden focus:border-brand-500"
-                />
-                <p className="text-xs-plus text-gray-500 mt-1 flex items-center gap-1">
-                  <Sparkles className="h-3 w-3 text-amber-500" />
-                  Nếu để trống, mật khẩu mặc định sẽ là <strong>123456789</strong>.
-                </p>
-              </div>
-
-              {/* Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100 dark:border-gray-800">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300 text-xs font-bold hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-                >
-                  Hủy bỏ
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs rounded-xl shadow-md transition-all disabled:opacity-50 cursor-pointer"
-                >
-                  {submitting ? 'Đang tạo...' : 'Tạo Tài Khoản'}
-                </button>
-              </div>
-            </form>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Vai trò
+              </label>
+              <select
+                value={createForm.role}
+                onChange={(e) =>
+                  setCreateForm({ ...createForm, role: e.target.value as 'EMPLOYEE' | 'ADMIN' })
+                }
+                className={fieldCls}
+              >
+                <option value="EMPLOYEE">Nhân viên (Vận hành)</option>
+                <option value="ADMIN">Quản trị viên (Toàn quyền)</option>
+              </select>
+            </div>
           </div>
-        </div>
-      )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Mật khẩu khởi tạo
+            </label>
+            <input
+              type="text"
+              value={createForm.password}
+              onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
+              placeholder="Để trống để gán mặc định là 123456789"
+              className={fieldCls}
+            />
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Nếu để trống, mật khẩu mặc định là <strong>123456789</strong>.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800">
+            <Button type="button" variant="outline" onClick={() => setShowCreateModal(false)}>
+              Hủy
+            </Button>
+            <Button type="submit" isLoading={submitting}>
+              Tạo tài khoản
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* EDIT STAFF MODAL */}
-      {showEditModal && selectedStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-lg bg-white dark:bg-gray-900 rounded-3xl p-6 sm:p-8 border border-gray-200 dark:border-gray-800 shadow-2xl animate-in zoom-in-95">
-            <div className="flex items-center justify-between pb-4 border-b border-gray-100 dark:border-gray-800 mb-5">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-500 text-white shadow-md shadow-brand-500/30">
-                  <Edit2 className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                    Chỉnh Sửa Nhân Viên
-                  </h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Cập nhật thông tin cho {selectedStaff.email}
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowEditModal(false)}
-                className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleEditStaff} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Họ và tên
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editForm.fullName}
-                  onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white focus:outline-hidden focus:border-brand-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Số điện thoại
-                </label>
-                <input
-                  type="tel"
-                  value={editForm.phone}
-                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                  placeholder="0912345678"
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white focus:outline-hidden focus:border-brand-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Đổi mật khẩu mới (Nếu không đổi hãy để trống)
-                </label>
-                <input
-                  type="password"
-                  value={editForm.password}
-                  onChange={(e) => setEditForm({ ...editForm, password: e.target.value })}
-                  placeholder="Nhập mật khẩu mới..."
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-hidden focus:border-brand-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100 dark:border-gray-800">
-                <button
-                  type="button"
-                  onClick={() => setShowEditModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300 text-xs font-bold hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-                >
-                  Hủy bỏ
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs rounded-xl shadow-md transition-all disabled:opacity-50 cursor-pointer"
-                >
-                  {submitting ? 'Đang lưu...' : 'Lưu Thay Đổi'}
-                </button>
-              </div>
-            </form>
+      <Modal
+        isOpen={showEditModal && Boolean(selectedStaff)}
+        onClose={() => setShowEditModal(false)}
+        title="Chỉnh sửa nhân viên"
+        subtitle={selectedStaff ? `Cập nhật thông tin cho ${selectedStaff.email}` : undefined}
+        maxWidth="lg"
+      >
+        <form onSubmit={handleEditStaff} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Họ và tên *
+            </label>
+            <input
+              type="text"
+              required
+              value={editForm.fullName}
+              onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
+              className={fieldCls}
+            />
           </div>
-        </div>
-      )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Số điện thoại
+            </label>
+            <input
+              type="tel"
+              value={editForm.phone}
+              onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+              placeholder="0912345678"
+              className={`tabular-nums ${fieldCls}`}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Đổi mật khẩu mới (để trống nếu giữ nguyên)
+            </label>
+            <input
+              type="password"
+              value={editForm.password}
+              onChange={(e) => setEditForm({ ...editForm, password: e.target.value })}
+              placeholder="Nhập mật khẩu mới..."
+              className={fieldCls}
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800">
+            <Button type="button" variant="outline" onClick={() => setShowEditModal(false)}>
+              Hủy
+            </Button>
+            <Button type="submit" isLoading={submitting}>
+              Lưu thay đổi
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* ROLE CHANGE MODAL */}
-      {showRoleModal && selectedStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-md bg-white dark:bg-gray-900 rounded-3xl p-6 sm:p-8 border border-gray-200 dark:border-gray-800 shadow-2xl animate-in zoom-in-95">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-500 ring-4 ring-amber-500/20">
-                <ShieldCheck className="h-6 w-6" />
-              </div>
+      <Modal
+        isOpen={showRoleModal && Boolean(selectedStaff)}
+        onClose={() => setShowRoleModal(false)}
+        title="Phân lại quyền / vai trò"
+        subtitle={selectedStaff?.fullName}
+        maxWidth="md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Chọn vai trò mới cho nhân sự này trong hệ thống:
+          </p>
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setNewRole('EMPLOYEE')}
+              className={cn(
+                'w-full text-left flex items-start gap-3 p-3.5 rounded-xl border transition-colors cursor-pointer',
+                newRole === 'EMPLOYEE'
+                  ? 'border-brand-600 bg-brand-50/50 dark:bg-brand-500/15 dark:border-brand-400 ring-1 ring-brand-600 dark:ring-brand-400'
+                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50',
+              )}
+            >
+              <UserCheck className="h-5 w-5 text-brand-600 dark:text-brand-400 mt-0.5 shrink-0" />
               <div>
-                <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                  Phân Lại Quyền / Vai Trò
-                </h3>
-                <p className="text-xs text-gray-500">{selectedStaff.fullName}</p>
+                <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Nhân viên (Employee)
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Quản lý khách sạn, phòng, duyệt đơn đặt phòng và thực hiện nhiệm vụ vận hành.
+                </p>
               </div>
-            </div>
+            </button>
 
-            <p className="text-xs text-gray-600 dark:text-gray-400 mb-4">
-              Chọn vai trò mới cho nhân sự này trong hệ thống:
-            </p>
+            <button
+              type="button"
+              onClick={() => setNewRole('ADMIN')}
+              className={cn(
+                'w-full text-left flex items-start gap-3 p-3.5 rounded-xl border transition-colors cursor-pointer',
+                newRole === 'ADMIN'
+                  ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-500/15 dark:border-amber-400 ring-1 ring-amber-500'
+                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50',
+              )}
+            >
+              <ShieldCheck className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
+              <div>
+                <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Quản trị viên (Admin)
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Toàn quyền hệ thống, quản lý nhân viên, phân quyền và cấu hình danh mục.
+                </p>
+              </div>
+            </button>
+          </div>
 
-            <div className="space-y-3 mb-6">
-              <label
-                onClick={() => setNewRole('EMPLOYEE')}
-                className={cn(
-                  'flex items-start gap-3 p-3.5 rounded-2xl border transition-all cursor-pointer',
-                  newRole === 'EMPLOYEE'
-                    ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-500/10 dark:border-indigo-500/40 ring-2 ring-indigo-500/20'
-                    : 'border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40'
-                )}
-              >
-                <UserCheck className="h-5 w-5 text-indigo-500 mt-0.5 shrink-0" />
-                <div>
-                  <h4 className="text-xs font-bold text-gray-900 dark:text-white">
-                    Nhân Viên (Employee)
-                  </h4>
-                  <p className="text-xs-plus text-gray-500 mt-0.5">
-                    Quản lý khách sạn, phòng, duyệt đơn đặt phòng. Không được tạo thêm nhân viên.
-                  </p>
-                </div>
-              </label>
-
-              <label
-                onClick={() => setNewRole('ADMIN')}
-                className={cn(
-                  'flex items-start gap-3 p-3.5 rounded-2xl border transition-all cursor-pointer',
-                  newRole === 'ADMIN'
-                    ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-500/10 dark:border-amber-500/40 ring-2 ring-amber-500/20'
-                    : 'border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40'
-                )}
-              >
-                <ShieldCheck className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
-                <div>
-                  <h4 className="text-xs font-bold text-gray-900 dark:text-white">
-                    Quản Trị Viên (Admin)
-                  </h4>
-                  <p className="text-xs-plus text-gray-500 mt-0.5">
-                    Toàn bộ quyền hệ thống, quản lý nhân viên, đổi vai trò và cài đặt.
-                  </p>
-                </div>
-              </label>
-            </div>
-
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setShowRoleModal(false)}
-                className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300 text-xs font-bold hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                onClick={handleChangeRole}
-                disabled={submitting}
-                className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl shadow-md transition-all disabled:opacity-50 cursor-pointer"
-              >
-                {submitting ? 'Đang cập nhật...' : 'Xác Nhận Đổi Vai Trò'}
-              </button>
-            </div>
+          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800">
+            <Button type="button" variant="outline" onClick={() => setShowRoleModal(false)}>
+              Hủy
+            </Button>
+            <Button type="button" variant="warning" onClick={handleChangeRole} isLoading={submitting}>
+              Xác nhận đổi vai trò
+            </Button>
           </div>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

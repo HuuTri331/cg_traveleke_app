@@ -25,6 +25,20 @@ export interface RoomCreateModalProps {
   onSuccess: () => void;
 }
 
+function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybe = err as {
+      response?: { data?: { message?: string | string[] } };
+      message?: string;
+    };
+    const msg = maybe.response?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (typeof maybe.message === 'string' && maybe.message.trim()) return maybe.message;
+  }
+  return fallback;
+}
+
 export function RoomCreateModal({
   hotels,
   defaultHotelId,
@@ -67,7 +81,10 @@ export function RoomCreateModal({
   });
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
       setFormData({
         hotelId:
           defaultHotelId
@@ -91,13 +108,17 @@ export function RoomCreateModal({
         reviewCount: 0,
         coverImageUrl: '',
         description: '',
+        serviceTier: 'STANDARD',
         status: 'AVAILABLE',
       });
       setNewFiles([]);
       setPrimaryNewIndex(0);
       setAutoSlug(true);
       setSelectedServiceIds([]);
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, defaultHotelId, hotels]);
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -121,6 +142,13 @@ export function RoomCreateModal({
     }
     if (Number(formData.bedCount) > 2) {
       error('Không hợp lệ', 'Số lượng giường tối đa là 2 giường.');
+      return;
+    }
+    if (!selectedServiceIds || selectedServiceIds.length === 0) {
+      error(
+        'Thiếu dịch vụ trong phòng',
+        'Khi tạo mới loại phòng, bắt buộc phải chọn ít nhất 1 dịch vụ trong phòng (dịch vụ đi kèm miễn phí hoặc gói dịch vụ phải trả thêm tiền).',
+      );
       return;
     }
 
@@ -147,7 +175,7 @@ export function RoomCreateModal({
             const primaryId = uploaded[primaryNewIndex]?.id || uploaded[0].id;
             await roomsApi.setPrimaryImage(createdRoom.id, primaryId);
           }
-        } catch (uploadErr: any) {
+        } catch (uploadErr: unknown) {
           console.error('Failed to upload room images in batch:', uploadErr);
         }
       }
@@ -155,8 +183,8 @@ export function RoomCreateModal({
       success('Thành công', `Đã thêm phòng "${formData.name}" với ${newFiles.length} ảnh vào hệ thống!`);
       onSuccess();
       onClose();
-    } catch (err: any) {
-      error('Lỗi tạo phòng', err.message);
+    } catch (err: unknown) {
+      error('Lỗi tạo phòng', extractApiErrorMessage(err, 'Không thể tạo phòng.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -187,7 +215,10 @@ export function RoomCreateModal({
             label="Phân hạng dịch vụ"
             value={formData.serviceTier || 'STANDARD'}
             onChange={(e) =>
-              setFormData((prev) => ({ ...prev, serviceTier: e.target.value as any }))
+              setFormData((prev) => ({
+                ...prev,
+                serviceTier: e.target.value as 'ECONOMY' | 'STANDARD' | 'VIP',
+              }))
             }
             options={[
               { value: 'ECONOMY', label: 'ECONOMY (Phổ thông)' },
@@ -352,6 +383,9 @@ export function RoomCreateModal({
           selectedServiceIds={selectedServiceIds}
           onChange={setSelectedServiceIds}
           defaultCheckComplimentary={true}
+          hotelId={formData.hotelId}
+          required={true}
+          helperNotice="Bắt buộc có ít nhất 1 dịch vụ trong phòng (dịch vụ miễn phí đi kèm hoặc gói dịch vụ phải trả thêm tiền)."
         />
 
         {/* Hàng 10: Mô tả */}

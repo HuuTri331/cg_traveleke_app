@@ -2,82 +2,82 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { ArrowRight, CheckCircle2, Star } from 'lucide-react';
+import { ArrowRight, ShieldCheck, Clock, Sparkles } from 'lucide-react';
 
 export default function LuxuryIntroSection() {
   return (
-    <section id="luxury-intro" className="max-w-[1620px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-16 py-16 sm:py-24">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
-        {/* Left Column: Editorial Image Collage */}
+    <section id="luxury-intro" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+        {/* Left Column: Editorial Photograph */}
         <div className="lg:col-span-6 relative">
-          <div className="relative aspect-[4/3] rounded-3xl overflow-hidden shadow-2xl border border-[#1E4752]/10 bg-[#1E4752]/5">
+          <div className="relative aspect-[4/3] rounded-2xl overflow-hidden border border-[#1E4752]/14 bg-[#1E4752]/6 shadow-[0_24px_48px_-16px_rgba(30,71,82,0.16)]">
             <img
               src="https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80"
-              alt="Traveleke Luxury Resort"
-              className="w-full h-full object-cover transition-transform duration-700 hover:scale-103"
+              alt="Không gian nghỉ dưỡng tuyển chọn trên Traveleke"
+              className="w-full h-full object-cover transition-transform duration-700 hover:scale-[1.03]"
               onError={(e) => {
                 (e.target as HTMLImageElement).src = '/images/hotel-placeholder.png';
               }}
             />
-            {/* Subtle Gradient Accent */}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#1E4752]/40 via-transparent to-transparent pointer-events-none" />
-          </div>
-
-          {/* Floating Gold Experience Pill */}
-          <div className="absolute -bottom-6 -right-4 sm:right-6 bg-white border border-[#E8A700]/30 rounded-2xl p-4 sm:p-5 shadow-xl max-w-xs flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-[#E8A700]/15 flex items-center justify-center shrink-0">
-              <Star className="w-6 h-6 text-[#E8A700] fill-[#E8A700]" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#E8A700]">Trải nghiệm</p>
-              <p className="text-sm font-extrabold text-[#1E4752]">Tiêu chuẩn 5 sao tuyển chọn</p>
+            <div className="absolute inset-0 bg-gradient-to-t from-[#1E4752]/45 via-transparent to-transparent pointer-events-none" />
+            <div className="absolute bottom-4 left-4 right-4 sm:right-auto rounded-xl bg-[#1E4752]/92 backdrop-blur-xs border border-[#E8A700]/35 px-4 py-3 text-white">
+              <p className="text-xs text-[#E8A700] font-semibold">Bảo chứng vận hành thực tế</p>
+              <p className="text-sm font-bold text-white mt-0.5">
+                Kiểm duyệt trực tiếp tiêu chuẩn phòng & đội ngũ lễ tân
+              </p>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Editorial Text */}
+        {/* Right Column: Editorial Copy + Divided Ledger (No 3-equal-card cliché) */}
         <div className="lg:col-span-6 space-y-6">
-          <div className="space-y-2">
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#E8A700]">
-              CÂU CHUYỆN TRAVELEKE
-            </p>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-[#1E4752] leading-tight tracking-tight">
-              Nghỉ dưỡng không chỉ là một nơi để dừng chân.
-            </h2>
-          </div>
+          <h2 className="font-display text-3xl sm:text-4xl font-bold text-[#1E4752] leading-[1.12] tracking-tight text-balance">
+            Nghỉ dưỡng trọn vẹn bắt đầu từ sự minh bạch trong từng chi tiết.
+          </h2>
 
-          <p className="text-sm sm:text-base text-[#1E4752]/70 leading-relaxed font-normal">
-            Chúng tôi tin rằng mỗi chuyến đi là một chương hồi ký đáng giá. Traveleke kết nối du khách với những khách sạn và khu nghỉ dưỡng mang phong vị độc bản, dịch vụ chuẩn mực và không gian thư giãn đẳng cấp.
+          <p className="text-sm sm:text-base text-[#1E4752]/80 leading-relaxed max-w-[62ch]">
+            Mỗi điểm lưu trú trên Traveleke được kết nối trực tiếp với hệ thống quản trị buồng phòng và quầy lễ tân tại khách sạn — đảm bảo tình trạng phòng trống chuẩn xác theo thời gian thực, giá ưu đãi rõ ràng và nhân sự sẵn sàng đón tiếp khi bạn đến nơi.
           </p>
 
-          {/* 3 Value Pillars */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-            <div className="p-4 rounded-xl bg-[#1E4752]/3 border border-[#1E4752]/8">
-              <span className="text-xs font-black text-[#E8A700]">01</span>
-              <h3 className="mt-1 text-sm font-bold text-[#1E4752]">Lựa chọn tinh tuyển</h3>
-              <p className="mt-1 text-xs text-[#1E4752]/65">Kiểm soát thực tế chất lượng cơ sở lưu trú.</p>
+          <div className="divide-y divide-[#1E4752]/12 border-y border-[#1E4752]/12">
+            <div className="py-3.5 flex items-start gap-3.5">
+              <Sparkles className="w-4.5 h-4.5 text-[#1E4752] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-[#1E4752]">Tuyển chọn cơ sở lưu trú khắt khe</h3>
+                <p className="text-xs sm:text-sm text-[#1E4752]/75 mt-0.5">
+                  Hình ảnh, diện tích, sức chứa người lớn và trẻ em được đối chiếu đúng thực tế hạng phòng.
+                </p>
+              </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-[#1E4752]/3 border border-[#1E4752]/8">
-              <span className="text-xs font-black text-[#E8A700]">02</span>
-              <h3 className="mt-1 text-sm font-bold text-[#1E4752]">Thanh toán an toàn</h3>
-              <p className="mt-1 text-xs text-[#1E4752]/65">Bảo chứng bằng cổng VNPay chính thức.</p>
+            <div className="py-3.5 flex items-start gap-3.5">
+              <ShieldCheck className="w-4.5 h-4.5 text-[#1E4752] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-[#1E4752]">Đối soát thanh toán VNPay một chiều</h3>
+                <p className="text-xs sm:text-sm text-[#1E4752]/75 mt-0.5">
+                  Tự động khóa chống thanh toán lặp lại ngay khi đơn hàng được xác nhận thành công.
+                </p>
+              </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-[#1E4752]/3 border border-[#1E4752]/8">
-              <span className="text-xs font-black text-[#E8A700]">03</span>
-              <h3 className="mt-1 text-sm font-bold text-[#1E4752]">Realtime Booking</h3>
-              <p className="mt-1 text-xs text-[#1E4752]/65">Khóa phòng và xác nhận giữ chỗ tức thì.</p>
+            <div className="py-3.5 flex items-start gap-3.5">
+              <Clock className="w-4.5 h-4.5 text-[#1E4752] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-[#1E4752]">Đồng hành xuyên suốt kỳ nghỉ</h3>
+                <p className="text-xs sm:text-sm text-[#1E4752]/75 mt-0.5">
+                  Hỗ trợ báo đến muộn, yêu cầu dịch vụ tại phòng và đánh giá chất lượng phục vụ minh bạch.
+                </p>
+              </div>
             </div>
           </div>
 
-          <div className="pt-3">
+          <div className="pt-1">
             <Link
               href="/hotels_home"
-              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#1E4752] hover:bg-[#1E4752]/90 text-white font-bold text-sm tracking-wide transition-all shadow-md hover:shadow-lg group"
+              className="lux-press inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#1E4752] hover:bg-[#173841] text-white font-bold text-sm transition-all group"
             >
-              <span>Xem tất cả khách sạn</span>
-              <ArrowRight className="w-4 h-4 text-[#E8A700] group-hover:translate-x-1 transition-transform" />
+              <span>Xem toàn bộ khách sạn</span>
+              <ArrowRight className="w-4 h-4 text-[#E8A700] group-hover:translate-x-0.5 transition-transform" />
             </Link>
           </div>
         </div>

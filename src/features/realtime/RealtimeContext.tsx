@@ -22,6 +22,7 @@ import {
 } from '@/lib/socket';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
+import { getInMemoryAccessToken } from '@/services/api/client';
 import { useToast } from '@/components/ui/Toast';
 
 export interface RealtimeAppNotification {
@@ -32,7 +33,7 @@ export interface RealtimeAppNotification {
   timestamp: string;
   category: 'booking' | 'service' | 'system';
   read: boolean;
-  data?: any;
+  data?: unknown;
 }
 
 interface RealtimeContextValue {
@@ -83,17 +84,15 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
-  // Khởi tạo kết nối & lắng nghe trạng thái kết nối
+  // Khởi tạo kết nối & lắng nghe trạng thái kết nối ngay khi phiên xác thực trong RAM sẵn sàng
   useEffect(() => {
     const socket = getSocket();
-    if (!socket) return;
+    if (!socket) {
+      return;
+    }
 
     const handleConnect = () => setIsConnected(true);
     const handleDisconnect = () => setIsConnected(false);
-
-    if (socket.connected) {
-      setIsConnected(true);
-    }
 
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
@@ -101,32 +100,31 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
+      setIsConnected(false);
     };
-  }, []);
+  }, [isStaffAuth, isCustomerAuthenticated]);
 
-  // Tham gia Room theo vai trò Nhân viên / Lễ tân / Quản lý
+  // Tham gia Room theo vai trò Nhân viên / Lễ tân / Quản lý / Khách hàng (đọc token từ RAM)
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
 
     if (isStaffAuth && staffUser) {
-      const token =
-        typeof window !== 'undefined'
-          ? localStorage.getItem('traveleke_token')
-          : null;
+      const token = getInMemoryAccessToken('staff');
       updateSocketAuthToken(token);
+      if (staffUser.id) {
+        subscribeUserRoom(staffUser.id);
+      }
       if (staffUser.role === 'ADMIN') {
         subscribeStaffChannel();
       }
 
-      if ((staffUser as any).hotelId) {
-        subscribeHotelRoom((staffUser as any).hotelId);
+      const maybeHotelId = (staffUser as { hotelId?: string | number }).hotelId;
+      if (maybeHotelId) {
+        subscribeHotelRoom(String(maybeHotelId));
       }
     } else if (isCustomerAuthenticated && customer?.id) {
-      const token =
-        typeof window !== 'undefined'
-          ? localStorage.getItem('traveleke_customer_token')
-          : null;
+      const token = getInMemoryAccessToken('customer');
       updateSocketAuthToken(token);
       subscribeUserRoom(customer.id);
     } else {

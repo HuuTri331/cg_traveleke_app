@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Inter, Playfair_Display } from 'next/font/google';
+import { Plus_Jakarta_Sans, Cormorant_Garamond, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
 import { ToastProvider } from '@/components/ui/Toast';
@@ -8,23 +8,31 @@ import { CustomerAuthProvider } from '@/features/auth/context/CustomerAuthContex
 import { RealtimeProvider } from '@/features/realtime/RealtimeContext';
 import ChatBox from '@/components/chat/ChatBox';
 
-const inter = Inter({
+const jakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin', 'vietnamese'],
   display: 'swap',
+  weight: ['400', '500', '600', '700', '800'],
   variable: '--font-inter',
 });
 
-const playfair = Playfair_Display({
+const cormorantDisplay = Cormorant_Garamond({
   subsets: ['latin', 'vietnamese'],
   display: 'swap',
   weight: ['500', '600', '700'],
   variable: '--font-display',
 });
 
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin', 'vietnamese'],
+  display: 'swap',
+  weight: ['500', '600', '700'],
+  variable: '--font-mono',
+});
+
 export const metadata: Metadata = {
   title: 'Traveleke — Bộ Sưu Tập Khách Sạn & Nghỉ Dưỡng Tuyển Chọn',
   description:
-    'Nền tảng đặt phòng khách sạn, khu nghỉ dưỡng cao cấp và trợ lý du lịch cá nhân hóa ứng dụng AI.',
+    'Nền tảng đặt phòng khách sạn, khu nghỉ dưỡng cao cấp và điều hành lưu trú chuẩn quốc tế.',
 };
 
 export default function RootLayout({
@@ -33,15 +41,20 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="vi" className={`${inter.variable} ${playfair.variable}`} suppressHydrationWarning>
+    <html
+      lang="vi"
+      className={`${jakartaSans.variable} ${cormorantDisplay.variable} ${jetbrainsMono.variable} scroll-smooth`}
+      suppressHydrationWarning
+    >
       <head>
-        {/* Critical Rendering Path Preconnect & DNS-Prefetch Optimization */}
         <link rel="preconnect" href="http://localhost:3001" />
         <link rel="dns-prefetch" href="http://localhost:3001" />
         <link rel="preconnect" href="https://images.unsplash.com" />
         <link rel="dns-prefetch" href="https://images.unsplash.com" />
       </head>
-      <body className={`${inter.className} min-h-screen bg-gray-50 text-gray-900 antialiased dark:bg-gray-950 dark:text-gray-100`}>
+      <body
+        className={`${jakartaSans.className} min-h-dvh bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100`}
+      >
         <AuthProvider>
           <CustomerAuthProvider>
             <ToastProvider>

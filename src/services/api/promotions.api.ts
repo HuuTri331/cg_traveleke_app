@@ -1,4 +1,52 @@
 import { apiClient } from './client';
+import { revalidateHotelPromotionsAction } from '@/app/actions/promotions-revalidate';
+
+export interface HotelPromotionCatalogService {
+  id: string;
+  name: string;
+  unit: string;
+  basePrice: number;
+  isComplimentary: boolean;
+  serviceType: string;
+  categoryName: string | null;
+  includedInRoomIds?: string[];
+  includedInRoomNames?: string[];
+}
+
+export interface HotelPromotionCatalogRoom {
+  id: string;
+  hotelId: string;
+  name: string;
+  serviceTier: string;
+  pricePerNight: number;
+  maxAdults: number;
+  maxChildren: number;
+  status: string;
+  services: HotelPromotionCatalogService[];
+}
+
+export interface HotelPromotionEligibilityCatalog {
+  hotelId: string;
+  canManage: boolean;
+  viewerRole: 'ADMIN' | 'MANAGER' | 'EMPLOYEE';
+  rooms: HotelPromotionCatalogRoom[];
+  services?: HotelPromotionCatalogService[];
+}
+
+export type PromotionProgramKind = 'ROOM_RENTAL' | 'ROOM_SERVICE';
+
+export interface PromotionCampaignPackageConfig {
+  promotionKind?: PromotionProgramKind;
+  includedQuotas?: Array<{ serviceCode: string; serviceName: string; quantity: number }>;
+  roomPriceDiscountPercent?: number;
+  allocatedRoomIds?: string[];
+  roomSelectionMode?: 'ALL_ROOMS' | 'SELECTED_ROOMS';
+  applyRoomDiscount?: boolean;
+  applyServiceDiscount?: boolean;
+  serviceSelectionMode?: 'NONE' | 'ALL_ROOM_SERVICES' | 'SELECTED_ROOM_SERVICES';
+  serviceDiscountType?: 'PERCENT' | 'FIXED_AMOUNT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED';
+  serviceDiscountValue?: number;
+}
 
 export interface PromotionCampaignItem {
   id: string;
@@ -14,6 +62,8 @@ export interface PromotionCampaignItem {
   targetServiceIds?: string[] | null;
   stayStartDate: string;
   stayEndExclusiveDate: string;
+  bookableStartAt?: string | null;
+  bookableEndAt?: string | null;
   serviceStartHour?: number | null;
   serviceEndHour?: number | null;
   discountType: 'PERCENT' | 'FIXED_AMOUNT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED';
@@ -24,6 +74,7 @@ export interface PromotionCampaignItem {
   minNights: number;
   minRooms: number;
   minGuests: number;
+  minOrderAmount?: number;
   benefitKind: 'ROOM_PRICE_ADJUSTMENT' | 'SERVICE_BENEFIT_CREDIT' | 'INCLUDED_QUOTA';
   existingBookingsEligible: boolean;
   retroactiveMode: boolean;
@@ -31,8 +82,17 @@ export interface PromotionCampaignItem {
   budgetReserved: number;
   budgetConsumed: number;
   redemptionsCount: number;
+  packageConfig?: PromotionCampaignPackageConfig | null;
   version: number;
   createdAt: string;
+  promotionKind?: PromotionProgramKind;
+  hasStarted?: boolean;
+  hasEnded?: boolean;
+  usedOrdersCount?: number;
+  hasOrdersUsed?: boolean;
+  canEdit?: boolean;
+  editLockCode?: 'STAFF_READ_ONLY' | 'CAMPAIGN_ENDED' | 'LOCKED_ACTIVE_WITH_ORDERS' | null;
+  editLockReason?: string | null;
 }
 
 export interface BookingBenefitFolioResponse {
@@ -108,6 +168,24 @@ export interface BookingBenefitFolioResponse {
   }>;
 }
 
+export interface BundledServiceQuoteLine {
+  serviceId: string;
+  serviceName: string;
+  categoryName: string | null;
+  unit: string;
+  serviceType: string;
+  isComplimentary: boolean;
+  quantity: number;
+  baseUnitPrice: number;
+  grossTotal: number;
+  discountAmount: number;
+  netTotal: number;
+  appliedCampaignId: string | null;
+  appliedCampaignCode: string | null;
+  appliedCampaignName: string | null;
+  appliedCampaignVersion: number | null;
+}
+
 export interface PriceQuoteResponse {
   id: string;
   quoteCode: string;
@@ -115,9 +193,23 @@ export interface PriceQuoteResponse {
   roomId: string;
   roomQuantity: number;
   totalGuests: number;
+  adultsCount?: number;
+  childrenCount?: number;
+  hasChildren?: boolean;
+  maxAdultsPerRoom?: number;
+  maxChildrenPerRoom?: number;
   checkInLocalDate: string;
   checkOutLocalDate: string;
   nightsCount: number;
+  roomBaseTotal?: number;
+  roomDiscountTotal?: number;
+  roomMonetaryDiscountTotal?: number;
+  roomNoncashBenefitValue?: number;
+  roomPayableTotal?: number;
+  servicesGrossTotal?: number;
+  servicesDiscountTotal?: number;
+  servicesNetTotal?: number;
+  serviceLines?: BundledServiceQuoteLine[];
   baseTotal: number;
   discountTotal: number;
   monetaryDiscountTotal?: number;
@@ -146,14 +238,68 @@ export interface PriceQuoteResponse {
     name: string;
     version: number;
     benefitKind: string;
+    chargeComponentType?: string;
     discountAmount: number;
     includedQuotas?: Array<{ serviceCode: string; serviceName: string; quantity: number }>;
   }> | null;
 }
 
+export interface CampaignMutationPayload {
+  hotelId?: string;
+  code?: string;
+  name?: string;
+  description?: string;
+  promotionKind?: PromotionProgramKind;
+  campaignType?: string;
+  roomSelectionMode?: 'ALL_ROOMS' | 'SELECTED_ROOMS';
+  applyRoomDiscount?: boolean;
+  applyServiceDiscount?: boolean;
+  serviceSelectionMode?: 'NONE' | 'ALL_ROOM_SERVICES' | 'SELECTED_ROOM_SERVICES';
+  serviceDiscountType?: 'PERCENT' | 'FIXED_AMOUNT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED';
+  serviceDiscountValue?: number;
+  chargeComponentType?: string;
+  targetScope?: 'ALL_ROOMS' | 'ROOM_IDS' | 'ALL_SERVICES' | 'SERVICE_IDS';
+  targetRoomIds?: string[];
+  targetServiceIds?: string[];
+  stayStartDate?: string;
+  stayEndDate?: string;
+  stayEndExclusiveDate?: string;
+  bookableStartAt?: string | null;
+  bookableEndAt?: string | null;
+  serviceStartHour?: number;
+  serviceEndHour?: number;
+  discountType?: 'PERCENT' | 'FIXED_AMOUNT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED';
+  discountValue?: number;
+  floorPrice?: number;
+  maxDiscountPerNight?: number;
+  maxDiscountPerBooking?: number;
+  minNights?: number;
+  minRooms?: number;
+  minGuests?: number;
+  benefitKind?: 'ROOM_PRICE_ADJUSTMENT' | 'SERVICE_BENEFIT_CREDIT' | 'INCLUDED_QUOTA';
+  existingBookingsEligible?: boolean;
+  retroactiveMode?: boolean;
+  budgetTotal?: number;
+  maxRedemptions?: number;
+  packageConfig?: PromotionCampaignPackageConfig;
+}
+
 export const promotionsApi = {
+  revalidateHotelPromotions: async (hotelId: string | number, reason = 'PROMOTION_EXPIRED') => {
+    try {
+      return await revalidateHotelPromotionsAction(String(hotelId), reason);
+    } catch {
+      return { revalidated: false, tags: [], reason, timestamp: new Date().toISOString() };
+    }
+  },
+
   getPublicActiveCampaigns: async (hotelId: string | number): Promise<Partial<PromotionCampaignItem>[]> => {
     const res = await apiClient.get(`/promotions/hotels/${hotelId}/active`);
+    return res.data;
+  },
+
+  getEligibilityCatalog: async (hotelId: string | number): Promise<HotelPromotionEligibilityCatalog> => {
+    const res = await apiClient.get(`/promotions/hotels/${hotelId}/eligibility-catalog`);
     return res.data;
   },
 
@@ -162,41 +308,25 @@ export const promotionsApi = {
     return res.data;
   },
 
-  createCampaign: async (payload: {
-    hotelId: string;
-    code: string;
-    name: string;
-    description?: string;
-    campaignType?: string;
-    chargeComponentType?: string;
-    targetScope?: 'ALL_ROOMS' | 'ROOM_IDS' | 'ALL_SERVICES' | 'SERVICE_IDS';
-    targetRoomIds?: string[];
-    targetServiceIds?: string[];
-    stayStartDate: string;
-    stayEndDate?: string;
-    stayEndExclusiveDate?: string;
-    serviceStartHour?: number;
-    serviceEndHour?: number;
-    discountType?: 'PERCENT' | 'FIXED_AMOUNT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED';
-    discountValue: number;
-    floorPrice?: number;
-    maxDiscountPerNight?: number;
-    maxDiscountPerBooking?: number;
-    minNights?: number;
-    minRooms?: number;
-    minGuests?: number;
-    benefitKind?: 'ROOM_PRICE_ADJUSTMENT' | 'SERVICE_BENEFIT_CREDIT' | 'INCLUDED_QUOTA';
-    existingBookingsEligible?: boolean;
-    retroactiveMode?: boolean;
-    budgetTotal?: number;
-    maxRedemptions?: number;
-    packageConfig?: {
-      includedQuotas?: Array<{ serviceCode: string; serviceName: string; quantity: number }>;
-      roomPriceDiscountPercent?: number;
-      allocatedRoomIds?: string[];
-    };
-  }): Promise<{ campaign: PromotionCampaignItem; conflictWarnings: any[] }> => {
+  createCampaign: async (
+    payload: CampaignMutationPayload & { hotelId: string; code: string; name: string; stayStartDate: string; discountValue: number },
+  ): Promise<{
+    campaign: PromotionCampaignItem;
+    conflictWarnings: Array<{ conflictingCampaignId: string; conflictingCode: string; conflictingName: string; reason: string }>;
+  }> => {
     const res = await apiClient.post(`/promotions/hotels/${payload.hotelId}/campaigns`, payload);
+    return res.data;
+  },
+
+  updateCampaign: async (
+    hotelId: string | number,
+    campaignId: string | number,
+    payload: CampaignMutationPayload,
+  ): Promise<{
+    campaign: PromotionCampaignItem;
+    conflictWarnings: Array<{ conflictingCampaignId: string; conflictingCode: string; conflictingName: string; reason: string }>;
+  }> => {
+    const res = await apiClient.patch(`/promotions/hotels/${hotelId}/campaigns/${campaignId}`, payload);
     return res.data;
   },
 
@@ -226,10 +356,14 @@ export const promotionsApi = {
 
   calculateQuote: async (payload: {
     roomId: string;
+    hotelId?: string;
     checkInAt: string;
     checkOutAt: string;
     roomCount?: number;
     totalGuests?: number;
+    adultsCount?: number;
+    childrenCount?: number;
+    selectedServices?: Array<{ serviceId: string; quantity: number }>;
   }): Promise<PriceQuoteResponse> => {
     const res = await apiClient.post('/promotions/quotes', payload);
     return res.data;

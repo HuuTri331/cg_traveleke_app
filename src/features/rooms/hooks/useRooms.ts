@@ -32,11 +32,11 @@ export function useRooms() {
       try {
         const res = await hotelsApi.getAll({ perPage: 100 });
         setHotels(res.data);
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error('Lỗi nạp danh sách khách sạn:', err);
       }
     };
-    fetchHotels();
+    void fetchHotels();
   }, []);
 
   const fetchRooms = useCallback(async () => {
@@ -54,15 +54,18 @@ export function useRooms() {
       const res = await roomsApi.getAll(params);
       setRooms(res.data);
       setMeta(res.meta);
-    } catch (err: any) {
-      showErrorToast('Lỗi nạp danh sách phòng', err.message);
+    } catch (err: unknown) {
+      showErrorToast(
+        'Lỗi nạp danh sách phòng',
+        err instanceof Error ? err.message : 'Không thể tải danh sách phòng.',
+      );
     } finally {
       setLoading(false);
     }
   }, [currentPage, selectedHotelId, search, status, showErrorToast]);
 
   useEffect(() => {
-    fetchRooms();
+    void Promise.resolve().then(fetchRooms);
   }, [fetchRooms]);
 
   return {

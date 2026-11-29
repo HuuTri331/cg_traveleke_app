@@ -5,7 +5,7 @@ import Link from 'next/link';
 import {
   Check,
   ChevronRight,
-  Play,
+  Compass,
   Sparkles,
   Star,
   X,
@@ -209,26 +209,26 @@ export default function TravelDestinations() {
   return (
     <div ref={sectionRef} className="w-full overflow-hidden bg-white">
       {/* 1. WELCOME SHOWCASE SECTION */}
-      <section className="max-w-[1620px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-16 py-16 sm:py-24">
+      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-16 sm:py-24">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
           <div
             className={`lg:col-span-6 transition-all duration-700 ${
               isVisible ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-8'
             }`}
           >
-            <div className="relative mx-auto h-[430px] sm:h-[530px] lg:h-[580px] w-full max-w-[680px]">
-              <div className="group absolute top-0 left-0 z-10 h-[170px] w-[170px] sm:h-[230px] sm:w-[230px] lg:h-[255px] lg:w-[255px] rounded-2xl overflow-hidden shadow-[0_14px_35px_rgba(30,71,82,0.16)] border-4 border-white bg-[#1E4752]/5">
+            <div className="relative mx-auto h-[420px] sm:h-[510px] lg:h-[550px] w-full max-w-[660px]">
+              <div className="group absolute top-0 left-0 z-10 h-[165px] w-[165px] sm:h-[220px] sm:w-[220px] lg:h-[245px] lg:w-[245px] rounded-2xl overflow-hidden shadow-[0_14px_35px_rgba(30,71,82,0.14)] border-4 border-white bg-[#1E4752]/5">
                 <img
                   src={topLeftImage}
                   alt="Ban công nghỉ dưỡng sang trọng"
-                  className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+                  className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                   onError={(e) => {
                     (e.target as HTMLImageElement).src = DEFAULT_COLLAGE.topLeft;
                   }}
                 />
               </div>
 
-              <div className="group absolute top-1/2 left-1/2 z-20 h-[285px] w-[285px] sm:h-[390px] sm:w-[390px] lg:h-[430px] lg:w-[430px] -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden shadow-[0_25px_65px_rgba(30,71,82,0.22)] border-[8px] border-white bg-[#1E4752]/5">
+              <div className="group absolute top-1/2 left-1/2 z-20 h-[275px] w-[275px] sm:h-[375px] sm:w-[375px] lg:h-[415px] lg:w-[415px] -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden shadow-[0_24px_60px_rgba(30,71,82,0.18)] border-[8px] border-white bg-[#1E4752]/5">
                 <img
                   src={centerCircleImage}
                   alt="Trải nghiệm nghỉ dưỡng đẳng cấp"
@@ -241,12 +241,12 @@ export default function TravelDestinations() {
 
               <button
                 type="button"
-                aria-label="Xem bộ sưu tập không gian nghỉ dưỡng"
+                aria-label="Khám phá chi tiết không gian nghỉ dưỡng"
                 onClick={() =>
                   setActiveModalService({
                     title: activeHotel
-                      ? `Không Gian & Điểm Cộng Tại ${activeHotel.name}`
-                      : 'Hệ Sinh Thái Khách Sạn & Phòng Nghỉ Tuyển Chọn Traveleke',
+                      ? `Không gian & điểm cộng tại ${activeHotel.name}`
+                      : 'Hệ sinh thái khách sạn & phòng nghỉ tuyển chọn Traveleke',
                     subtitle: 'Lễ tân tận tâm 24/7 • Vị trí đắc địa • Hỗ trợ Check-in/Check-out linh hoạt',
                     description: activeHotel
                       ? `${activeHotel.description} Địa chỉ: ${activeHotel.address}.`
@@ -254,17 +254,16 @@ export default function TravelDestinations() {
                     highlights: HIGHLIGHT_CHECKMARKS,
                   })
                 }
-                className="lux-press group absolute top-[11%] right-[15%] sm:top-[10%] sm:right-[16%] z-30 flex h-16 w-16 sm:h-[78px] sm:w-[78px] items-center justify-center rounded-xl bg-[#1E4752] text-white shadow-[0_16px_36px_rgba(30,71,82,0.35)] hover:bg-[#E8A700] hover:text-[#1E4752] transition-all duration-300 cursor-pointer"
+                className="group absolute top-[11%] right-[15%] sm:top-[10%] sm:right-[16%] z-30 flex h-15 w-15 sm:h-[72px] sm:w-[72px] items-center justify-center rounded-2xl bg-[#1E4752] text-[#E8A700] shadow-[0_14px_32px_rgba(30,71,82,0.3)] hover:bg-[#E8A700] hover:text-[#1E4752] active:scale-[0.97] transition-all duration-300 cursor-pointer"
               >
-                <span className="absolute inset-0 rounded-xl border-2 border-[#1E4752]/40 animate-ping opacity-30 pointer-events-none" />
-                <Play className="h-6 w-6 fill-current ml-0.5 transition-transform duration-300 group-hover:scale-110" />
+                <Compass className="h-6 w-6 transition-transform duration-300 group-hover:rotate-12" />
               </button>
 
-              <div className="group absolute bottom-0 right-0 z-30 h-[170px] w-[170px] sm:h-[230px] sm:w-[230px] lg:h-[255px] lg:w-[255px] rounded-2xl overflow-hidden shadow-[0_14px_35px_rgba(30,71,82,0.18)] border-4 border-white bg-[#1E4752]/5">
+              <div className="group absolute bottom-0 right-0 z-30 h-[165px] w-[165px] sm:h-[220px] sm:w-[220px] lg:h-[245px] lg:w-[245px] rounded-2xl overflow-hidden shadow-[0_14px_35px_rgba(30,71,82,0.16)] border-4 border-white bg-[#1E4752]/5">
                 <img
                   src={bottomRightImage}
                   alt="Hồ bơi nghỉ dưỡng ngoài trời"
-                  className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+                  className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                   onError={(e) => {
                     (e.target as HTMLImageElement).src = DEFAULT_COLLAGE.bottomRight;
                   }}
@@ -277,10 +276,10 @@ export default function TravelDestinations() {
                 <button
                   type="button"
                   onClick={() => setSelectedHotelIndex(-1)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer border ${
                     selectedHotelIndex === -1
-                      ? 'bg-[#1E4752] text-white shadow-xs'
-                      : 'bg-[#EBE5D5]/60 text-[#1E4752] hover:bg-[#EBE5D5]'
+                      ? 'bg-[#1E4752] text-white border-[#1E4752] shadow-2xs'
+                      : 'bg-white text-[#1E4752] border-[#1E4752]/15 hover:border-[#1E4752]/40'
                   }`}
                 >
                   Hệ thống Traveleke
@@ -290,10 +289,10 @@ export default function TravelDestinations() {
                     key={hotel.id}
                     type="button"
                     onClick={() => setSelectedHotelIndex(idx)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 border ${
                       selectedHotelIndex === idx
-                        ? 'bg-[#1E4752] text-white shadow-xs'
-                        : 'bg-[#EBE5D5]/60 text-[#1E4752] hover:bg-[#EBE5D5]'
+                        ? 'bg-[#1E4752] text-white border-[#1E4752] shadow-2xs'
+                        : 'bg-white text-[#1E4752] border-[#1E4752]/15 hover:border-[#1E4752]/40'
                     }`}
                   >
                     <Star className="w-3 h-3 text-[#E8A700] fill-[#E8A700]" />
@@ -310,17 +309,18 @@ export default function TravelDestinations() {
             }`}
           >
             <div className="space-y-2.5">
-              <p className="text-base sm:text-[17px] font-medium text-[#1E4752]">
+              <p className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#1E4752]/80">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
                 Bảo chứng chất lượng lưu trú trên toàn quốc
               </p>
-              <h2 className="text-2xl sm:text-[34px] lg:text-[38px] font-bold uppercase text-[#111827] leading-[1.24] tracking-tight">
+              <h2 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-semibold text-[#1E4752] leading-[1.18] tracking-tight text-balance">
                 {activeHotel
-                  ? `ĐIỂM MẠNH LƯU TRÚ & PHỤC VỤ TẠI ${activeHotel.name.toUpperCase()}`
-                  : 'HỆ THỐNG KHÁCH SẠN TUYỂN CHỌN VỚI DỊCH VỤ LỄ TÂN & CSKH TẬN TÂM'}
+                  ? `Điểm mạnh lưu trú & phục vụ tại ${activeHotel.name}`
+                  : 'Hệ thống khách sạn tuyển chọn với dịch vụ lễ tân & CSKH tận tâm'}
               </h2>
             </div>
 
-            <p className="text-sm sm:text-[15px] text-gray-500 leading-relaxed font-normal">
+            <p className="text-sm sm:text-[15px] text-[#1E4752]/75 leading-relaxed">
               {activeHotel ? (
                 <>
                   Khám phá <strong className="text-[#1E4752] font-semibold">{activeHotel.name}</strong> ({activeHotel.address}) — {activeHotel.description} Khách sạn ghi điểm với đội ngũ lễ tân đón tiếp nồng hậu, hỗ trợ thủ tục Check-in / Check-out nhanh chóng cùng hệ thống phòng nghỉ đạt chuẩn kiểm định của Traveleke.
@@ -330,24 +330,26 @@ export default function TravelDestinations() {
               )}
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-4 gap-x-8 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3.5 gap-x-8 pt-1">
               {HIGHLIGHT_CHECKMARKS.map((item) => (
-                <div key={item} className="flex items-center gap-3">
-                  <Check className="w-5 h-5 text-[#1E4752] shrink-0 stroke-[2.5]" />
-                  <span className="text-base sm:text-[17px] font-medium text-[#111827]">
+                <div key={item} className="flex items-center gap-2.5">
+                  <span className="w-5 h-5 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                    <Check className="w-3 h-3 stroke-[3]" />
+                  </span>
+                  <span className="text-sm sm:text-[15px] font-semibold text-[#1E4752]">
                     {item}
                   </span>
                 </div>
               ))}
             </div>
 
-            <div className="pt-3">
+            <div className="pt-2">
               <Link
                 href={activeHotel ? `/hotels_home/${activeHotel.id}` : '/hotels_home'}
-                className="lux-press inline-flex items-center gap-2.5 rounded-lg bg-[#1E4752] hover:bg-[#16363f] text-white px-7 py-3.5 text-sm sm:text-[15px] font-medium shadow-[0_10px_24px_rgba(30,71,82,0.2)] hover:shadow-[0_14px_30px_rgba(30,71,82,0.3)] transition-all group"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white px-6 py-3 text-sm font-semibold shadow-sm active:scale-[0.985] transition-all group"
               >
-                <span>Khám phá</span>
-                <ChevronRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-1" />
+                <span>Khám phá khách sạn</span>
+                <ChevronRight className="w-4 h-4 text-[#E8A700] transition-transform duration-300 group-hover:translate-x-0.5" />
               </Link>
             </div>
           </div>
@@ -355,60 +357,61 @@ export default function TravelDestinations() {
       </section>
 
       {/* 2. HOTEL PLUS POINTS & ROOM QUALITY PILLARS SECTION */}
-      <section className="border-t border-[#EBE5D5] bg-white py-16 sm:py-24">
-        <div className="max-w-[1620px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-16">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
+      <section className="border-t border-[#1E4752]/10 bg-white py-16 sm:py-24">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-14 items-start">
             <div
               className={`lg:col-span-5 space-y-5 transition-all duration-700 delay-100 ${
                 isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
               }`}
             >
               <div className="space-y-2.5">
-                <p className="text-base sm:text-[17px] font-medium text-[#1E4752]">
+                <p className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#1E4752]/80">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
                   Điểm cộng từ dịch vụ đến không gian phòng
                 </p>
-                <h2 className="text-2xl sm:text-[34px] lg:text-[38px] font-bold uppercase text-[#111827] leading-[1.24] tracking-tight">
-                  VÌ SAO DU KHÁCH TIN CHỌN KHÁCH SẠN & PHÒNG NGHỈ TRÊN TRAVELEKE
+                <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E4752] leading-[1.2] tracking-tight text-balance">
+                  Vì sao du khách tin chọn khách sạn & phòng nghỉ trên Traveleke
                 </h2>
               </div>
 
-              <p className="text-sm sm:text-[15px] text-gray-500 leading-relaxed font-normal">
+              <p className="text-sm sm:text-[15px] text-[#1E4752]/75 leading-relaxed">
                 Chúng tôi tập trung vào những giá trị cốt lõi quyết định sự hài lòng của du khách: từ nụ cười đón tiếp của lễ tân, thủ tục nhận – trả phòng không chờ đợi, dịch vụ chăm sóc khách hàng 24/7 cho đến chất lượng cách âm, giường nệm và tầm nhìn của từng căn phòng.
               </p>
 
-              <div className="pt-3">
+              <div className="pt-2">
                 <Link
                   href="/room_home"
-                  className="lux-press inline-flex items-center gap-2.5 rounded-lg bg-[#1E4752] hover:bg-[#16363f] text-white px-7 py-3.5 text-sm sm:text-[15px] font-medium shadow-[0_10px_24px_rgba(30,71,82,0.2)] hover:shadow-[0_14px_30px_rgba(30,71,82,0.3)] transition-all group"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white px-6 py-3 text-sm font-semibold shadow-sm active:scale-[0.985] transition-all group"
                 >
                   <span>Xem bộ sưu tập phòng</span>
-                  <ChevronRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-1" />
+                  <ChevronRight className="w-4 h-4 text-[#E8A700] transition-transform duration-300 group-hover:translate-x-0.5" />
                 </Link>
               </div>
             </div>
 
-            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-8 lg:gap-9 pt-2">
+            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-6 pt-1">
               {DETAILED_LUXURY_SERVICES.map((service, idx) => {
                 const ServiceIcon = service.Icon;
                 return (
                   <div
                     key={service.id}
                     style={{ transitionDelay: `${200 + idx * 110}ms` }}
-                    className={`group flex flex-col items-start rounded-2xl p-4 -m-4 hover:bg-[#EBE5D5]/25 transition-all duration-500 ${
+                    className={`group flex flex-col items-start rounded-2xl p-6 border border-[#1E4752]/12 bg-[#1E4752]/[0.02] hover:bg-white hover:border-[#1E4752]/30 hover:shadow-md transition-all duration-300 ${
                       isVisible
                         ? 'opacity-100 translate-y-0'
                         : 'opacity-0 translate-y-8'
                     }`}
                   >
-                    <div className="transition-transform duration-500 group-hover:scale-110 group-hover:-translate-y-1">
-                      <ServiceIcon className="w-16 h-16" />
+                    <div className="transition-transform duration-300 group-hover:scale-105">
+                      <ServiceIcon className="w-14 h-14" />
                     </div>
 
-                    <h3 className="mt-6 text-xl sm:text-[22px] font-semibold text-[#111827] group-hover:text-[#1E4752] transition-colors">
+                    <h3 className="mt-5 text-lg font-bold text-[#1E4752] leading-snug">
                       {service.title}
                     </h3>
 
-                    <p className="mt-3.5 text-sm sm:text-[15px] text-gray-500 leading-relaxed">
+                    <p className="mt-2.5 text-sm text-[#1E4752]/75 leading-relaxed">
                       {service.description}
                     </p>
 
@@ -430,10 +433,10 @@ export default function TravelDestinations() {
                           highlights: found ? found.highlights : service.highlights,
                         });
                       }}
-                      className="mt-6 inline-flex items-center gap-1 text-sm sm:text-[15px] font-semibold text-[#111827] hover:text-[#1E4752] transition-colors cursor-pointer group/btn"
+                      className="mt-auto pt-5 inline-flex items-center gap-1 text-sm font-bold text-[#1E4752] hover:underline underline-offset-4 transition-colors cursor-pointer group/btn"
                     >
                       <span>Chi tiết</span>
-                      <ChevronRight className="w-4 h-4 text-[#1E4752] transition-transform duration-300 group-hover/btn:translate-x-1" />
+                      <ChevronRight className="w-4 h-4 text-[#1E4752] transition-transform duration-300 group-hover/btn:translate-x-0.5" />
                     </button>
                   </div>
                 );
@@ -463,16 +466,18 @@ export default function TravelDestinations() {
           onClick={() => setActiveModalService(null)}
         >
           <div
-            className="lux-scale-in relative w-full max-w-5xl rounded-3xl bg-white border border-[#1E4752]/15 p-6 sm:p-10 shadow-2xl max-h-[90vh] overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            className="relative w-full max-w-4xl rounded-2xl bg-white border border-[#1E4752]/15 p-6 sm:p-8 shadow-2xl max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 border-b border-[#1E4752]/10 pb-5">
               <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EBE5D5] px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-[#1E4752]">
-                  <Sparkles className="w-3.5 h-3.5 text-[#E8A700]" />
-                  <span>Trải Nghiệm Thượng Lưu</span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4752] px-3 py-1 text-xs font-semibold text-[#E8A700]">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Tiêu chuẩn Traveleke</span>
                 </span>
-                <h3 className="mt-2 font-display text-2xl sm:text-3xl font-bold text-[#1E4752]">
+                <h3 className="mt-2.5 font-display text-2xl sm:text-3xl font-semibold text-[#1E4752]">
                   {activeModalService.title}
                 </h3>
                 <p className="mt-1 text-xs sm:text-sm font-medium text-[#1E4752]/70">
@@ -481,22 +486,25 @@ export default function TravelDestinations() {
               </div>
               <button
                 type="button"
+                aria-label="Đóng hộp thoại"
                 onClick={() => setActiveModalService(null)}
-                className="rounded-full p-2 text-[#1E4752]/70 hover:bg-[#1E4752]/10 hover:text-[#1E4752] transition cursor-pointer"
+                className="rounded-lg p-2 text-[#1E4752]/70 hover:bg-[#1E4752]/10 hover:text-[#1E4752] transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="mt-5 space-y-6">
-              <p className="text-sm sm:text-base text-[#1E4752]/85 leading-relaxed">
+              <p className="text-sm sm:text-base text-[#1E4752]/80 leading-relaxed">
                 {activeModalService.description}
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-2xl bg-[#EBE5D5]/45 p-4 border border-[#1E4752]/10">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[#1E4752]/[0.03] p-4 border border-[#1E4752]/10">
                 {activeModalService.highlights.map((hl) => (
                   <div key={hl} className="flex items-center gap-2.5 text-sm font-semibold text-[#1E4752]">
-                    <Check className="w-4 h-4 text-[#E8A700] shrink-0 stroke-[2.5]" />
+                    <span className="w-5 h-5 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </span>
                     <span>{hl}</span>
                   </div>
                 ))}
@@ -505,27 +513,27 @@ export default function TravelDestinations() {
               {rooms.length > 0 && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#1E4752]">
-                      Hạng Phòng & Khách Sạn Nổi Bật Từ Hệ Thống (Live API)
+                    <h4 className="text-sm font-bold text-[#1E4752]">
+                      Hạng phòng & khách sạn nổi bật
                     </h4>
                     <Link
                       href="/hotels_home"
-                      className="text-xs font-bold text-[#1E4752] hover:text-[#E8A700] flex items-center gap-1"
+                      className="text-xs font-bold text-[#1E4752] hover:underline underline-offset-4 flex items-center gap-1"
                     >
                       <span>Xem tất cả</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     {rooms.slice(0, 3).map((room) => (
                       <Link
                         key={room.id}
                         href={`/hotels_home/${room.hotelId}`}
                         onClick={() => setActiveModalService(null)}
-                        className="group rounded-2xl border border-[#1E4752]/12 bg-white overflow-hidden shadow-xs hover:shadow-md hover:border-[#E8A700] transition-all flex flex-col"
+                        className="group rounded-xl border border-[#1E4752]/12 bg-white overflow-hidden shadow-2xs hover:shadow-md hover:border-[#1E4752]/35 transition-all flex flex-col"
                       >
-                        <div className="h-48 w-full overflow-hidden bg-[#1E4752]/5">
+                        <div className="h-44 w-full overflow-hidden bg-[#1E4752]/5">
                           <img
                             src={resolveBackendImage(room.coverImageUrl, DEFAULT_COLLAGE.topLeft)}
                             alt={room.name}
@@ -534,14 +542,17 @@ export default function TravelDestinations() {
                         </div>
                         <div className="p-3.5 flex-1 flex flex-col justify-between">
                           <div>
-                            <h5 className="text-xs font-extrabold text-[#1E4752] line-clamp-1">{room.name}</h5>
-                            <p className="mt-1 text-[11px] text-[#1E4752]/65 line-clamp-2">{room.description}</p>
+                            <h5 className="text-xs font-bold text-[#1E4752] line-clamp-1">{room.name}</h5>
+                            <p className="mt-1 text-[11px] text-[#1E4752]/70 line-clamp-2">{room.description}</p>
                           </div>
-                          <div className="mt-2.5 pt-2 border-t border-[#1E4752]/8 flex items-center justify-between">
+                          <div className="mt-2.5 pt-2 border-t border-[#1E4752]/10 flex items-center justify-between">
                             <span className="tabular-nums text-xs font-extrabold text-[#1E4752]">
                               {Number(room.pricePerNight).toLocaleString('vi-VN')} ₫/đêm
                             </span>
-                            <span className="text-[11px] font-bold text-[#E8A700]">Đặt ngay →</span>
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E4752]">
+                              <span>Đặt ngay</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </span>
                           </div>
                         </div>
                       </Link>
@@ -554,14 +565,14 @@ export default function TravelDestinations() {
                 <button
                   type="button"
                   onClick={() => setActiveModalService(null)}
-                  className="px-5 py-2.5 rounded-xl border border-[#1E4752]/20 text-sm font-bold text-[#1E4752] hover:bg-[#1E4752]/5 transition cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl border border-[#1E4752]/20 text-sm font-semibold text-[#1E4752] hover:bg-[#1E4752]/5 transition cursor-pointer"
                 >
                   Đóng
                 </button>
                 <Link
                   href="/hotels_home"
                   onClick={() => setActiveModalService(null)}
-                  className="px-6 py-2.5 rounded-xl bg-[#1E4752] text-white text-sm font-bold hover:bg-[#16363f] transition inline-flex items-center gap-2"
+                  className="px-6 py-2.5 rounded-xl bg-[#1E4752] text-white text-sm font-semibold hover:bg-[#16363f] transition inline-flex items-center gap-2"
                 >
                   <span>Khám phá khách sạn ngay</span>
                   <ChevronRight className="w-4 h-4 text-[#E8A700]" />
@@ -571,8 +582,6 @@ export default function TravelDestinations() {
           </div>
         </div>
       )}
-
-
     </div>
   );
 }

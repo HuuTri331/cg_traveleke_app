@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
+import { Button } from '@/components/ui/Button';
 import { HotelTable } from '@/features/hotels/components/HotelTable';
 import { HotelCreateModal } from '@/features/hotels/components/HotelCreateModal';
 import { HotelEditModal } from '@/features/hotels/components/HotelEditModal';
@@ -13,6 +14,7 @@ import { useHotels } from '@/features/hotels/hooks/useHotels';
 import { Hotel, HotelStatus } from '@/types/hotel';
 import { Room } from '@/types/room';
 import { hotelsApi } from '@/services/api/hotels.api';
+import { Plus, RefreshCw } from 'lucide-react';
 
 export default function HotelsPage() {
   const {
@@ -27,7 +29,6 @@ export default function HotelsPage() {
     setLocationId,
     hotelTypeId,
     setHotelTypeId,
-    currentPage,
     setCurrentPage,
     refresh,
     showSuccessToast,
@@ -76,24 +77,44 @@ export default function HotelsPage() {
     try {
       await hotelsApi.update(hotel.id, { status: nextStatus });
       showSuccessToast(
-        'Đã đổi trạng thái',
-        `Khách sạn "${hotel.name}" đã được chuyển sang trạng thái ${nextStatus}.`
+        'Đã cập nhật trạng thái',
+        `Cơ sở "${hotel.name}" đã được chuyển sang trạng thái ${nextStatus}.`
       );
       refresh();
-    } catch (err: any) {
-      showErrorToast('Lỗi cập nhật trạng thái', err.message);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Không thể cập nhật trạng thái khách sạn.';
+      showErrorToast('Lỗi cập nhật trạng thái', msg);
     }
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Breadcrumb & Title */}
+    <div className="space-y-5">
       <Breadcrumb
         pageTitle="Quản Lý Khách Sạn"
-        items={[{ label: 'Danh Sách Khách Sạn' }]}
+        description="Quản lý danh mục cơ sở lưu trú, tiêu chuẩn sao, khung giờ nhận trả phòng và thư viện hình ảnh"
+        items={[{ label: 'Danh mục lưu trú' }, { label: 'Khách sạn' }]}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
+              onClick={refresh}
+            >
+              Làm mới
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Plus className="h-3.5 w-3.5" />}
+              onClick={() => setCreateModalOpen(true)}
+            >
+              Thêm khách sạn
+            </Button>
+          </div>
+        }
       />
 
-      {/* Main Table Card */}
       <HotelTable
         hotels={hotels}
         loading={loading}
@@ -114,14 +135,12 @@ export default function HotelsPage() {
         onToggleStatus={handleToggleStatus}
       />
 
-      {/* Create Modal */}
       <HotelCreateModal
         isOpen={createModalOpen}
         onClose={() => setCreateModalOpen(false)}
         onSuccess={refresh}
       />
 
-      {/* Edit Modal */}
       <HotelEditModal
         hotel={selectedHotel}
         isOpen={editModalOpen}
@@ -129,7 +148,6 @@ export default function HotelsPage() {
         onSuccess={refresh}
       />
 
-      {/* Gallery Modal */}
       <HotelGalleryModal
         hotel={selectedHotel}
         isOpen={galleryModalOpen}
@@ -137,7 +155,6 @@ export default function HotelsPage() {
         onSuccess={refresh}
       />
 
-      {/* Hotel Detail Modal (With rooms list & room detail inspector) */}
       <HotelDetailModal
         hotel={selectedHotel}
         isOpen={detailModalOpen}
@@ -148,7 +165,6 @@ export default function HotelsPage() {
         onAddRoomForHotel={handleAddRoomForHotel}
       />
 
-      {/* Room Detail Modal triggered from Hotel Detail */}
       <RoomDetailModal
         room={selectedRoom}
         hotels={hotels}
@@ -162,7 +178,6 @@ export default function HotelsPage() {
         }}
       />
 
-      {/* Room Create Modal triggered directly for this hotel */}
       <RoomCreateModal
         hotels={hotels}
         defaultHotelId={roomCreateHotelId}

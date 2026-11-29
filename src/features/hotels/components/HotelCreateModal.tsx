@@ -50,7 +50,10 @@ export function HotelCreateModal({
   const [autoSlug, setAutoSlug] = useState(true);
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
       setFormData({
         name: '',
         slug: '',
@@ -69,7 +72,10 @@ export function HotelCreateModal({
       setNewFiles([]);
       setPrimaryNewIndex(0);
       setAutoSlug(true);
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -109,7 +115,7 @@ export function HotelCreateModal({
             const primaryId = uploaded[primaryNewIndex]?.id || uploaded[0].id;
             await hotelsApi.setPrimaryImage(createdHotel.id, primaryId);
           }
-        } catch (uploadErr: any) {
+        } catch (uploadErr: unknown) {
           console.error('Failed to batch upload hotel images:', uploadErr);
         }
       }
@@ -117,8 +123,8 @@ export function HotelCreateModal({
       success('Thành công', `Đã thêm khách sạn "${formData.name}" với ${newFiles.length} ảnh vào hệ thống!`);
       onSuccess();
       onClose();
-    } catch (err: any) {
-      error('Lỗi tạo khách sạn', err.message);
+    } catch (err: unknown) {
+      error('Lỗi tạo khách sạn', err instanceof Error ? err.message : 'Không thể tạo khách sạn.');
     } finally {
       setIsSubmitting(false);
     }

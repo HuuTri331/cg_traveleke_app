@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Sparkles, CheckCircle2, RefreshCw, AlertCircle } from 'lucide-react';
 import {
   promotionsApi,
@@ -14,6 +14,33 @@ interface BookingBenefitPanelProps {
   mode: 'STAFF' | 'CUSTOMER';
 }
 
+type RefundChannel = 'VNPAY_PROVIDER' | 'BANK_TRANSFER_PROOF' | 'CASH_RECEIPT';
+
+const BENEFIT_KIND_LABELS: Record<string, string> = {
+  ROOM_PRICE_ADJUSTMENT: 'Điều chỉnh giảm giá phòng',
+  SERVICE_BENEFIT_CREDIT: 'Tín dụng dịch vụ tặng kèm',
+  INCLUDED_QUOTA: 'Suất dịch vụ miễn phí',
+};
+
+const ACCOUNT_STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Chờ duyệt',
+  APPROVED: 'Đang hiệu lực',
+  SETTLED: 'Đã tất toán',
+  EXPIRED: 'Hết hạn',
+  CANCELLED: 'Đã hủy',
+};
+
+function extractErrMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybe = err as { response?: { data?: { message?: string | string[] } }; message?: string };
+    const msg = maybe.response?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (typeof maybe.message === 'string' && maybe.message.trim()) return maybe.message;
+  }
+  return fallback;
+}
+
 export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProps) {
   const [folio, setFolio] = useState<BookingBenefitFolioResponse | null>(null);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
@@ -22,11 +49,11 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
   const [serviceReqId, setServiceReqId] = useState('');
   const [reason, setReason] = useState('');
   const [payoutReceiptRef, setPayoutReceiptRef] = useState('');
-  const [refundChannel, setRefundChannel] = useState<'VNPAY_PROVIDER' | 'BANK_TRANSFER_PROOF' | 'CASH_RECEIPT'>('VNPAY_PROVIDER');
+  const [refundChannel, setRefundChannel] = useState<RefundChannel>('VNPAY_PROVIDER');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const loadFolio = async () => {
+  const loadFolio = useCallback(async () => {
     try {
       setLoading(true);
       const [data, reqs] = await Promise.all([
@@ -42,20 +69,22 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
     } finally {
       setLoading(false);
     }
-  };
+  }, [bookingId, mode]);
 
   useEffect(() => {
-    if (bookingId) loadFolio();
-  }, [bookingId]);
+    if (bookingId) {
+      void Promise.resolve().then(loadFolio);
+    }
+  }, [bookingId, loadFolio]);
 
   const handleEvaluate = async () => {
     try {
       setSubmitting(true);
       await promotionsApi.evaluateBookingBenefits(bookingId);
-      setNotice({ type: 'success', text: 'Đã quét và cập nhật quyền lợi khuyến mãi theo đêm cho đơn đặt phòng!' });
+      setNotice({ type: 'success', text: 'Đã quét và cập nhật quyền lợi khuyến mãi theo đêm cho đơn đặt phòng.' });
       await loadFolio();
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể quét quyền lợi khuyến mãi' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', text: extractErrMessage(err, 'Không thể quét quyền lợi khuyến mãi') });
     } finally {
       setSubmitting(false);
     }
@@ -77,11 +106,11 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
       });
       setNotice({
         type: 'success',
-        text: 'Đã xác nhận đồng ý dùng khoản giảm giá phòng để cấn trừ dịch vụ tại khách sạn!',
+        text: 'Đã xác nhận đồng ý dùng khoản giảm giá phòng để cấn trừ dịch vụ tại khách sạn.',
       });
       await loadFolio();
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể xác nhận đồng ý cấn trừ' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', text: extractErrMessage(err, 'Không thể xác nhận đồng ý cấn trừ') });
     } finally {
       setSubmitting(false);
     }
@@ -108,11 +137,11 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
       setReason('');
       setNotice({
         type: 'success',
-        text: `Đã cấn trừ ${Number(res.redeemedAmount || 0).toLocaleString('vi-VN')}đ cho phiếu DV #${res.serviceRequestId}. Khách cần trả thêm: ${Number(res.remainingServicePayable || 0).toLocaleString('vi-VN')}đ`,
+        text: `Đã cấn trừ ${Number(res.redeemedAmount || 0).toLocaleString('vi-VN')} ₫ cho phiếu DV #${res.serviceRequestId}. Khách cần trả thêm: ${Number(res.remainingServicePayable || 0).toLocaleString('vi-VN')} ₫`,
       });
       await loadFolio();
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể cấn trừ dịch vụ' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', text: extractErrMessage(err, 'Không thể cấn trừ dịch vụ') });
     } finally {
       setSubmitting(false);
     }
@@ -125,14 +154,14 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
       case 'PROCESSING':
         return 'Đang xử lý';
       case 'UNKNOWN_RECONCILE':
-        return 'Không rõ kết quả (Chờ đối soát)';
+        return 'Chờ đối soát';
       case 'SIMULATED_SUCCEEDED':
-        return 'Đã mô phỏng hoàn (Chưa thực chi)';
+        return 'Đã mô phỏng hoàn';
       case 'MANUAL_TEST_VERIFIED':
-        return 'Đã xác nhận phiếu chi test';
+        return 'Đã xác nhận phiếu chi thử nghiệm';
       case 'SANDBOX_ACCEPTED':
       case 'SANDBOX_SETTLED':
-        return 'Đã xác nhận hoàn test (Sandbox)';
+        return 'Đã xác nhận hoàn thử nghiệm';
       case 'FAILED':
         return 'Thất bại';
       default:
@@ -156,22 +185,19 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
       const amtText = Number(
         res.simulatedRefundAmount || res.settledRefundAmount || res.reservedRefundAmount || 0,
       ).toLocaleString('vi-VN');
-      let msg = `Đã gửi yêu cầu hoàn ${amtText}đ (${getRefundIntentStatusLabel(res.status)}) — Môi trường demo, chưa thực chi.`;
+      let msg = `Đã gửi yêu cầu hoàn ${amtText} ₫ (${getRefundIntentStatusLabel(res.status)}).`;
       if (res.status === 'SIMULATED_SUCCEEDED' || res.status === 'MANUAL_TEST_VERIFIED') {
-        msg = `Đã mô phỏng hoàn ${amtText}đ — chưa thực chi (${getRefundIntentStatusLabel(res.status)}).`;
+        msg = `Đã mô phỏng hoàn ${amtText} ₫ (${getRefundIntentStatusLabel(res.status)}).`;
       } else if (res.status === 'SANDBOX_SETTLED' || res.status === 'SANDBOX_ACCEPTED') {
-        msg = `Đã xác nhận hoàn thử nghiệm Sandbox ${amtText}đ (${getRefundIntentStatusLabel(res.status)} — tiền test).`;
+        msg = `Đã xác nhận hoàn thử nghiệm ${amtText} ₫ (${getRefundIntentStatusLabel(res.status)}).`;
       } else if (res.status === 'UNKNOWN_RECONCILE') {
-        msg = `Lệnh hoàn ${amtText}đ đang ở trạng thái Không rõ kết quả — chờ đối soát, tuyệt đối không gửi lại thủ công.`;
+        msg = `Lệnh hoàn ${amtText} ₫ đang chờ đối soát — tuyệt đối không gửi lại thủ công.`;
       }
-      setNotice({
-        type: 'success',
-        text: msg,
-      });
+      setNotice({ type: 'success', text: msg });
       setPayoutReceiptRef('');
       await loadFolio();
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể tất toán hoàn tiền' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', text: extractErrMessage(err, 'Không thể tất toán hoàn tiền') });
     } finally {
       setSubmitting(false);
     }
@@ -179,27 +205,40 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
 
   if (loading) {
     return (
-      <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 text-xs text-gray-500">
-        Đang tải sổ quyền lợi khuyến mãi & đối soát...
+      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/60 space-y-2.5">
+        <div className="h-4 w-56 rounded ops-skeleton" />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="h-14 rounded-lg ops-skeleton" />
+          <div className="h-14 rounded-lg ops-skeleton" />
+          <div className="h-14 rounded-lg ops-skeleton" />
+          <div className="h-14 rounded-lg ops-skeleton" />
+        </div>
       </div>
     );
   }
 
+  const controlCls =
+    'px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/25';
+
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50/40 dark:border-amber-800 dark:bg-amber-950/20 p-4 space-y-3 text-xs">
+    <div className="rounded-xl border border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-900/70 p-4 space-y-3 text-xs">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h4 className="font-bold text-amber-900 dark:text-amber-300 flex items-center gap-1.5 uppercase tracking-wider">
-          <Sparkles className="w-4 h-4 text-amber-600" />
-          Sổ Quyền Lợi Khuyến Mãi, Hoàn Tiền & Cấn Trừ Dịch Vụ (INV-P03 / INV-P12)
+        <h4 className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 text-xs sm:text-sm">
+          <Sparkles className="w-4 h-4 text-amber-500" />
+          <span>Sổ quyền lợi khuyến mãi, hoàn tiền & cấn trừ dịch vụ</span>
         </h4>
         <div className="flex items-center gap-2">
           {mode === 'STAFF' && (
             <Button size="sm" variant="outline" disabled={submitting} onClick={handleEvaluate}>
               <RefreshCw className="w-3.5 h-3.5 mr-1" />
-              Quét Ưu Đãi Đêm Lưu Trú
+              Quét ưu đãi đêm lưu trú
             </Button>
           )}
-          <button type="button" onClick={loadFolio} className="text-2xs font-semibold text-amber-700 hover:underline">
+          <button
+            type="button"
+            onClick={loadFolio}
+            className="text-xs font-semibold text-brand-600 dark:text-brand-300 hover:underline cursor-pointer"
+          >
             Làm mới
           </button>
         </div>
@@ -209,8 +248,8 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
         <div
           className={`p-2.5 rounded-lg border flex items-center gap-2 ${
             notice.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-red-50 border-red-200 text-red-800'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200'
+              : 'bg-red-50 border-red-200 text-red-800 dark:bg-red-950/40 dark:border-red-800 dark:text-red-200'
           }`}
         >
           <AlertCircle className="w-4 h-4 shrink-0" />
@@ -220,49 +259,44 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
 
       {folio && (
         <>
-          {folio.isDemoMode !== false && (
-            <div className="p-2 rounded-lg bg-amber-100/90 border border-amber-300 text-amber-900 font-semibold flex items-center justify-between gap-2">
-              <span>Môi trường demo — không có chuyển tiền thật (Chế độ: {folio.refundProviderMode || 'MOCK'})</span>
+          {mode === 'STAFF' && folio.isDemoMode !== false && (
+            <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 font-medium flex flex-wrap items-center justify-between gap-2">
+              <span>Chế độ đối soát hoàn tiền: {folio.refundProviderMode || 'MOCK'}</span>
               {Number(folio.simulatedRefundedAmount || 0) > 0 && (
-                <span>
-                  Đã mô phỏng hoàn: {Number(folio.simulatedRefundedAmount).toLocaleString('vi-VN')} ₫ (chưa thực chi)
+                <span className="tabular-nums font-semibold">
+                  Đã mô phỏng hoàn: {Number(folio.simulatedRefundedAmount).toLocaleString('vi-VN')} ₫
                 </span>
               )}
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <div className="p-2.5 rounded-lg bg-white border border-amber-100 dark:bg-gray-900 dark:border-gray-800">
-              <span className="text-2xs text-gray-500 block">Tổng đơn ghi nhận trên VNPay:</span>
-              <span className="text-sm font-black text-gray-900 dark:text-white">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 tabular-nums">
+            <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Tổng đơn ghi nhận trên VNPay</span>
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 block">
                 {Number(folio.originalEstimatedTotal || 0).toLocaleString('vi-VN')} ₫
               </span>
             </div>
-            <div className="p-2.5 rounded-lg bg-white border border-amber-200 dark:bg-gray-900 dark:border-amber-900">
-              <span className="text-2xs text-amber-700 block">Chờ hoàn tiền (Chưa đồng ý cấn trừ):</span>
-              <span className="text-sm font-black text-amber-700">
+            <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/60">
+              <span className="text-[11px] text-amber-700 dark:text-amber-300 block">Chờ hoàn tiền</span>
+              <span className="text-sm font-bold text-amber-700 dark:text-amber-300 mt-0.5 block">
                 {Number(folio.adjustmentRefundableWithoutConsent ?? folio.refundReceivableAmount ?? 0).toLocaleString('vi-VN')} ₫
               </span>
             </div>
-            <div className="p-2.5 rounded-lg bg-white border border-emerald-200 dark:bg-gray-900 dark:border-emerald-900">
-              <span className="text-2xs text-emerald-700 block">Số dư dùng được cho Dịch Vụ:</span>
-              <span className="text-sm font-black text-emerald-700">
+            <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/60">
+              <span className="text-[11px] text-emerald-700 dark:text-emerald-300 block">Số dư dùng cho dịch vụ</span>
+              <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300 mt-0.5 block">
                 {Number(folio.availableServiceCredit || 0).toLocaleString('vi-VN')} ₫
-                {folio.availableQuota > 0 ? ` • ${folio.availableQuota} suất gói` : ''}
+                {folio.availableQuota > 0 ? ` • ${folio.availableQuota} suất` : ''}
               </span>
-              {Number(folio.refundableButOffsetPermitted || 0) > 0 && (
-                <span className="text-[10px] text-gray-500 block mt-0.5">
-                  (Cùng khoản giảm giá phòng đã đồng ý cấn trừ hoặc hoàn phần dư)
-                </span>
-              )}
             </div>
-            <div className="p-2.5 rounded-lg bg-white border border-indigo-200 dark:bg-gray-900 dark:border-indigo-900">
-              <span className="text-2xs text-indigo-700 block">Tổng nghĩa vụ quyền lợi ròng:</span>
-              <span className="text-sm font-black text-indigo-700">
+            <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400 block">Nghĩa vụ quyền lợi ròng</span>
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 block">
                 {Number(folio.totalOutstandingLiability ?? folio.refundReceivableAmount ?? 0).toLocaleString('vi-VN')} ₫
               </span>
               {Number(folio.pendingRefundSettlementAmount || 0) > 0 && (
-                <span className="text-[10px] text-amber-600 font-semibold block mt-0.5">
+                <span className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold block mt-0.5">
                   Đang xử lý hoàn: {Number(folio.pendingRefundSettlementAmount).toLocaleString('vi-VN')} ₫
                 </span>
               )}
@@ -272,17 +306,20 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
           {folio.accounts?.map((acc) => (
             <div
               key={acc.id}
-              className="p-2.5 rounded-lg bg-white/90 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2"
+              className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2"
             >
               <div>
-                <div className="font-semibold text-gray-900 dark:text-white">
-                  {acc.note || `Quyền lợi #${acc.id}`} ({acc.benefitKind}) — <span className="text-indigo-600">{acc.status}</span>
+                <div className="font-semibold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-1.5">
+                  <span>{acc.note || BENEFIT_KIND_LABELS[acc.benefitKind] || `Quyền lợi #${acc.id}`}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-medium">
+                    {ACCOUNT_STATUS_LABELS[acc.status] || acc.status}
+                  </span>
                 </div>
-                <div className="text-[11px] text-gray-500">
-                  Đã cấp: <strong>{Number(acc.grantedAmount).toLocaleString('vi-VN')}đ</strong> • Đã dùng:{' '}
-                  <strong>{Number(acc.redeemedAmount).toLocaleString('vi-VN')}đ</strong> • Đã hoàn:{' '}
-                  <strong>{Number(acc.refundedAmount || 0).toLocaleString('vi-VN')}đ</strong> • Còn lại:{' '}
-                  <strong className="text-emerald-700">{Number(acc.availableAmount).toLocaleString('vi-VN')}đ</strong>
+                <div className="tabular-nums text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Đã cấp: <strong className="text-slate-700 dark:text-slate-200">{Number(acc.grantedAmount).toLocaleString('vi-VN')} ₫</strong> • Đã dùng:{' '}
+                  <strong className="text-slate-700 dark:text-slate-200">{Number(acc.redeemedAmount).toLocaleString('vi-VN')} ₫</strong> • Đã hoàn:{' '}
+                  <strong className="text-slate-700 dark:text-slate-200">{Number(acc.refundedAmount || 0).toLocaleString('vi-VN')} ₫</strong> • Còn lại:{' '}
+                  <strong className="text-emerald-700 dark:text-emerald-400">{Number(acc.availableAmount).toLocaleString('vi-VN')} ₫</strong>
                   {acc.availableQuota > 0 ? ` (${acc.availableQuota}/${acc.grantedQuota} suất)` : ''}
                 </div>
               </div>
@@ -300,7 +337,7 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
                   acc.benefitKind === 'ROOM_PRICE_ADJUSTMENT' &&
                   !acc.customerAcceptedCredit &&
                   Number(acc.availableAmount) > 0 && (
-                    <span className="px-2 py-1 rounded bg-amber-100 text-amber-800 text-[11px] font-medium">
+                    <span className="px-2.5 py-1 rounded-md bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-[11px] font-medium">
                       Chờ khách hàng xác nhận đồng ý trên ứng dụng
                     </span>
                   )}
@@ -308,11 +345,11 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
                   acc.benefitKind === 'ROOM_PRICE_ADJUSTMENT' &&
                   acc.status === 'APPROVED' &&
                   Number(acc.availableAmount) > 0 && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <select
                         value={refundChannel}
-                        onChange={(e) => setRefundChannel(e.target.value as any)}
-                        className="px-2 py-1 rounded border border-gray-300 bg-white text-[11px]"
+                        onChange={(e) => setRefundChannel(e.target.value as RefundChannel)}
+                        className={controlCls}
                       >
                         <option value="VNPAY_PROVIDER">Hoàn qua VNPay</option>
                         <option value="BANK_TRANSFER_PROOF">Chuyển khoản (Có UNC)</option>
@@ -324,11 +361,11 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
                           value={payoutReceiptRef}
                           onChange={(e) => setPayoutReceiptRef(e.target.value)}
                           placeholder="Mã UNC/Phiếu chi *"
-                          className="px-2 py-1 rounded border border-gray-300 bg-white text-[11px] w-32"
+                          className={`${controlCls} w-36`}
                         />
                       )}
                       <Button size="sm" variant="outline" onClick={() => handleSettleRefund(acc.id)} disabled={submitting}>
-                        Tất Toán Hoàn {Number(acc.availableAmount).toLocaleString('vi-VN')}đ
+                        Tất toán hoàn {Number(acc.availableAmount).toLocaleString('vi-VN')} ₫
                       </Button>
                     </div>
                   )}
@@ -337,7 +374,7 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
           ))}
 
           {mode === 'STAFF' && (Number(folio.availableServiceCredit) > 0 || Number(folio.availableQuota) > 0) && (
-            <form onSubmit={handleRedeem} className="pt-2 border-t border-amber-200/60 flex flex-wrap items-center gap-2">
+            <form onSubmit={handleRedeem} className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
               <select
                 required
                 value={serviceReqId}
@@ -353,9 +390,9 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
                     setRedeemAmount(String(Math.max(0, Math.round(due))));
                   }
                 }}
-                className="px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white text-xs min-w-[230px]"
+                className={`${controlCls} min-w-[230px]`}
               >
-                <option value="">-- Chọn phiếu dịch vụ của booking * --</option>
+                <option value="">-- Chọn phiếu dịch vụ của đơn * --</option>
                 {serviceRequests
                   .filter(
                     (r) =>
@@ -370,7 +407,7 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
                         : Number(r.totalPrice || 0);
                     return (
                       <option key={r.id} value={String(r.id)}>
-                        #{r.id} - {r.serviceName} (Còn phải thu: {due.toLocaleString('vi-VN')}đ - {r.status})
+                        #{r.id} - {r.serviceName} (Còn thu: {due.toLocaleString('vi-VN')} ₫ - {r.status})
                       </option>
                     );
                   })}
@@ -380,18 +417,18 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
                 min={1000}
                 value={redeemAmount}
                 onChange={(e) => setRedeemAmount(e.target.value)}
-                placeholder="Số tiền cấn trừ (Mặc định theo phiếu)"
-                className="px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white text-xs w-44"
+                placeholder="Số tiền cấn trừ"
+                className={`tabular-nums ${controlCls} w-40`}
               />
               <input
                 type="text"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Ghi chú đối soát (VD: Giặt ủi phòng 302)"
-                className="px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white text-xs flex-1 min-w-[160px]"
+                className={`${controlCls} flex-1 min-w-[160px]`}
               />
               <Button size="sm" type="submit" disabled={submitting || !serviceReqId}>
-                Cấn Trừ Phiếu Dịch Vụ
+                Cấn trừ phiếu dịch vụ
               </Button>
             </form>
           )}

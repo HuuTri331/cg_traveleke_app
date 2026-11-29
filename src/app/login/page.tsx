@@ -1,30 +1,77 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import Image from 'next/image';
+import { useRouter } from 'next/navigation';
+import logo from '@/assets/image/logo.png';
+import pmsBackdrop from '@/assets/image/banner.png';
 import {
-  PlaneTakeoff,
   Lock,
   Mail,
   Eye,
   EyeOff,
   ArrowRight,
+  ArrowUpRight,
   AlertCircle,
+  ShieldCheck,
+  KeyRound,
+  Building2,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
+
+function OpsLoginSkeleton() {
+  return (
+    <div className="ops-auth-surface min-h-[100dvh] grid lg:grid-cols-12 bg-[#0B1417]">
+      <div className="hidden lg:block lg:col-span-7 bg-[#0F1E23] relative overflow-hidden" />
+      <div className="lg:col-span-5 flex items-center justify-center px-6 py-12 border-l border-white/[0.07]">
+        <div className="w-full max-w-[390px] space-y-5">
+          <div className="h-9 w-36 rounded-lg bg-white/[0.06] animate-pulse" />
+          <div className="h-8 w-64 rounded-lg bg-white/[0.06] animate-pulse" />
+          <div className="h-12 w-full rounded-xl bg-white/[0.06] animate-pulse" />
+          <div className="h-12 w-full rounded-xl bg-white/[0.06] animate-pulse" />
+          <div className="h-12 w-full rounded-xl bg-white/[0.06] animate-pulse" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const router = useRouter();
+  const { login, isAuthenticated, isLoading: isStaffLoading } = useAuth();
+  const { isCustomerAuthenticated, isCustomerLoading } = useCustomerAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isStaffLoading && isAuthenticated) {
+      router.replace('/dashboard');
+      return;
+    }
+    if (!isCustomerLoading && isCustomerAuthenticated) {
+      router.replace('/home');
+    }
+  }, [isStaffLoading, isAuthenticated, isCustomerLoading, isCustomerAuthenticated, router]);
+
+  if (isStaffLoading || isAuthenticated || isCustomerAuthenticated) {
+    return <OpsLoginSkeleton />;
+  }
+
+  const handleKeyModifiers = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    setCapsLockOn(e.getModifierState('CapsLock'));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password.trim()) {
-      setErrorMsg('Vui lòng nhập đầy đủ Email và Mật khẩu.');
+      setErrorMsg('Vui lòng nhập đầy đủ Email nhân sự và Mật khẩu.');
       return;
     }
 
@@ -45,116 +92,249 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-4 py-8 relative overflow-hidden font-sans">
-      {/* Glow ambient background circles */}
-      <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-brand-500/20 rounded-full blur-[130px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] bg-indigo-500/20 rounded-full blur-[130px] pointer-events-none" />
-
-      <div className="w-full max-w-md relative z-10">
-        {/* Logo and Brand Header */}
-        <div className="text-center mb-8">
-          <div className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-tr from-brand-600 to-indigo-500 text-white shadow-xl shadow-brand-500/30 mb-4 ring-4 ring-white/10">
-            <PlaneTakeoff className="h-8 w-8" />
-          </div>
-          <h1 className="text-3xl font-black text-white tracking-tight flex items-center justify-center gap-2">
-            Traveleke
-            <span className="text-xs px-2 py-0.5 rounded-md bg-brand-500/20 text-brand-300 font-bold border border-brand-500/30">
-              Dashboard
-            </span>
-          </h1>
-          <p className="text-sm text-slate-400 mt-1.5 font-medium">
-            Hệ thống Quản Trị Khách Sạn & Phân Quyền Nhân Sự
-          </p>
+    <div className="ops-auth-surface min-h-[100dvh] grid lg:grid-cols-12 bg-[#0B1417] text-slate-100 font-sans">
+      {/* Left Column — Architectural Hospitality Operations Overview */}
+      <aside className="hidden lg:flex lg:col-span-7 relative overflow-hidden bg-[#0E1C21] p-12 xl:p-16 flex-col justify-between border-r border-white/[0.08]">
+        {/* Real Property Photography + Deep Architectural Scrim */}
+        <div className="absolute inset-0 overflow-hidden">
+          <Image
+            src={pmsBackdrop}
+            alt="Hệ thống điều hành khách sạn Traveleke PMS"
+            fill
+            priority
+            sizes="58vw"
+            className="object-cover object-center opacity-40 lux-photo-drift"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#091215] via-[#0E1C21]/86 to-[#0B1417]/75" />
+          {/* Precision Coordinate Dot Grid */}
+          <div
+            className="absolute inset-0 opacity-[0.08] pointer-events-none"
+            style={{
+              backgroundImage: 'radial-gradient(circle at 1px 1px, #ffffff 1px, transparent 0)',
+              backgroundSize: '28px 28px',
+            }}
+          />
         </div>
 
-        {/* Login Card */}
-        <div className="bg-slate-900/80 backdrop-blur-xl border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl ring-1 ring-white/10">
-          <div className="mb-6">
-            <h2 className="text-xl font-bold text-white tracking-tight">Đăng nhập tài khoản</h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Nhập email và mật khẩu của bạn để truy cập bảng điều khiển.
+        {/* Top Identity Strip */}
+        <div className="relative z-10 flex items-center justify-between">
+          <div className="inline-flex items-center gap-2.5 rounded-xl bg-white/[0.06] border border-white/12 backdrop-blur-md px-3.5 py-2">
+            <Building2 className="h-4 w-4 text-[#E8A700]" strokeWidth={1.75} />
+            <span className="text-xs font-semibold text-slate-200">
+              Traveleke Property Management System
+            </span>
+          </div>
+          <Link
+            href="/home"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+          >
+            <span>Cổng đặt phòng khách hàng</span>
+            <ArrowUpRight className="h-3.5 w-3.5 text-[#E8A700]" strokeWidth={1.75} />
+          </Link>
+        </div>
+
+        {/* Center / Bottom Operational Narrative */}
+        <div className="relative z-10 max-w-xl space-y-8">
+          <div className="space-y-4">
+            <h1 className="font-display text-4xl xl:text-[2.85rem] font-semibold text-white leading-[1.13] tracking-tight">
+              Điều phối vận hành lưu trú, sổ cái Folio & ca trực theo thời gian thực.
+            </h1>
+            <p className="text-slate-300/90 text-base leading-relaxed max-w-[54ch]">
+              Bàn làm việc tập trung dành cho Lễ tân, Quản lý cơ sở lưu trú và Quản trị viên hệ thống với phân quyền cách ly đa khách sạn nghiêm ngặt.
             </p>
           </div>
 
-          {/* Error alert */}
+          {/* Clean Architectural Operational Pillars (Divided hairlines, no nested card slop) */}
+          <div className="grid grid-cols-3 gap-6 pt-6 border-t border-white/12 text-xs">
+            <div className="space-y-1">
+              <p className="font-bold text-white">Cách ly Đa Cơ Sở</p>
+              <p className="text-slate-400 leading-relaxed">
+                Kiểm soát truy cập RBAC theo đúng khách sạn và ca làm việc.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <p className="font-bold text-white">Đối soát 4-Mắt</p>
+              <p className="text-slate-400 leading-relaxed">
+                Bảo toàn bút toán Folio, nhận/trả phòng và điều chuyển phòng.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <p className="font-bold text-white">Phiên Xoay Vòng</p>
+              <p className="text-slate-400 leading-relaxed">
+                Xác thực Opaque Cookie gắn chữ ký thiết bị chống đánh cắp.
+              </p>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Right Column — High-Precision Operator Sign-In Console */}
+      <main className="lg:col-span-5 flex flex-col justify-between px-6 py-8 sm:px-12 lg:px-14 bg-[#0B1417]">
+        {/* Top Mobile/Console Bar */}
+        <div className="flex items-center justify-between">
+          <Link href="/home" className="inline-flex items-center gap-2.5">
+            <Image
+              src={logo}
+              alt="Traveleke"
+              className="h-9 w-auto object-contain brightness-0 invert"
+              priority
+            />
+            <span className="rounded-md bg-[#E8A700]/15 border border-[#E8A700]/35 px-2 py-0.5 text-[11px] font-bold text-[#F5C451]">
+              OPS
+            </span>
+          </Link>
+          <Link
+            href="/customer-login"
+            className="text-xs font-medium text-slate-400 hover:text-white transition-colors"
+          >
+            Dành cho Khách hàng →
+          </Link>
+        </div>
+
+        {/* Form Console */}
+        <div className="w-full max-w-[390px] mx-auto my-auto py-8">
+          <div className="lux-fade-up mb-8 space-y-2">
+            <h2 className="text-2xl sm:text-[1.75rem] font-bold text-white tracking-tight">
+              Đăng nhập Bảng điều khiển
+            </h2>
+            <p className="text-sm text-slate-400 leading-relaxed">
+              Sử dụng tài khoản nhân sự được cấp phép để mở ca làm việc.
+            </p>
+          </div>
+
+          {/* Error Alert */}
           {errorMsg && (
-            <div className="mb-5 flex items-start gap-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 p-3.5 text-rose-300 animate-in fade-in">
-              <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-rose-400" />
-              <p className="text-xs font-medium leading-relaxed">{errorMsg}</p>
+            <div
+              role="alert"
+              className="lux-scale-in mb-6 flex items-start gap-3 rounded-xl bg-red-500/10 border border-red-500/30 p-4 text-red-200"
+            >
+              <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-red-400" strokeWidth={1.75} />
+              <p className="text-xs sm:text-sm font-medium leading-relaxed">{errorMsg}</p>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="lux-fade-up lux-stagger-1 space-y-5">
             {/* Email input */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
+            <div className="space-y-2">
+              <label
+                htmlFor="staff-login-email"
+                className="block text-sm font-semibold text-slate-200"
+              >
                 Email nhân sự
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <Mail className="h-4 w-4" />
-                </div>
+                <Mail
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none"
+                  strokeWidth={1.75}
+                />
                 <input
+                  id="staff-login-email"
+                  name="email"
                   type="email"
+                  autoComplete="username"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admintraveloka@gmail.com"
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="nhanvien@traveleke.com"
                   required
-                  className="w-full pl-10 pr-4 py-3 bg-slate-800/60 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all font-medium"
+                  className="w-full pl-10 pr-4 py-3 bg-white/[0.04] hover:bg-white/[0.06] border border-white/14 rounded-xl text-sm text-white placeholder-slate-500 outline-none focus:border-[#E8A700] focus:bg-[#0F1D22] focus:ring-3 focus:ring-[#E8A700]/20 transition-all"
                 />
               </div>
             </div>
 
-            {/* Password input */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-                Mật khẩu
-              </label>
+            {/* Password input with Caps Lock Detection */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="staff-login-password"
+                  className="block text-sm font-semibold text-slate-200"
+                >
+                  Mật khẩu
+                </label>
+                {capsLockOn && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 bg-amber-500/15 border border-amber-400/30 px-2 py-0.5 rounded-md">
+                    <KeyRound className="h-3 w-3" strokeWidth={1.75} />
+                    <span>Caps Lock đang bật</span>
+                  </span>
+                )}
+              </div>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <Lock className="h-4 w-4" />
-                </div>
+                <Lock
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none"
+                  strokeWidth={1.75}
+                />
                 <input
+                  id="staff-login-password"
+                  name="password"
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  onKeyUp={handleKeyModifiers}
+                  onKeyDown={handleKeyModifiers}
+                  onBlur={() => setCapsLockOn(false)}
+                  placeholder="Nhập mật khẩu nội bộ"
                   required
-                  className="w-full pl-10 pr-11 py-3 bg-slate-800/60 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all font-medium"
+                  className="w-full pl-10 pr-11 py-3 bg-white/[0.04] hover:bg-white/[0.06] border border-white/14 rounded-xl text-sm text-white placeholder-slate-500 outline-none focus:border-[#E8A700] focus:bg-[#0F1D22] focus:ring-3 focus:ring-[#E8A700]/20 transition-all"
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 transition-colors"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+                  ) : (
+                    <Eye className="h-4 w-4" strokeWidth={1.75} />
+                  )}
                 </button>
               </div>
             </div>
 
-            {/* Submit Button */}
+            {/* Primary Tactile Submit CTA */}
             <button
               type="submit"
               disabled={loading}
-              className="w-full mt-2 py-3.5 px-4 bg-gradient-to-r from-brand-600 via-indigo-600 to-brand-500 hover:from-brand-500 hover:to-indigo-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-brand-500/30 flex items-center justify-center gap-2 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="lux-press group w-full mt-2 py-3.5 px-5 bg-[#E8A700] hover:bg-[#F2B318] text-[#0B1417] font-extrabold text-sm rounded-xl shadow-[0_12px_28px_-10px_rgba(232,167,0,0.38)] flex items-center justify-center gap-2 transition-all disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer"
             >
               {loading ? (
-                <div className="h-5 w-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                <>
+                  <div className="h-4 w-4 border-2 border-[#0B1417]/30 border-t-[#0B1417] rounded-full animate-spin" />
+                  <span>Đang mở phiên vận hành...</span>
+                </>
               ) : (
                 <>
-                  <span>Đăng Nhập Ngay</span>
-                  <ArrowRight className="h-4 w-4" />
+                  <span>Truy cập Bảng điều khiển</span>
+                  <ArrowRight
+                    className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1"
+                    strokeWidth={2.25}
+                  />
                 </>
               )}
             </button>
           </form>
+
+          {/* Security Notice */}
+          <div className="lux-fade-up lux-stagger-2 mt-8 pt-6 border-t border-white/[0.08] flex items-start gap-2.5 text-xs text-slate-400 leading-relaxed">
+            <ShieldCheck className="h-4 w-4 text-[#E8A700] shrink-0 mt-0.5" strokeWidth={1.75} />
+            <span>
+              Mọi thao tác đăng nhập và xử lý nghiệp vụ trên cổng quản trị đều được ghi vết kiểm toán (Audit Log) theo tài khoản và địa chỉ IP.
+            </span>
+          </div>
         </div>
 
-        {/* Footer info */}
-        <div className="text-center mt-6 text-xs text-slate-500">
-          Traveleke Travel Platform © 2026. All rights reserved.
-        </div>
-      </div>
+        {/* Footer */}
+        <footer className="text-xs text-slate-500 flex items-center justify-between gap-4">
+          <span>© 2026 Traveleke Operations</span>
+          <span className="tabular-nums">PMS v2.6</span>
+        </footer>
+      </main>
     </div>
   );
 }

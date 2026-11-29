@@ -20,8 +20,6 @@ export function TimePicker({
   className,
 }: TimePickerProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-
-  // Extract HH:mm for input type="time"
   const timeValue = value ? value.substring(0, 5) : '14:00';
 
   const handleTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -40,7 +38,7 @@ export function TimePicker({
           inputRef.current.focus();
         }
       }
-    } catch (err) {
+    } catch {
       inputRef.current?.focus();
     }
   };
@@ -48,17 +46,13 @@ export function TimePicker({
   return (
     <div className={cn('w-full', className)}>
       {label && (
-        <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5 uppercase tracking-wider">
+        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
           {label}
         </label>
       )}
 
-      {/* Click anywhere on the box to automatically open the time picker */}
-      <div
-        onClick={openPicker}
-        className="relative flex items-center w-full cursor-pointer group"
-      >
-        <span className="absolute left-3.5 text-brand-500 pointer-events-none group-hover:scale-110 transition-transform">
+      <div onClick={openPicker} className="relative flex items-center w-full cursor-pointer group">
+        <span className="absolute left-3.5 text-brand-600 dark:text-[#E8A700] pointer-events-none">
           <Clock className="h-4 w-4" />
         </span>
 
@@ -71,12 +65,12 @@ export function TimePicker({
             e.stopPropagation();
             openPicker();
           }}
-          className="w-full rounded-lg border border-gray-300 bg-white pl-10 pr-3.5 py-2.5 text-xs sm:text-sm font-semibold text-gray-800 transition-all focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 shadow-xs cursor-pointer hover:border-brand-400"
+          className="w-full rounded-lg border border-slate-300 bg-white pl-10 pr-3.5 py-2 text-sm font-semibold tabular-nums text-slate-900 transition-colors duration-150 hover:border-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-slate-600 cursor-pointer"
         />
       </div>
 
       {helperText && (
-        <p className="mt-1 text-xs-plus text-gray-500 dark:text-gray-400">{helperText}</p>
+        <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{helperText}</p>
       )}
     </div>
   );

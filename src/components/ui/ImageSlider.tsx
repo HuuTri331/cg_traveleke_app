@@ -42,7 +42,7 @@ export function ImageSlider({
 
   // Reset index when images list changes
   useEffect(() => {
-    setCurrentIndex(0);
+    void Promise.resolve().then(() => setCurrentIndex(0));
   }, [images.length, fallbackUrl]);
 
   if (allImages.length === 0) {

@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState, useMemo, useRef, Suspense } from 'react';
+import React, { useEffect, useState, useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Header from '@/components/common/HeaderCommon';
 import Footer from '@/components/common/FooterCommon';
+import LuxuryHotelSearch from '@/components/hotel-shared/LuxuryHotelSearch';
 import { hotelDetailApi, type HotelDetail } from '@/services/api/hotel-detail.api';
 import type { Room } from '@/types/room';
 import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
@@ -75,10 +76,6 @@ interface GalleryModalProps {
 
 function GalleryModal({ images, startIndex, onClose }: GalleryModalProps) {
   const [current, setCurrent] = useState(startIndex);
-
-  useEffect(() => {
-    setCurrent(startIndex);
-  }, [startIndex]);
 
   const nextImage = () => {
     if (images.length <= 1) return;
@@ -166,7 +163,6 @@ interface HotelRoomCardProps {
 
 function HotelRoomCard({
   room,
-  hotel,
   onBookRoom,
 }: HotelRoomCardProps) {
   const [activeImgIdx, setActiveImgIdx] = useState(0);
@@ -188,13 +184,12 @@ function HotelRoomCard({
   const priceNum = parseFloat(room.pricePerNight) || 0;
 
   return (
-    <div className="rounded-3xl border border-[#1E4752]/12 bg-white overflow-hidden shadow-xs hover:shadow-xl hover:border-[#1E4752]/25 transition-all duration-300">
+    <article className="rounded-2xl border border-[#1E4752]/12 bg-white overflow-hidden shadow-2xs hover:shadow-md hover:border-[#1E4752]/30 transition-all duration-300">
       <div className="flex flex-col lg:flex-row">
-        {/* Left Column: Room Gallery & Specs (~35% width) */}
-        <div className="lg:w-80 shrink-0 p-5 bg-[#1E4752]/2 border-b lg:border-b-0 lg:border-r border-[#1E4752]/10 flex flex-col justify-between">
+        {/* Left Column: Room Gallery & Specs */}
+        <div className="lg:w-80 shrink-0 p-5 bg-[#1E4752]/[0.02] border-b lg:border-b-0 lg:border-r border-[#1E4752]/10 flex flex-col justify-between">
           <div>
-            {/* Image Slider */}
-            <div className="relative h-48 w-full rounded-2xl overflow-hidden bg-[#1E4752]/5 group">
+            <div className="relative h-48 w-full rounded-xl overflow-hidden bg-[#1E4752]/5 group">
               <img
                 src={currentImg}
                 alt={room.name}
@@ -213,27 +208,26 @@ function HotelRoomCard({
                       className={`h-2 rounded-full transition-all cursor-pointer ${
                         dotIdx === activeImgIdx ? 'w-5 bg-[#E8A700]' : 'w-2 bg-white/80 hover:bg-white'
                       }`}
-                      title={`Ảnh ${dotIdx + 1}`}
+                      aria-label={`Ảnh ${dotIdx + 1}`}
                     />
                   ))}
                 </div>
               )}
             </div>
 
-            {/* Room Specs */}
-            <div className="mt-4 space-y-2 text-xs text-[#1E4752] font-semibold">
+            <div className="tabular-nums mt-4 space-y-2 text-xs text-[#1E4752] font-semibold">
               <div className="flex items-center gap-2">
-                <Maximize2 className="h-4 w-4 text-[#E8A700] shrink-0" />
+                <Maximize2 className="h-4 w-4 text-[#1E4752]/65 shrink-0" />
                 <span>Diện tích: {room.roomSize ? `${room.roomSize} m²` : 'Tiêu chuẩn'}</span>
               </div>
               <div className="flex items-center gap-2">
-                <BedDouble className="h-4 w-4 text-[#E8A700] shrink-0" />
+                <BedDouble className="h-4 w-4 text-[#1E4752]/65 shrink-0" />
                 <span>
                   {room.bedCount} {room.bedType || 'Giường đôi'}
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-[#E8A700] shrink-0" />
+                <Users className="h-4 w-4 text-[#1E4752]/65 shrink-0" />
                 <span>
                   Tối đa: {room.maxAdults} người lớn
                   {room.maxChildren ? `, ${room.maxChildren} trẻ em` : ''}
@@ -243,35 +237,42 @@ function HotelRoomCard({
           </div>
         </div>
 
-        {/* Right Column: Room Details & Choose Action (~65% width) */}
+        {/* Right Column: Room Details & Choose Action */}
         <div className="flex-1 p-6 flex flex-col justify-between space-y-5">
           <div className="space-y-3">
-            <h3 className="text-xl font-extrabold text-[#1E4752] tracking-tight">
+            <h3 className="font-display text-xl sm:text-2xl font-semibold text-[#1E4752] tracking-tight">
               {room.name}
             </h3>
 
             {room.description && (
-              <p className="text-xs text-[#1E4752]/70 leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#1E4752]/75 leading-relaxed">
                 {room.description}
               </p>
             )}
 
-            {/* Inclusions & Highlights */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 text-xs font-semibold text-[#1E4752]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 text-xs font-medium text-[#1E4752]">
               <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 text-[#E8A700] shrink-0" />
+                <span className="w-4 h-4 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                  <Check className="h-2.5 w-2.5 stroke-[3]" />
+                </span>
                 <span>Bảo chứng giữ phòng ngay sau thanh toán</span>
               </div>
               <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 text-[#E8A700] shrink-0" />
+                <span className="w-4 h-4 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                  <Check className="h-2.5 w-2.5 stroke-[3]" />
+                </span>
                 <span>Hỗ trợ nhận phòng tại quầy 24/7</span>
               </div>
               <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 text-[#E8A700] shrink-0" />
-                <span>Thanh toán online VNPay bảo mật</span>
+                <span className="w-4 h-4 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                  <Check className="h-2.5 w-2.5 stroke-[3]" />
+                </span>
+                <span>Thanh toán trực tuyến VNPay bảo mật</span>
               </div>
               <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 text-[#E8A700] shrink-0" />
+                <span className="w-4 h-4 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                  <Check className="h-2.5 w-2.5 stroke-[3]" />
+                </span>
                 <span>Hủy phòng theo chính sách khách sạn</span>
               </div>
             </div>
@@ -280,21 +281,21 @@ function HotelRoomCard({
           {/* Pricing & Choose Room Action */}
           <div className="pt-4 border-t border-[#1E4752]/10 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <span className="block text-2xs uppercase tracking-wider text-[#1E4752]/60 font-semibold">
+              <span className="block text-xs text-[#1E4752]/65 font-medium">
                 Giá phòng mỗi đêm
               </span>
               <div className="flex items-baseline gap-1.5">
-                <span className="text-2xl font-black text-[#1E4752]">
+                <span className="tabular-nums text-2xl font-extrabold text-[#1E4752]">
                   {formatVND(priceNum)}
                 </span>
-                <span className="text-xs text-[#1E4752]/60 font-normal">/ đêm (đã gồm thuế, phí)</span>
+                <span className="text-xs text-[#1E4752]/65 font-normal">/ đêm (đã gồm thuế, phí)</span>
               </div>
             </div>
 
             <button
               type="button"
               onClick={() => onBookRoom(room)}
-              className="px-6 py-3 rounded-xl bg-[#E8A700] hover:bg-[#E8A700]/90 text-[#1E4752] font-extrabold text-xs uppercase tracking-wider flex items-center gap-2 shadow-md hover:shadow-lg transition-all cursor-pointer"
+              className="px-6 py-3 rounded-xl bg-[#E8A700] hover:bg-[#d99b00] text-[#1E4752] font-bold text-xs sm:text-sm flex items-center gap-2 shadow-xs active:scale-[0.985] transition-all cursor-pointer"
             >
               <span>Chọn phòng</span>
               <ArrowRight className="w-4 h-4" />
@@ -302,7 +303,7 @@ function HotelRoomCard({
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -340,7 +341,9 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
   // Fetch hotel details and rooms
   useEffect(() => {
     let isMounted = true;
-    setLoading(true);
+    Promise.resolve().then(() => {
+      if (isMounted) setLoading(true);
+    });
 
     Promise.all([
       hotelDetailApi.getHotelDetail(hotelId).catch(() => null),
@@ -377,8 +380,8 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
               lastViewedAt: new Date().toISOString(),
             };
             const raw = localStorage.getItem('traveleke_recently_viewed');
-            let list: any[] = raw ? JSON.parse(raw) : [];
-            list = list.filter((item: any) => String(item.hotelId) !== String(hotelRes.id));
+            let list: Array<{ hotelId?: string | number } & Record<string, unknown>> = raw ? JSON.parse(raw) : [];
+            list = list.filter((item) => String(item.hotelId) !== String(hotelRes.id));
             list.unshift(currentItem);
             localStorage.setItem('traveleke_recently_viewed', JSON.stringify(list.slice(0, 10)));
           } catch {}
@@ -434,6 +437,8 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
       bedCount: room.bedCount,
       bedType: room.bedType,
       maxAdults: room.maxAdults,
+      maxChildren: room.maxChildren ?? 0,
+      includedServices: room.services || [],
       availableRooms: room.availableRooms,
       checkInTime: hotel.checkInTime || '14:00:00',
       checkOutTime: hotel.checkOutTime || '12:00:00',
@@ -476,13 +481,27 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
 
   if (loading) {
     return (
-      <div className="luxury-site flex flex-col min-h-screen bg-white">
+      <div className="luxury-site flex flex-col min-h-dvh bg-white">
         <Header />
-        <div className="flex-1 flex flex-col items-center justify-center p-8 space-y-3">
-          <div className="w-10 h-10 border-3 border-[#1E4752] border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-bold text-[#1E4752]/70 uppercase tracking-wider">
-            Đang tải thông tin khách sạn...
-          </p>
+        <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+          <div className="space-y-2.5">
+            <div className="h-4 lux-shimmer rounded w-48" />
+            <div className="h-9 lux-shimmer rounded-lg w-2/3" />
+            <div className="h-4 lux-shimmer rounded w-1/3" />
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-[380px] sm:h-[440px] rounded-2xl overflow-hidden">
+            <div className="lg:col-span-7 h-full lux-shimmer" />
+            <div className="hidden lg:grid lg:col-span-5 grid-cols-2 gap-3 h-full">
+              <div className="lux-shimmer rounded-lg" />
+              <div className="lux-shimmer rounded-lg" />
+              <div className="lux-shimmer rounded-lg" />
+              <div className="lux-shimmer rounded-lg" />
+            </div>
+          </div>
+          <div className="space-y-4 pt-4">
+            <div className="h-52 lux-shimmer rounded-2xl w-full" />
+            <div className="h-52 lux-shimmer rounded-2xl w-full" />
+          </div>
         </div>
         <Footer />
       </div>
@@ -491,16 +510,18 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
 
   if (error || !hotel) {
     return (
-      <div className="luxury-site flex flex-col min-h-screen bg-white">
+      <div className="luxury-site flex flex-col min-h-dvh bg-white">
         <Header />
-        <div className="flex-1 max-w-2xl mx-auto px-4 py-20 text-center space-y-4">
-          <p className="text-base font-bold text-red-600">{error || 'Không tìm thấy khách sạn.'}</p>
-          <Link
-            href="/hotels_home"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1E4752] text-white text-xs font-bold uppercase tracking-wider"
-          >
-            Quay lại danh sách khách sạn
-          </Link>
+        <div className="flex-1 max-w-xl mx-auto px-4 py-20 text-center space-y-4">
+          <div className="p-8 rounded-2xl border border-[#1E4752]/15 bg-[#E8A700]/12 space-y-4">
+            <p className="text-base font-bold text-[#1E4752]">{error || 'Không tìm thấy khách sạn.'}</p>
+            <Link
+              href="/hotels_home"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1E4752] text-white text-xs sm:text-sm font-semibold hover:bg-[#16363f]"
+            >
+              Quay lại danh sách khách sạn
+            </Link>
+          </div>
         </div>
         <Footer />
       </div>
@@ -510,43 +531,40 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
   const stars = hotel.starRating || 5;
 
   return (
-    <div className="luxury-site flex flex-col min-h-screen bg-white">
-      {/* Sticky Header */}
-      <div className="sticky top-0 z-50 w-full bg-white shadow-xs">
-        <Header />
-      </div>
+    <div className="luxury-site flex flex-col min-h-dvh bg-white text-[#1E4752]">
+      <Header />
 
       <main className="flex-1 pb-20">
         {/* Top Breadcrumb & Title Header */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#1E4752]/60 mb-2">
-            <Link href="/" className="hover:text-[#E8A700] transition-colors">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#1E4752]/65 mb-2">
+            <Link href="/" className="hover:text-[#1E4752] hover:underline underline-offset-4 transition-colors">
               Trang chủ
             </Link>
             <span>/</span>
-            <Link href="/hotels_home" className="hover:text-[#E8A700] transition-colors">
+            <Link href="/hotels_home" className="hover:text-[#1E4752] hover:underline underline-offset-4 transition-colors">
               Khách sạn
             </Link>
             <span>/</span>
-            <span className="text-[#1E4752] font-bold truncate max-w-md">{hotel.name}</span>
+            <span className="text-[#1E4752] font-semibold truncate max-w-md">{hotel.name}</span>
           </div>
 
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
-              <div className="flex items-center gap-1.5 mb-1.5">
+              <div className="flex items-center gap-1.5 mb-2">
                 {Array.from({ length: stars }).map((_, i) => (
                   <Star key={i} className="w-4 h-4 text-[#E8A700] fill-[#E8A700]" />
                 ))}
-                <span className="text-xs font-bold text-[#E8A700] uppercase tracking-wider ml-1">
+                <span className="tabular-nums inline-flex items-center rounded-full bg-[#E8A700]/20 px-2.5 py-0.5 text-xs font-bold text-[#1E4752] ml-1">
                   Tiêu chuẩn {stars} sao
                 </span>
               </div>
-              <h1 className="font-display text-2xl sm:text-4xl font-bold text-[#1E4752] tracking-tight">
+              <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E4752] tracking-tight">
                 {hotel.name}
               </h1>
               {hotel.address && (
-                <p className="mt-1.5 text-xs sm:text-sm text-[#1E4752]/75 flex items-center gap-1.5 font-normal">
-                  <MapPin className="w-4 h-4 text-[#E8A700] shrink-0" />
+                <p className="mt-1.5 text-xs sm:text-sm text-[#1E4752]/75 flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-[#1E4752]/65 shrink-0" />
                   <span>{hotel.address}</span>
                 </p>
               )}
@@ -554,19 +572,16 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
 
             <a
               href="#rooms"
-              className="px-6 py-3 rounded-xl bg-[#E8A700] hover:bg-[#E8A700]/90 text-[#1E4752] font-extrabold text-xs uppercase tracking-wider shadow-md hover:shadow-lg transition-all self-start md:self-auto cursor-pointer"
+              className="px-6 py-3 rounded-xl bg-[#E8A700] hover:bg-[#d99b00] text-[#1E4752] font-bold text-xs sm:text-sm shadow-xs active:scale-[0.985] transition-all self-start md:self-auto cursor-pointer"
             >
               Chọn phòng nghỉ
             </a>
           </div>
         </div>
 
-        {/* ========================================================= */}
-        {/* LUXURY 5-PHOTO EDITORIAL GALLERY */}
-        {/* ========================================================= */}
+        {/* 5-PHOTO EDITORIAL GALLERY */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-[380px] sm:h-[460px] rounded-3xl overflow-hidden border border-[#1E4752]/12">
-            {/* Main Featured Photo (60% width on desktop) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-[360px] sm:h-[450px] rounded-2xl overflow-hidden border border-[#1E4752]/12">
             <div
               className="lg:col-span-7 relative h-full overflow-hidden bg-[#1E4752]/5 cursor-pointer group"
               onClick={() => {
@@ -584,7 +599,6 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
               />
             </div>
 
-            {/* 4 Smaller Photos Grid (40% width on desktop) */}
             <div className="hidden lg:grid lg:col-span-5 grid-cols-2 gap-3 h-full">
               {[1, 2, 3, 4].map((idx) => {
                 const img = galleryImages[idx] || galleryImages[0];
@@ -593,7 +607,7 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
                 return (
                   <div
                     key={idx}
-                    className="relative h-[224px] overflow-hidden bg-[#1E4752]/5 cursor-pointer group"
+                    className="relative h-[219px] overflow-hidden bg-[#1E4752]/5 cursor-pointer group"
                     onClick={() => {
                       setGalleryStartIndex(idx);
                       setIsGalleryOpen(true);
@@ -608,12 +622,12 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
                       }}
                     />
                     {isLast && (
-                      <div className="absolute inset-0 bg-[#1E4752]/75 hover:bg-[#1E4752]/85 backdrop-blur-[1px] flex flex-col items-center justify-center text-white transition-colors">
+                      <div className="absolute inset-0 bg-[#1E4752]/80 hover:bg-[#1E4752]/90 backdrop-blur-[1px] flex flex-col items-center justify-center text-white transition-colors">
                         <Sparkles className="w-5 h-5 text-[#E8A700] mb-1" />
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-white">
+                        <span className="text-xs font-bold text-white">
                           Xem tất cả ảnh
                         </span>
-                        <span className="text-2xs text-white/70">({galleryImages.length} bức ảnh)</span>
+                        <span className="tabular-nums text-xs text-white/80">({galleryImages.length} bức ảnh)</span>
                       </div>
                     )}
                   </div>
@@ -623,96 +637,66 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
           </div>
         </div>
 
-        {/* ========================================================= */}
-        {/* STICKY DATE & BOOKING CONFIRMATION STRIP */}
-        {/* ========================================================= */}
-        <div className="sticky top-16 z-30 bg-white/95 backdrop-blur-md border-y border-[#1E4752]/10 py-3 shadow-xs my-6">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-6 text-xs text-[#1E4752] font-bold">
-                <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-[#E8A700]" />
-                  <span>
-                    Nhận phòng:{' '}
-                    <span className="font-extrabold">
-                      {bookingParams.checkInAt ? new Date(bookingParams.checkInAt).toLocaleDateString('vi-VN') : 'Ngày mai'}
-                    </span>
-                  </span>
-                </div>
-                <span>·</span>
-                <div>
-                  <span>
-                    Trả phòng:{' '}
-                    <span className="font-extrabold">
-                      {bookingParams.checkOutAt ? new Date(bookingParams.checkOutAt).toLocaleDateString('vi-VN') : 'Hôm sau'}
-                    </span>
-                  </span>
-                </div>
-                <span className="hidden sm:inline">·</span>
-                <div className="hidden sm:flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-[#E8A700]" />
-                  <span>
-                    {bookingParams.totalGuests} khách, {bookingParams.roomCount} phòng
-                  </span>
-                </div>
-              </div>
-
-              <a
-                href="#rooms"
-                className="px-4 py-2 rounded-xl bg-[#1E4752] hover:bg-[#1E4752]/90 text-white font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
-              >
-                Kiểm tra & Chọn phòng
-              </a>
-            </div>
+        {/* INTERACTIVE DATE & GUEST SELECTION BAR (Wired to handleUpdateBookingDates) */}
+        <div className="sticky top-18 z-30 bg-white/95 backdrop-blur-md border-y border-[#1E4752]/10 py-3.5 shadow-2xs my-6">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
+            <LuxuryHotelSearch
+              mode="compact"
+              hideKeyword
+              initialCheckIn={bookingParams.checkInAt}
+              initialCheckOut={bookingParams.checkOutAt}
+              initialRoomCount={bookingParams.roomCount}
+              initialGuests={bookingParams.totalGuests}
+              onSearch={(updated) => {
+                handleUpdateBookingDates(updated);
+                const el = document.getElementById('rooms');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+            />
           </div>
         </div>
 
-        {/* ========================================================= */}
         {/* OVERVIEW & ROOM SELECTION */}
-        {/* ========================================================= */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-            {/* Left 70%: Description & Room Cards */}
             <div className="lg:col-span-8 space-y-10">
-              {/* Hotel Overview */}
               <div className="space-y-4">
-                <h2 className="text-xl font-extrabold text-[#1E4752] tracking-tight">
+                <h2 className="font-display text-2xl font-semibold text-[#1E4752] tracking-tight">
                   Tổng quan khách sạn
                 </h2>
-                <p className="text-sm text-[#1E4752]/75 leading-relaxed font-normal whitespace-pre-line">
+                <p className="text-sm sm:text-[15px] text-[#1E4752]/80 leading-relaxed whitespace-pre-line">
                   {hotel.description ||
                     `${hotel.name} mang đến không gian nghỉ dưỡng tiện nghi, dịch vụ tận tâm và vị trí đắc địa thuận tiện cho hành trình khám phá.`}
                 </p>
 
-                {/* Check-in / Contact Box */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-5 rounded-2xl bg-[#1E4752]/3 border border-[#1E4752]/10 text-xs">
-                  <div className="space-y-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-5 rounded-2xl bg-[#1E4752]/[0.03] border border-[#1E4752]/10 text-xs sm:text-sm">
+                  <div className="space-y-1.5 tabular-nums">
                     <p className="font-bold text-[#1E4752] flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-[#E8A700]" />
+                      <Clock className="w-4 h-4 text-[#1E4752]" />
                       <span>Giờ nhận / trả phòng</span>
                     </p>
-                    <p className="text-[#1E4752]/70">
-                      Nhận phòng từ: <strong>{hotel.checkInTime || '14:00'}</strong>
+                    <p className="text-[#1E4752]/75">
+                      Nhận phòng từ: <strong className="text-[#1E4752]">{hotel.checkInTime || '14:00'}</strong>
                     </p>
-                    <p className="text-[#1E4752]/70">
-                      Trả phòng trước: <strong>{hotel.checkOutTime || '12:00'}</strong>
+                    <p className="text-[#1E4752]/75">
+                      Trả phòng trước: <strong className="text-[#1E4752]">{hotel.checkOutTime || '12:00'}</strong>
                     </p>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 tabular-nums">
                     <p className="font-bold text-[#1E4752] flex items-center gap-1.5">
-                      <Info className="w-4 h-4 text-[#E8A700]" />
+                      <Info className="w-4 h-4 text-[#1E4752]" />
                       <span>Thông tin liên hệ</span>
                     </p>
                     {hotel.phone && (
-                      <p className="text-[#1E4752]/70 flex items-center gap-1.5">
-                        <Phone className="w-3.5 h-3.5 text-[#E8A700]" />
+                      <p className="text-[#1E4752]/75 flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-[#1E4752]/65" />
                         <span>{hotel.phone}</span>
                       </p>
                     )}
                     {hotel.email && (
-                      <p className="text-[#1E4752]/70 flex items-center gap-1.5">
-                        <Mail className="w-3.5 h-3.5 text-[#E8A700]" />
+                      <p className="text-[#1E4752]/75 flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-[#1E4752]/65" />
                         <span>{hotel.email}</span>
                       </p>
                     )}
@@ -721,22 +705,22 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
               </div>
 
               {/* ROOMS LIST SECTION */}
-              <div id="rooms" className="space-y-6 pt-4 scroll-mt-28">
-                <div className="flex items-center justify-between pb-3 border-b border-[#1E4752]/10">
-                  <h2 className="text-2xl font-extrabold text-[#1E4752] tracking-tight">
+              <div id="rooms" className="space-y-6 pt-4 scroll-mt-32">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1E4752]/10">
+                  <h2 className="tabular-nums font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] tracking-tight">
                     Danh mục phòng nghỉ ({rooms.length})
                   </h2>
-                  <span className="text-xs font-semibold text-[#1E4752]/60">
+                  <span className="text-xs font-medium text-[#1E4752]/70">
                     Giá phòng đã bao gồm đầy đủ thuế và phí
                   </span>
                 </div>
 
                 {rooms.length === 0 ? (
-                  <div className="p-8 rounded-2xl border border-[#1E4752]/12 text-center text-[#1E4752]/60">
+                  <div className="p-8 rounded-2xl border border-[#1E4752]/12 text-center text-[#1E4752]/70 text-sm">
                     Hiện chưa có phòng nào khả dụng tại khách sạn này.
                   </div>
                 ) : (
-                  <div className="space-y-6">
+                  <div className="space-y-5">
                     {rooms.map((room) => (
                       <HotelRoomCard
                         key={room.id}
@@ -752,49 +736,53 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
               </div>
             </div>
 
-            {/* Right 30%: Luxury Hotel Sticky Card & Policies */}
+            {/* Right 30%: Sticky Card & Policies */}
             <aside className="lg:col-span-4 space-y-6">
-              <div className="sticky top-28 space-y-6">
-                {/* Assurance Card */}
-                <div className="p-6 rounded-3xl bg-white border border-[#1E4752]/15 shadow-md space-y-5">
+              <div className="sticky top-36 space-y-6">
+                <div className="p-6 rounded-2xl bg-white border border-[#1E4752]/15 shadow-xs space-y-5">
                   <div className="flex items-center gap-3 pb-4 border-b border-[#1E4752]/10">
-                    <div className="w-12 h-12 rounded-2xl bg-[#E8A700]/15 flex items-center justify-center shrink-0">
-                      <ShieldCheck className="w-6 h-6 text-[#E8A700]" />
+                    <div className="w-11 h-11 rounded-xl bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                      <ShieldCheck className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-extrabold text-[#1E4752]">Cam Kết Dịch Vụ</h3>
+                      <h3 className="text-sm font-bold text-[#1E4752]">Cam kết dịch vụ</h3>
                       <p className="text-xs text-[#1E4752]/65">Bảo chứng lưu trú Traveleke</p>
                     </div>
                   </div>
 
-                  <div className="space-y-3 text-xs text-[#1E4752] font-semibold">
+                  <div className="space-y-3 text-xs sm:text-sm text-[#1E4752] font-medium">
                     <div className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span className="w-4 h-4 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0 mt-0.5">
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      </span>
                       <span>Xác nhận tức thì qua cổng thanh toán VNPay chính thức.</span>
                     </div>
                     <div className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span className="w-4 h-4 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0 mt-0.5">
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      </span>
                       <span>Phòng được giữ độc quyền theo đúng thời gian bạn chọn.</span>
                     </div>
                     <div className="flex items-start gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span className="w-4 h-4 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0 mt-0.5">
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      </span>
                       <span>Hỗ trợ hủy phòng và hoàn tiền trực tiếp minh bạch.</span>
                     </div>
                   </div>
 
                   <a
                     href="#rooms"
-                    className="w-full py-3 rounded-xl bg-[#1E4752] hover:bg-[#1E4752]/90 text-white font-bold text-xs uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-3 rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white font-semibold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <span>Xem các loại phòng</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <ArrowRight className="w-4 h-4 text-[#E8A700]" />
                   </a>
                 </div>
 
-                {/* Policies & Location Card */}
-                <div className="p-6 rounded-3xl bg-[#1E4752]/3 border border-[#1E4752]/10 space-y-4 text-xs">
-                  <h4 className="font-extrabold text-[#1E4752] uppercase tracking-wider text-2xs">
-                    Vị trí & Chỉ đường
+                <div className="p-6 rounded-2xl bg-[#1E4752]/[0.03] border border-[#1E4752]/10 space-y-3 text-xs sm:text-sm">
+                  <h4 className="font-bold text-[#1E4752]">
+                    Vị trí & chỉ đường
                   </h4>
                   <p className="text-[#1E4752]/75 leading-relaxed">
                     {hotel.address || 'Đang cập nhật địa chỉ chính xác.'}
@@ -804,7 +792,7 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
                       href={`https://www.google.com/maps/search/?api=1&query=${hotel.latitude},${hotel.longitude}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 font-bold text-[#E8A700] hover:underline"
+                      className="inline-flex items-center gap-1.5 font-bold text-[#1E4752] hover:underline underline-offset-4"
                     >
                       <MapPin className="w-3.5 h-3.5" />
                       <span>Mở bản đồ Google Maps</span>
@@ -817,7 +805,6 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
         </div>
       </main>
 
-      {/* Gallery Lightbox Modal */}
       {isGalleryOpen && (
         <GalleryModal
           images={galleryImages}
@@ -826,7 +813,6 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
         />
       )}
 
-      {/* Footer */}
       <Footer />
     </div>
   );
@@ -856,11 +842,11 @@ export default function HotelDetailPage({
   }, [directHotelId, params]);
 
   if (!resolvedId) {
-    return <div className="min-h-screen bg-white" />;
+    return <div className="min-h-dvh bg-white" />;
   }
 
   return (
-    <Suspense fallback={<div className="min-h-screen bg-white" />}>
+    <Suspense fallback={<div className="min-h-dvh bg-white" />}>
       <HotelDetailContent hotelId={resolvedId} />
     </Suspense>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Star, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
@@ -16,11 +16,22 @@ interface StaffRatingFormProps {
 }
 
 const STAGE_LABELS: Record<ReviewStage, string> = {
-  PRE_ARRIVAL: 'Chăm sóc trước nhận phòng (Pre-Arrival)',
-  CHECK_IN: 'Đón tiếp & Làm thủ tục Nhận phòng (Check-In)',
-  IN_STAY: 'Phục vụ dịch vụ trong kỳ lưu trú (In-Stay)',
-  CHECK_OUT: 'Thủ tục Trả phòng & Tạm biệt (Check-Out)',
+  PRE_ARRIVAL: 'Chăm sóc trước nhận phòng',
+  CHECK_IN: 'Đón tiếp & làm thủ tục nhận phòng',
+  IN_STAY: 'Phục vụ dịch vụ trong kỳ lưu trú',
+  CHECK_OUT: 'Thủ tục trả phòng & tiễn khách',
 };
+
+function extractReviewError(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybe = err as { response?: { data?: { message?: string | string[] } }; message?: string };
+    const msg = maybe.response?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (typeof maybe.message === 'string' && maybe.message.trim()) return maybe.message;
+  }
+  return fallback;
+}
 
 export function StaffRatingForm({ bookingId, onSuccess }: StaffRatingFormProps) {
   const [targets, setTargets] = useState<EligibleReviewTarget[]>([]);
@@ -32,28 +43,27 @@ export function StaffRatingForm({ bookingId, onSuccess }: StaffRatingFormProps) 
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchTargets();
-  }, [bookingId]);
-
-  const fetchTargets = async () => {
+  const fetchTargets = useCallback(async () => {
     try {
       setLoading(true);
       const res = await guestStaffReviewsApi.getEligibleTargets(bookingId);
       setTargets(res);
-      // Mặc định chọn mục đầu tiên chưa được review
       const firstUnreviewed = res.find((t) => !t.alreadyReviewed);
       if (firstUnreviewed) {
         setSelectedTarget(firstUnreviewed);
       } else if (res.length > 0) {
         setSelectedTarget(res[0]);
       }
-    } catch (err: any) {
-      setErrorMsg(err?.response?.data?.message || 'Không thể tải danh sách nhân viên phục vụ');
+    } catch (err: unknown) {
+      setErrorMsg(extractReviewError(err, 'Không thể tải danh sách nhân viên phục vụ'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [bookingId]);
+
+  useEffect(() => {
+    void Promise.resolve().then(fetchTargets);
+  }, [fetchTargets]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,12 +82,12 @@ export function StaffRatingForm({ bookingId, onSuccess }: StaffRatingFormProps) 
         comment: comment.trim() || undefined,
       });
 
-      setSuccessMsg('Cảm ơn quý khách đã gửi đánh giá chất lượng phục vụ!');
+      setSuccessMsg('Cảm ơn quý khách đã gửi đánh giá chất lượng phục vụ.');
       setComment('');
       await fetchTargets();
       onSuccess?.();
-    } catch (err: any) {
-      setErrorMsg(err?.response?.data?.message || 'Không thể gửi đánh giá');
+    } catch (err: unknown) {
+      setErrorMsg(extractReviewError(err, 'Không thể gửi đánh giá'));
     } finally {
       setSubmitting(false);
     }
@@ -85,76 +95,86 @@ export function StaffRatingForm({ bookingId, onSuccess }: StaffRatingFormProps) 
 
   if (loading) {
     return (
-      <div className="p-4 text-center text-sm text-gray-500">
-        Đang tải thông tin nhân sự phục vụ chuyến đi của bạn...
+      <div className="p-4 space-y-3">
+        <div className="h-4 w-48 rounded lux-shimmer" />
+        <div className="h-14 w-full rounded-xl lux-shimmer" />
+        <div className="h-14 w-full rounded-xl lux-shimmer" />
       </div>
     );
   }
 
   if (targets.length === 0) {
     return (
-      <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-600 text-center">
+      <div className="p-5 bg-[#1E4752]/[0.03] dark:bg-slate-900 border border-[#1E4752]/12 dark:border-slate-800 rounded-xl text-sm text-[#1E4752]/75 dark:text-slate-300 text-center">
         Chưa có dữ liệu nhân sự được phân công phục vụ cho đơn đặt phòng này.
       </div>
     );
   }
 
   return (
-    <div className="p-5 bg-white border border-gray-200 rounded-xl shadow-sm space-y-4">
-      <div className="border-b border-gray-100 pb-3">
-        <h3 className="text-base font-semibold text-gray-900">
-          Đánh giá chất lượng phục vụ nhân viên (Đợt 5)
+    <div className="p-5 bg-white dark:bg-slate-900 border border-[#1E4752]/12 dark:border-slate-800 rounded-xl space-y-4">
+      <div className="border-b border-[#1E4752]/10 dark:border-slate-800 pb-3">
+        <h3 className="text-base font-bold text-[#1E4752] dark:text-slate-100">
+          Đánh giá chất lượng phục vụ nhân viên
         </h3>
-        <p className="text-xs text-gray-500 mt-0.5">
-          Ý kiến của quý khách là tiêu chuẩn vàng giúp đội ngũ khách sạn nâng cao chất lượng phục vụ.
+        <p className="text-xs text-[#1E4752]/70 dark:text-slate-400 mt-0.5">
+          Ý kiến của quý khách giúp đội ngũ khách sạn không ngừng nâng cao chất lượng đón tiếp.
         </p>
       </div>
 
       {successMsg && (
-        <div className="flex items-center gap-2 p-3 text-sm text-green-700 bg-green-50 rounded-lg border border-green-200">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div className="flex items-center gap-2 p-3 text-xs sm:text-sm text-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-200 rounded-xl border border-emerald-200 dark:border-emerald-800">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="flex items-center gap-2 p-3 text-sm text-red-700 bg-red-50 rounded-lg border border-red-200">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+        <div className="flex items-center gap-2 p-3 text-xs sm:text-sm text-red-800 bg-red-50 dark:bg-red-950/40 dark:text-red-200 rounded-xl border border-red-200 dark:border-red-800">
+          <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       <div>
-        <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">
+        <label className="block text-xs font-semibold text-[#1E4752]/80 dark:text-slate-300 mb-2">
           Chọn giai đoạn phục vụ
         </label>
         <div className="space-y-2">
           {targets.map((t) => {
             const isSelected =
               selectedTarget?.stage === t.stage && selectedTarget?.staffUserId === t.staffUserId;
+            const targetWithName = t as EligibleReviewTarget & { staffFullName?: string; staffName?: string };
+            const staffLabel =
+              targetWithName.staffFullName ||
+              targetWithName.staffName ||
+              `Nhân viên phụ trách (Mã NV ${t.staffUserId})`;
+
             return (
               <button
                 key={`${t.staffUserId}_${t.stage}`}
                 type="button"
                 onClick={() => setSelectedTarget(t)}
-                className={`w-full flex items-center justify-between p-3 rounded-lg border text-left text-sm transition-all ${
+                className={`w-full flex items-center justify-between p-3 rounded-xl border text-left text-sm transition-all cursor-pointer ${
                   isSelected
-                    ? 'border-blue-600 bg-blue-50/50 ring-1 ring-blue-600'
-                    : 'border-gray-200 hover:border-gray-300'
+                    ? 'border-[#1E4752] bg-[#1E4752]/[0.04] dark:border-brand-400 dark:bg-slate-800 ring-1 ring-[#1E4752] dark:ring-brand-400'
+                    : 'border-[#1E4752]/15 dark:border-slate-800 hover:border-[#1E4752]/35'
                 }`}
               >
                 <div>
-                  <div className="font-medium text-gray-900">{STAGE_LABELS[t.stage]}</div>
-                  <div className="text-xs text-gray-500 mt-0.5">
-                    Nhân sự phụ trách: #{t.staffUserId}
+                  <div className="font-semibold text-[#1E4752] dark:text-slate-100">
+                    {STAGE_LABELS[t.stage]}
+                  </div>
+                  <div className="tabular-nums text-xs text-[#1E4752]/65 dark:text-slate-400 mt-0.5">
+                    {staffLabel}
                   </div>
                 </div>
                 {t.alreadyReviewed ? (
-                  <span className="text-xs font-medium text-green-600 bg-green-50 px-2.5 py-1 rounded-full border border-green-200">
+                  <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 px-2.5 py-1 rounded-full border border-emerald-200 dark:border-emerald-800">
                     Đã đánh giá
                   </span>
                 ) : (
-                  <span className="text-xs font-medium text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+                  <span className="text-xs font-semibold text-[#1E4752] bg-[#E8A700]/20 px-2.5 py-1 rounded-full">
                     Chờ đánh giá
                   </span>
                 )}
@@ -165,22 +185,23 @@ export function StaffRatingForm({ bookingId, onSuccess }: StaffRatingFormProps) 
       </div>
 
       {selectedTarget && !selectedTarget.alreadyReviewed && (
-        <form onSubmit={handleSubmit} className="space-y-4 pt-2 border-t border-gray-100">
+        <form onSubmit={handleSubmit} className="space-y-4 pt-3 border-t border-[#1E4752]/10 dark:border-slate-800">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-2">
+            <label className="tabular-nums block text-xs font-semibold text-[#1E4752]/80 dark:text-slate-300 mb-2">
               Mức độ hài lòng ({stars} / 5 sao)
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               {[1, 2, 3, 4, 5].map((starVal) => (
                 <button
                   key={starVal}
                   type="button"
                   onClick={() => setStars(starVal)}
-                  className="p-1 text-amber-400 hover:scale-110 transition-transform focus:outline-none"
+                  aria-label={`${starVal} sao`}
+                  className="p-1 hover:scale-110 transition-transform focus:outline-none cursor-pointer"
                 >
                   <Star
                     className={`w-7 h-7 ${
-                      starVal <= stars ? 'fill-amber-400 text-amber-400' : 'text-gray-300'
+                      starVal <= stars ? 'fill-[#E8A700] text-[#E8A700]' : 'text-slate-300 dark:text-slate-700'
                     }`}
                   />
                 </button>
@@ -189,7 +210,7 @@ export function StaffRatingForm({ bookingId, onSuccess }: StaffRatingFormProps) 
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+            <label className="block text-xs font-semibold text-[#1E4752]/80 dark:text-slate-300 mb-1">
               Nhận xét chi tiết (tùy chọn)
             </label>
             <Textarea
@@ -208,4 +229,3 @@ export function StaffRatingForm({ bookingId, onSuccess }: StaffRatingFormProps) 
     </div>
   );
 }
-

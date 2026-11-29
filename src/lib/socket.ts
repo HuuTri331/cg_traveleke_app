@@ -1,6 +1,7 @@
 'use client';
 
 import { io, Socket } from 'socket.io-client';
+import { getActiveInMemoryAccessToken } from '@/services/api/client';
 
 /**
  * Socket.IO Client Configuration & Singleton Manager
@@ -99,10 +100,7 @@ export function getSocket(): Socket | null {
     return null;
   }
 
-  const currentToken =
-    localStorage.getItem('traveleke_token') ||
-    localStorage.getItem('traveleke_customer_token') ||
-    '';
+  const currentToken = getActiveInMemoryAccessToken() || '';
 
   if (!currentToken) {
     return null;
@@ -118,13 +116,7 @@ export function getSocket(): Socket | null {
       reconnectionDelayMax: 10000,
       timeout: 10000,
       auth: (cb: (data: { token: string }) => void) => {
-        let token = '';
-        if (typeof window !== 'undefined') {
-          token =
-            localStorage.getItem('traveleke_token') ||
-            localStorage.getItem('traveleke_customer_token') ||
-            '';
-        }
+        const token = getActiveInMemoryAccessToken() || '';
         cb({ token });
       },
     });

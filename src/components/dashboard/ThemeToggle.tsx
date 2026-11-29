@@ -8,16 +8,23 @@ export function ThemeToggle() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
+    let active = true;
     const savedTheme = localStorage.getItem('traveleke-theme');
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
-      setIsDark(true);
+    const nextDark = savedTheme === 'dark' || (!savedTheme && prefersDark);
+    if (nextDark) {
       document.documentElement.classList.add('dark');
     } else {
-      setIsDark(false);
       document.documentElement.classList.remove('dark');
     }
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setIsDark(nextDark);
+      setMounted(true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleTheme = () => {
@@ -34,20 +41,21 @@ export function ThemeToggle() {
 
   if (!mounted) {
     return (
-      <div className="h-11 w-11 rounded-full border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900" />
+      <div className="h-9.5 w-9.5 rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
     );
   }
 
   return (
     <button
+      type="button"
       onClick={toggleTheme}
-      aria-label="Chuyển chế độ giao diện"
-      className="relative flex h-11 w-11 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white cursor-pointer shadow-xs"
+      aria-label="Chuyển chế độ sáng hoặc tối"
+      className="relative flex h-9.5 w-9.5 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
     >
       {isDark ? (
-        <Sun className="h-5 w-5 text-amber-400 animate-in spin-in-180 duration-200" />
+        <Sun className="h-4.5 w-4.5 text-amber-400" />
       ) : (
-        <Moon className="h-5 w-5 text-gray-600 animate-in spin-in-180 duration-200" />
+        <Moon className="h-4.5 w-4.5 text-slate-600" />
       )}
     </button>
   );

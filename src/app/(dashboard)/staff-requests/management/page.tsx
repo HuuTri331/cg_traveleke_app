@@ -1,21 +1,19 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import {
-  ShieldCheck,
-  CheckCircle2,
-  XCircle,
-  Clock,
   RefreshCw,
   Building2,
   Filter,
-  User,
-  Calendar,
   AlertTriangle,
   FileCheck2,
 } from 'lucide-react';
+import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
 import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { useToast } from '@/components/ui/Toast';
@@ -28,6 +26,33 @@ import {
 import { hotelsApi } from '@/services/api/hotels.api';
 import { Hotel } from '@/types/hotel';
 
+interface AffectedBookingItem {
+  id: string | number;
+  bookingCode?: string;
+  contactName?: string;
+  status?: string;
+  checkInAt: string;
+}
+
+interface AffectedTaskItem {
+  id: string | number;
+  title?: string;
+  type?: string;
+  status?: string;
+  bookingId?: string | number;
+}
+
+function extractApiErr(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybe = err as { response?: { data?: { message?: string | string[] } }; message?: string };
+    const msg = maybe.response?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (typeof maybe.message === 'string' && maybe.message.trim()) return maybe.message;
+  }
+  return fallback;
+}
+
 export default function StaffRequestsManagementPage() {
   const { user } = useAuth();
   const { success, error } = useToast();
@@ -38,19 +63,17 @@ export default function StaffRequestsManagementPage() {
   const [requests, setRequests] = useState<StaffAbsenceRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Decision Modal State
   const [decisionModalItem, setDecisionModalItem] = useState<StaffAbsenceRequestItem | null>(null);
   const [decisionAction, setDecisionAction] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [reviewNote, setReviewNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // D1-07: Xem Booking / Task bị ảnh hưởng khi nhân sự vắng mặt
   const [impactModal, setImpactModal] = useState<{
     isOpen: boolean;
     staffName: string;
     loading: boolean;
-    affectedBookings: any[];
-    affectedTasks: any[];
+    affectedBookings: AffectedBookingItem[];
+    affectedTasks: AffectedTaskItem[];
   }>({
     isOpen: false,
     staffName: '',
@@ -59,7 +82,6 @@ export default function StaffRequestsManagementPage() {
     affectedTasks: [],
   });
 
-  // D1-07: Modal Xác nhận vắng mặt khẩn cấp tạm thời (Emergency Unavailable)
   const [emergencyModalOpen, setEmergencyModalOpen] = useState(false);
   const [emergencyStaffId, setEmergencyStaffId] = useState('');
   const [emergencyEndAt, setEmergencyEndAt] = useState('');
@@ -80,8 +102,8 @@ export default function StaffRequestsManagementPage() {
         setImpactModal((prev) => ({
           ...prev,
           loading: false,
-          affectedBookings: res.data.affectedBookings || [],
-          affectedTasks: res.data.affectedTasks || [],
+          affectedBookings: (res.data.affectedBookings || []) as AffectedBookingItem[],
+          affectedTasks: (res.data.affectedTasks || []) as AffectedTaskItem[],
         }));
       } else {
         setImpactModal((prev) => ({ ...prev, loading: false }));
@@ -114,18 +136,17 @@ export default function StaffRequestsManagementPage() {
           isOpen: true,
           staffName: `Nhân viên #${emergencyStaffId}`,
           loading: false,
-          affectedBookings: res.data.affectedBookings || [],
-          affectedTasks: res.data.affectedTasks || [],
+          affectedBookings: (res.data.affectedBookings || []) as AffectedBookingItem[],
+          affectedTasks: (res.data.affectedTasks || []) as AffectedTaskItem[],
         });
       }
-    } catch (err: any) {
-      error(err.response?.data?.message || 'Không thể tạo xác nhận vắng mặt khẩn cấp');
+    } catch (err: unknown) {
+      error(extractApiErr(err, 'Không thể tạo xác nhận vắng mặt khẩn cấp'));
     } finally {
       setSubmittingEmergency(false);
     }
   };
 
-  // Load danh sách khách sạn
   useEffect(() => {
     const fetchHotels = async () => {
       try {
@@ -134,16 +155,18 @@ export default function StaffRequestsManagementPage() {
           setHotels(res.data);
           if (res.data.length > 0) {
             setSelectedHotelId(String(res.data[0].id));
+          } else {
+            setLoading(false);
           }
         }
       } catch (err) {
         console.error('Failed to load hotels', err);
+        setLoading(false);
       }
     };
-    fetchHotels();
+    void fetchHotels();
   }, []);
 
-  // Load danh sách đơn xin phép theo khách sạn đã chọn
   const fetchHotelRequests = useCallback(async () => {
     if (!selectedHotelId) return;
     try {
@@ -153,15 +176,15 @@ export default function StaffRequestsManagementPage() {
       if (res.success && Array.isArray(res.data)) {
         setRequests(res.data);
       }
-    } catch (err: any) {
-      error(err.response?.data?.message || 'Không thể tải danh sách đơn của khách sạn');
+    } catch (err: unknown) {
+      error(extractApiErr(err, 'Không thể tải danh sách đơn của khách sạn'));
     } finally {
       setLoading(false);
     }
   }, [selectedHotelId, statusFilter, error]);
 
   useEffect(() => {
-    fetchHotelRequests();
+    void Promise.resolve().then(fetchHotelRequests);
   }, [fetchHotelRequests]);
 
   const handleOpenDecision = (item: StaffAbsenceRequestItem, action: 'APPROVE' | 'REJECT') => {
@@ -184,10 +207,10 @@ export default function StaffRequestsManagementPage() {
         success(res.message || 'Xử lý quyết định thành công');
         setDecisionModalItem(null);
         setReviewNote('');
-        fetchHotelRequests();
+        void fetchHotelRequests();
       }
-    } catch (err: any) {
-      error(err.response?.data?.message || 'Không thể thực hiện phê duyệt');
+    } catch (err: unknown) {
+      error(extractApiErr(err, 'Không thể thực hiện phê duyệt'));
     } finally {
       setIsSubmitting(false);
     }
@@ -196,94 +219,73 @@ export default function StaffRequestsManagementPage() {
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'PENDING':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-500 border border-amber-500/20">
-            <Clock className="w-3.5 h-3.5" /> Chờ duyệt
-          </span>
-        );
+        return <Badge variant="warning" dot>Chờ duyệt</Badge>;
       case 'APPROVED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Đã chấp thuận
-          </span>
-        );
+        return <Badge variant="success" dot>Đã chấp thuận</Badge>;
       case 'REJECTED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-500 border border-rose-500/20">
-            <XCircle className="w-3.5 h-3.5" /> Từ chối
-          </span>
-        );
+        return <Badge variant="danger" dot>Từ chối</Badge>;
       case 'WITHDRAWN':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-zinc-500/10 text-zinc-400 border border-zinc-500/20">
-            Nhân viên đã rút
-          </span>
-        );
+        return <Badge variant="default">Nhân viên đã rút</Badge>;
       case 'REVOCATION_REQUESTED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
-            Yêu cầu thu hồi
-          </span>
-        );
+        return <Badge variant="info" dot>Yêu cầu thu hồi</Badge>;
       case 'REVOKED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-500/10 text-orange-400 border border-orange-500/20">
-            Đã hủy/thu hồi
-          </span>
-        );
+        return <Badge variant="warning">Đã thu hồi</Badge>;
       default:
-        return <span>{status}</span>;
+        return <Badge variant="default">{status}</Badge>;
     }
   };
 
   const getRequestTypeName = (type: string) => {
     switch (type) {
       case 'LATE_ARRIVAL':
-        return 'Đi Muộn';
+        return 'Đi muộn';
       case 'EARLY_LEAVE':
-        return 'Về Sớm';
+        return 'Về sớm';
       case 'SHORT_ABSENCE':
-        return 'Vắng Ngắn Hạn';
+        return 'Vắng ngắn hạn';
       case 'LEAVE':
       default:
-        return 'Nghỉ Làm';
+        return 'Nghỉ phép';
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-6 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-teal-900/20 to-blue-950/40 border border-emerald-500/20 backdrop-blur-md">
-        <div>
-          <div className="flex items-center gap-2 text-emerald-400 font-medium text-sm mb-1">
-            <ShieldCheck className="w-4 h-4" />
-            <span>Thẩm Quyền Quản Lý Khách Sạn (Hotel Manager)</span>
-          </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">
-            Xét Duyệt Đơn Nghỉ & Báo Đi Muộn Nhân Viên
-          </h1>
-          <p className="text-zinc-400 text-sm mt-1">
-            Phê duyệt hoặc từ chối khoảng thời gian vắng mặt của lễ tân. Khi chấp thuận, hệ thống tự động khóa tạm thời khả dụng nhận việc tự động của nhân viên.
-          </p>
-        </div>
-
-        <Button
-          variant="outline"
-          onClick={fetchHotelRequests}
-          disabled={loading}
-          className="border-zinc-700 hover:bg-zinc-800 text-zinc-300"
-        >
-          <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
-          Làm mới
-        </Button>
-      </div>
+      <Breadcrumb
+        pageTitle="Xét duyệt đơn nghỉ & khả dụng nhân sự"
+        description="Phê duyệt hoặc từ chối thời gian vắng mặt của lễ tân; kiểm tra đơn đặt phòng và nhiệm vụ bị ảnh hưởng."
+        items={[
+          { label: 'Đơn nghỉ / đi muộn', href: '/staff-requests' },
+          { label: 'Duyệt đơn & khả dụng' },
+        ]}
+        actions={
+          <>
+            <Button
+              size="sm"
+              variant="warning"
+              onClick={() => setEmergencyModalOpen(true)}
+              leftIcon={<AlertTriangle className="w-3.5 h-3.5" />}
+            >
+              Khóa vắng khẩn cấp
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={fetchHotelRequests}
+              disabled={loading}
+              leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />}
+            >
+              Làm mới
+            </Button>
+          </>
+        }
+      />
 
       {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-4 p-4 rounded-xl bg-zinc-900/80 border border-zinc-800">
-        <div className="flex items-center gap-2 min-w-[280px]">
-          <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
+      <div className="flex flex-wrap items-center gap-3 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <div className="flex items-center gap-2 min-w-[260px]">
+          <Building2 className="w-4 h-4 text-brand-600 dark:text-brand-400 shrink-0" />
           <Select
-            label=""
             value={selectedHotelId}
             onChange={(e) => setSelectedHotelId(e.target.value)}
             options={hotels.map((h) => ({
@@ -294,15 +296,14 @@ export default function StaffRequestsManagementPage() {
           />
         </div>
 
-        <div className="flex items-center gap-2 min-w-[200px]">
-          <Filter className="w-4 h-4 text-zinc-400 shrink-0" />
+        <div className="flex items-center gap-2 min-w-[210px]">
+          <Filter className="w-4 h-4 text-slate-400 shrink-0" />
           <Select
-            label=""
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             options={[
               { value: 'ALL', label: 'Tất cả trạng thái' },
-              { value: 'PENDING', label: 'Chờ duyệt (PENDING)' },
+              { value: 'PENDING', label: 'Chờ duyệt' },
               { value: 'REVOCATION_REQUESTED', label: 'Yêu cầu thu hồi' },
               { value: 'APPROVED', label: 'Đã chấp thuận' },
               { value: 'REJECTED', label: 'Đã từ chối' },
@@ -312,153 +313,153 @@ export default function StaffRequestsManagementPage() {
           />
         </div>
 
-        <div className="ml-auto text-xs text-zinc-400">
-          Tìm thấy: <strong className="text-white">{requests.length}</strong> đơn
+        <div className="tabular-nums ml-auto text-xs text-slate-500 dark:text-slate-400">
+          Tìm thấy: <strong className="text-slate-900 dark:text-slate-100">{requests.length}</strong> đơn
         </div>
       </div>
 
-      {/* Table danh sách đơn */}
-      <div className="rounded-2xl bg-zinc-900/80 border border-zinc-800/80 overflow-hidden shadow-xl">
+      {/* Table */}
+      <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
         {loading ? (
-          <div className="py-16 text-center text-zinc-500">
-            <RefreshCw className="w-8 h-8 animate-spin mx-auto mb-3 opacity-50" />
-            Đang tải dữ liệu đơn xét duyệt...
+          <div className="p-5 space-y-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-14 w-full rounded-lg ops-skeleton" />
+            ))}
           </div>
         ) : requests.length === 0 ? (
-          <div className="py-16 text-center text-zinc-500">
-            <FileCheck2 className="w-12 h-12 mx-auto mb-3 opacity-30 text-emerald-400" />
-            <p className="text-base text-zinc-300 font-medium">Không có đơn xin phép nào theo bộ lọc</p>
-            <p className="text-xs text-zinc-500 mt-1">
+          <div className="py-14 px-4 text-center">
+            <FileCheck2 className="w-10 h-10 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Không có đơn xin phép nào theo bộ lọc hiện tại
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Các đơn xin nghỉ hoặc báo đi muộn từ nhân viên sẽ xuất hiện tại đây.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-zinc-300">
-              <thead className="bg-zinc-950/60 text-xs uppercase tracking-wider text-zinc-400 border-b border-zinc-800">
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="py-3 px-4">Nhân Viên</th>
-                  <th className="py-3 px-4">Loại Đơn</th>
-                  <th className="py-3 px-4">Thời Gian Vắng Mặt</th>
-                  <th className="py-3 px-4">Lý Do</th>
-                  <th className="py-3 px-4">Trạng Thái</th>
-                  <th className="py-3 px-4">Ghi Chú Phê Duyệt</th>
-                  <th className="py-3 px-4 text-right">Hành Động</th>
+                  <th className="py-3 px-4">Nhân viên</th>
+                  <th className="py-3 px-4">Loại đơn</th>
+                  <th className="py-3 px-4">Thời gian vắng mặt</th>
+                  <th className="py-3 px-4">Lý do</th>
+                  <th className="py-3 px-4">Trạng thái</th>
+                  <th className="py-3 px-4">Ghi chú phê duyệt</th>
+                  <th className="py-3 px-4 text-right">Hành động</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/60">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {requests.map((item) => {
                   const isSelf = String(item.staffUserId) === String(user?.id);
                   const isPending =
                     item.status === 'PENDING' || item.status === 'REVOCATION_REQUESTED';
 
                   return (
-                    <tr key={item.id} className="hover:bg-zinc-800/30 transition-colors">
-                      <td className="py-4 px-4 font-medium text-white">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 font-semibold text-xs">
-                            {item.staffName ? item.staffName.charAt(0).toUpperCase() : 'U'}
+                    <tr key={item.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-brand-600 text-[#E8A700] flex items-center justify-center font-bold text-xs shrink-0">
+                            {item.staffName ? item.staffName.charAt(0).toUpperCase() : 'NV'}
                           </div>
                           <div>
-                            <span className="block text-sm font-medium text-zinc-200">
-                              {item.staffName || `Staff #${item.staffUserId}`}
+                            <span className="block text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {item.staffName || `Nhân viên #${item.staffUserId}`}
                             </span>
-                            <span className="text-xs text-zinc-500">{item.staffEmail}</span>
+                            <span className="text-xs text-slate-500 dark:text-slate-400">{item.staffEmail}</span>
                           </div>
                         </div>
                         {isSelf && (
-                          <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
+                          <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">
                             Đơn của chính bạn
                           </span>
                         )}
                       </td>
 
-                      <td className="py-4 px-4">
-                        <span className="px-2 py-0.5 rounded text-xs font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                      <td className="py-3.5 px-4">
+                        <Badge variant="brand" size="sm">
                           {getRequestTypeName(item.requestType)}
-                        </span>
-                        <span className="text-[11px] text-zinc-500 block mt-1">
+                        </Badge>
+                        <span className="tabular-nums text-[11px] text-slate-500 dark:text-slate-400 block mt-1">
                           {new Date(item.createdAt).toLocaleString('vi-VN')}
                         </span>
                       </td>
 
-                      <td className="py-4 px-4">
-                        <div className="text-zinc-200 text-xs">
+                      <td className="py-3.5 px-4 tabular-nums">
+                        <div className="text-slate-900 dark:text-slate-100 text-xs font-medium">
                           {new Date(item.startAt).toLocaleString('vi-VN')}
                         </div>
-                        <div className="text-xs text-zinc-500">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           đến: {new Date(item.endAt).toLocaleString('vi-VN')}
                         </div>
                         {item.expectedArrivalAt && item.requestType === 'LATE_ARRIVAL' && (
-                          <div className="text-xs text-amber-400 mt-1">
+                          <div className="text-xs font-medium text-amber-600 dark:text-amber-400 mt-0.5">
                             Dự kiến đến: {new Date(item.expectedArrivalAt).toLocaleTimeString('vi-VN')}
                           </div>
                         )}
                       </td>
 
-                      <td className="py-4 px-4 max-w-xs text-xs">
-                        <p className="text-zinc-300 line-clamp-2">{item.reason}</p>
+                      <td className="py-3.5 px-4 max-w-xs text-xs">
+                        <p className="text-slate-800 dark:text-slate-200 line-clamp-2">{item.reason}</p>
                         {item.contactInfo && (
-                          <span className="text-zinc-500 block mt-1">
+                          <span className="tabular-nums text-slate-500 dark:text-slate-400 block mt-0.5">
                             SĐT: {item.contactInfo}
                           </span>
                         )}
                       </td>
 
-                      <td className="py-4 px-4">{getStatusBadge(item.status)}</td>
+                      <td className="py-3.5 px-4">{getStatusBadge(item.status)}</td>
 
-                      <td className="py-4 px-4 max-w-xs text-xs text-zinc-400">
+                      <td className="py-3.5 px-4 max-w-xs text-xs">
                         {item.decisionNote ? (
-                          <div className="bg-zinc-800/40 p-2 rounded border border-zinc-800">
-                            <p className="text-zinc-300 italic">"{item.decisionNote}"</p>
+                          <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                            <p className="text-slate-700 dark:text-slate-200 italic">&ldquo;{item.decisionNote}&rdquo;</p>
                             {item.decidedAt && (
-                              <span className="text-[10px] text-zinc-500 block mt-1">
+                              <span className="tabular-nums text-[11px] text-slate-400 block mt-0.5">
                                 {new Date(item.decidedAt).toLocaleString('vi-VN')}
                               </span>
                             )}
                           </div>
                         ) : (
-                          <span className="text-zinc-600">—</span>
+                          <span className="text-slate-400">—</span>
                         )}
                       </td>
 
-                      <td className="py-4 px-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
                           <Button
                             variant="outline"
                             size="sm"
                             onClick={() => handleOpenImpact(item)}
-                            className="text-xs px-2.5 py-1"
-                            title="Quét các Booking / Tác vụ của nhân viên này trùng khoảng vắng mặt"
                           >
                             Xem tác động
                           </Button>
                           {isPending ? (
                             isSelf ? (
-                              <span className="text-xs text-zinc-500 italic">
-                                Không thể tự duyệt
+                              <span className="text-xs text-slate-400 italic px-1">
+                                Không tự duyệt
                               </span>
                             ) : (
                               <>
                                 <Button
+                                  variant="success"
                                   size="sm"
                                   onClick={() => handleOpenDecision(item, 'APPROVE')}
-                                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-2.5 py-1"
                                 >
                                   Duyệt
                                 </Button>
                                 <Button
-                                  variant="outline"
+                                  variant="danger"
                                   size="sm"
                                   onClick={() => handleOpenDecision(item, 'REJECT')}
-                                  className="border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs px-2.5 py-1"
                                 >
                                   Từ chối
                                 </Button>
                               </>
                             )
                           ) : (
-                            <span className="text-xs text-zinc-500">Đã giải quyết</span>
+                            <span className="text-xs text-slate-400 px-1">Đã xử lý</span>
                           )}
                         </div>
                       </td>
@@ -477,30 +478,30 @@ export default function StaffRequestsManagementPage() {
         onClose={() => setDecisionModalItem(null)}
         title={
           decisionAction === 'APPROVE'
-            ? 'Phê Duyệt Đơn Xin Phép'
-            : 'Từ Chối Đơn Xin Phép'
+            ? 'Phê duyệt đơn xin phép'
+            : 'Từ chối đơn xin phép'
         }
         subtitle={
           decisionAction === 'APPROVE'
-            ? 'Khi phê duyệt, hệ thống sẽ tự động tạo khoảng vắng mặt (Availability Block) để không tự động phân công booking cho nhân viên này trong khoảng thời gian đã duyệt.'
-            : 'Nêu rõ lý do từ chối để nhân viên nắm được thông tin.'
+            ? 'Khi phê duyệt, hệ thống tự động khóa phân công tự động cho nhân viên trong khoảng thời gian vắng mặt.'
+            : 'Nhập lý do từ chối để thông báo rõ cho nhân viên.'
         }
         maxWidth="md"
       >
         <div className="space-y-4">
-          <div className="p-3 rounded-lg bg-zinc-900 border border-zinc-800 text-xs space-y-1">
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs space-y-1 text-slate-700 dark:text-slate-300">
             <p>
-              Nhân viên: <strong className="text-white">{decisionModalItem?.staffName}</strong>
+              Nhân viên: <strong className="text-slate-900 dark:text-slate-100">{decisionModalItem?.staffName}</strong>
             </p>
             <p>
               Loại đơn:{' '}
-              <strong className="text-white">
+              <strong className="text-slate-900 dark:text-slate-100">
                 {decisionModalItem && getRequestTypeName(decisionModalItem.requestType)}
               </strong>
             </p>
-            <p>
+            <p className="tabular-nums">
               Khoảng thời gian:{' '}
-              <span className="text-zinc-300">
+              <span>
                 {decisionModalItem &&
                   `${new Date(decisionModalItem.startAt).toLocaleString('vi-VN')} đến ${new Date(
                     decisionModalItem.endAt,
@@ -510,7 +511,7 @@ export default function StaffRequestsManagementPage() {
           </div>
 
           <Textarea
-            label="Ghi Chú Phê Duyệt / Lý Do *"
+            label="Ghi chú phê duyệt / lý do *"
             placeholder="Nhập ghi chú phản hồi..."
             value={reviewNote}
             onChange={(e) => setReviewNote(e.target.value)}
@@ -518,7 +519,7 @@ export default function StaffRequestsManagementPage() {
             required
           />
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-zinc-800">
+          <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800">
             <Button
               variant="outline"
               onClick={() => setDecisionModalItem(null)}
@@ -527,64 +528,105 @@ export default function StaffRequestsManagementPage() {
               Hủy
             </Button>
             <Button
+              variant={decisionAction === 'APPROVE' ? 'success' : 'danger'}
               onClick={handleConfirmDecision}
-              disabled={isSubmitting}
-              className={
-                decisionAction === 'APPROVE'
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white font-medium'
-                  : 'bg-rose-600 hover:bg-rose-500 text-white font-medium'
-              }
+              isLoading={isSubmitting}
             >
-              {isSubmitting
-                ? 'Đang xử lý...'
-                : decisionAction === 'APPROVE'
-                ? 'Xác Nhận Phê Duyệt'
-                : 'Xác Nhận Từ Chối'}
+              {decisionAction === 'APPROVE' ? 'Xác nhận phê duyệt' : 'Xác nhận từ chối'}
             </Button>
           </div>
         </div>
       </Modal>
 
-      {/* Modal: Cảnh báo Booking & Tác vụ bị ảnh hưởng khi nhân sự nghỉ (D1-07 / PR-2) */}
+      {/* Modal Khóa Vắng Mặt Khẩn Cấp */}
+      <Modal
+        isOpen={emergencyModalOpen}
+        onClose={() => setEmergencyModalOpen(false)}
+        title="Xác nhận vắng mặt khẩn cấp tạm thời"
+        subtitle="Dùng khi nhân sự gặp sự cố đột xuất chưa kịp tự gửi đơn để khóa phân công tự động ngay lập tức."
+        maxWidth="md"
+      >
+        <form onSubmit={handleConfirmEmergency} className="space-y-4">
+          <Input
+            label="Mã nhân viên (Staff User ID) *"
+            placeholder="Nhập mã ID nhân viên..."
+            value={emergencyStaffId}
+            onChange={(e) => setEmergencyStaffId(e.target.value)}
+            required
+          />
+          <Input
+            label="Thời điểm kết thúc vắng mặt *"
+            type="datetime-local"
+            value={emergencyEndAt}
+            onChange={(e) => setEmergencyEndAt(e.target.value)}
+            required
+          />
+          <Textarea
+            label="Lý do vắng mặt khẩn cấp *"
+            placeholder="Nhập lý do thực tế..."
+            value={emergencyReason}
+            onChange={(e) => setEmergencyReason(e.target.value)}
+            rows={3}
+            required
+          />
+          <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setEmergencyModalOpen(false)}
+              disabled={submittingEmergency}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" variant="warning" isLoading={submittingEmergency}>
+              Xác nhận khóa tạm thời
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Tác Động */}
       <Modal
         isOpen={impactModal.isOpen}
         onClose={() => setImpactModal((prev) => ({ ...prev, isOpen: false }))}
-        title={`Cảnh Báo Tác Động Khi Vắng Mặt - ${impactModal.staffName}`}
-        subtitle="Danh sách các đơn đặt phòng và nhiệm vụ đang mở của nhân sự này trong khoảng vắng mặt để Quản lý chọn Hỗ trợ tạm thời (A→B) hoặc Chuyển giao hoàn toàn."
+        title={`Tác động khi vắng mặt — ${impactModal.staffName}`}
+        subtitle="Danh sách đơn đặt phòng và nhiệm vụ đang mở của nhân sự trong khoảng vắng mặt để quản lý điều phối hỗ trợ hoặc bàn giao."
         maxWidth="lg"
       >
         <div className="space-y-4 text-xs">
           {impactModal.loading ? (
-            <p className="text-center py-6 text-zinc-400">Đang quét các booking và tác vụ bị ảnh hưởng...</p>
+            <div className="space-y-2.5 py-4">
+              <div className="h-12 w-full rounded-lg ops-skeleton" />
+              <div className="h-12 w-full rounded-lg ops-skeleton" />
+            </div>
           ) : (
             <>
               <div>
-                <h4 className="font-bold text-amber-400 mb-2">
+                <h4 className="tabular-nums font-bold text-slate-900 dark:text-slate-100 mb-2">
                   1. Đơn đặt phòng trùng khoảng nghỉ ({impactModal.affectedBookings.length})
                 </h4>
                 {impactModal.affectedBookings.length === 0 ? (
-                  <p className="text-zinc-400 italic">Không có booking nào bị ảnh hưởng trong khoảng thời gian này.</p>
+                  <p className="text-slate-500 dark:text-slate-400">
+                    Không có đơn đặt phòng nào bị ảnh hưởng trong khoảng thời gian này.
+                  </p>
                 ) : (
                   <div className="space-y-2 max-h-44 overflow-y-auto">
-                    {impactModal.affectedBookings.map((b: any) => (
+                    {impactModal.affectedBookings.map((b) => (
                       <div
                         key={b.id}
-                        className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-between"
+                        className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
                       >
                         <div>
-                          <div className="font-bold text-white">
-                            #{b.bookingCode || b.id} - {b.contactName} ({b.status})
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                            #{b.bookingCode || b.id} — {b.contactName} ({b.status})
                           </div>
-                          <div className="text-zinc-400 text-[11px]">
-                            Check-in: {new Date(b.checkInAt).toLocaleString('vi-VN')}
+                          <div className="tabular-nums text-slate-500 dark:text-slate-400 text-[11px]">
+                            Nhận phòng: {new Date(b.checkInAt).toLocaleString('vi-VN')}
                           </div>
                         </div>
-                        <a
-                          href="/bookings"
-                          className="px-2.5 py-1 rounded bg-blue-600 text-white font-semibold hover:bg-blue-500"
-                        >
-                          Mở Booking (Ủy quyền B / Bàn giao)
-                        </a>
+                        <Link href="/bookings">
+                          <Button size="sm">Điều phối bàn giao</Button>
+                        </Link>
                       </div>
                     ))}
                   </div>
@@ -592,30 +634,31 @@ export default function StaffRequestsManagementPage() {
               </div>
 
               <div>
-                <h4 className="font-bold text-teal-400 mb-2">
+                <h4 className="tabular-nums font-bold text-slate-900 dark:text-slate-100 mb-2">
                   2. Tác vụ phục vụ đang mở ({impactModal.affectedTasks.length})
                 </h4>
                 {impactModal.affectedTasks.length === 0 ? (
-                  <p className="text-zinc-400 italic">Không có tác vụ đang mở nào bị tồn đọng.</p>
+                  <p className="text-slate-500 dark:text-slate-400">
+                    Không có tác vụ đang mở nào bị tồn đọng.
+                  </p>
                 ) : (
                   <div className="space-y-2 max-h-40 overflow-y-auto">
-                    {impactModal.affectedTasks.map((t: any) => (
+                    {impactModal.affectedTasks.map((t) => (
                       <div
                         key={t.id}
-                        className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-between"
+                        className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
                       >
                         <div>
-                          <div className="font-semibold text-white">
-                            Task #{t.id}: {t.title || t.type} ({t.status})
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                            Phiếu #{t.id}: {t.title || t.type} ({t.status})
                           </div>
-                          <div className="text-zinc-400 text-[11px]">Booking #{t.bookingId}</div>
+                          <div className="tabular-nums text-slate-500 dark:text-slate-400 text-[11px]">
+                            Đơn đặt phòng #{t.bookingId}
+                          </div>
                         </div>
-                        <a
-                          href="/bookings"
-                          className="px-2.5 py-1 rounded bg-amber-600 text-white font-semibold hover:bg-amber-500"
-                        >
-                          Xử lý bàn giao
-                        </a>
+                        <Link href="/bookings">
+                          <Button size="sm" variant="outline">Xử lý bàn giao</Button>
+                        </Link>
                       </div>
                     ))}
                   </div>

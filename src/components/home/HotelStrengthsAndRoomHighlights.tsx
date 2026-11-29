@@ -10,6 +10,7 @@ import {
   Sparkles,
   Star,
   MapPin,
+  ArrowRight,
   ArrowUpRight,
   BedDouble,
   Maximize2,
@@ -464,6 +465,21 @@ function resolveUploadImage(rawPath: string | undefined, fallback: string): stri
   return `${BACKEND_DOMAIN}/${clean}`;
 }
 
+interface LiveRoomItem {
+  id?: string | number;
+  hotelId?: string | number;
+  name?: string;
+  pricePerNight?: number | string;
+  price?: number | string;
+  basePrice?: number | string;
+  maxOccupancy?: number;
+  capacity?: number;
+  imageUrl?: string;
+  thumbnail?: string;
+  images?: { imageUrl?: string; url?: string }[];
+  hotel?: { id?: string | number; name?: string };
+}
+
 export default function HotelStrengthsAndRoomHighlights() {
   const [activeStrengthIdx, setActiveStrengthIdx] = useState<number>(0);
   const [activeSubPhotoIdx, setActiveSubPhotoIdx] = useState<number>(0);
@@ -472,15 +488,13 @@ export default function HotelStrengthsAndRoomHighlights() {
   const [showAllSixRoomCards, setShowAllSixRoomCards] = useState<boolean>(false);
   const [roomCarouselOffset, setRoomCarouselOffset] = useState<number>(0);
 
-  const [liveRooms, setLiveRooms] = useState<any[]>([]);
-  const [liveHotels, setLiveHotels] = useState<any[]>([]);
+  const [liveRooms, setLiveRooms] = useState<LiveRoomItem[]>([]);
 
   useEffect(() => {
     const fetchBackendData = async () => {
       try {
-        const [roomsRes, hotelsRes]: any = await Promise.allSettled([
+        const [roomsRes] = await Promise.allSettled([
           apiClient.get('/rooms'),
-          apiClient.get('/hotels/search'),
         ]);
 
         if (roomsRes.status === 'fulfilled') {
@@ -490,24 +504,14 @@ export default function HotelStrengthsAndRoomHighlights() {
             : Array.isArray(rPayload?.data)
             ? rPayload.data
             : [];
-          setLiveRooms(rList.slice(0, 6));
-        }
-
-        if (hotelsRes.status === 'fulfilled') {
-          const hPayload = hotelsRes.value?.data ?? hotelsRes.value;
-          const hList = Array.isArray(hPayload)
-            ? hPayload
-            : Array.isArray(hPayload?.data)
-            ? hPayload.data
-            : [];
-          setLiveHotels(hList.slice(0, 6));
+          setLiveRooms((rList as LiveRoomItem[]).slice(0, 6));
         }
       } catch (err) {
         console.error('Lỗi tải dữ liệu phòng & khách sạn:', err);
       }
     };
 
-    fetchBackendData();
+    void fetchBackendData();
   }, []);
 
   const currentStrength =
@@ -530,18 +534,10 @@ export default function HotelStrengthsAndRoomHighlights() {
   };
 
   return (
-    <section className="w-full bg-[#EBE5D5] -mt-10 pt-18 pb-16 sm:pb-24 relative overflow-hidden">
-      <div
-        className="pointer-events-none absolute inset-0 opacity-45"
-        style={{
-          backgroundImage:
-            'radial-gradient(circle at 15% 15%, rgba(255,255,255,0.65) 0%, transparent 45%), radial-gradient(circle at 85% 75%, rgba(232,167,0,0.12) 0%, transparent 50%)',
-        }}
-      />
-
-      <div className="relative max-w-[1620px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-16">
-        {/* TOP 6-CARD HOTEL STRENGTHS STRIP (IMAGE 1 LAYOUT) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 sm:gap-6">
+    <section className="w-full bg-[#1E4752]/[0.03] border-y border-[#1E4752]/10 py-16 sm:py-24 relative overflow-hidden">
+      <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
+        {/* TOP 6-CARD HOTEL STRENGTHS STRIP */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 sm:gap-5">
           {HOTEL_STRENGTHS_GALLERY.map((item, idx) => {
             const IconComponent = item.icon;
             const isSelected = activeStrengthIdx === idx;
@@ -550,23 +546,23 @@ export default function HotelStrengthsAndRoomHighlights() {
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectStrength(idx)}
-                className={`group relative rounded-xl bg-white py-6 sm:py-7 px-3 sm:px-4 flex flex-col items-center justify-center text-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+                className={`group relative rounded-xl bg-white py-5 sm:py-6 px-3 sm:px-4 flex flex-col items-center justify-center text-center border transition-all duration-300 cursor-pointer ${
                   isSelected
-                    ? 'shadow-xl ring-2 ring-[#1E4752] -translate-y-1.5'
-                    : 'shadow-xs hover:shadow-lg hover:-translate-y-1'
+                    ? 'border-[#1E4752] shadow-md ring-2 ring-[#1E4752]/15 -translate-y-1'
+                    : 'border-[#1E4752]/12 shadow-2xs hover:border-[#1E4752]/35 hover:shadow-sm hover:-translate-y-0.5'
                 }`}
               >
                 <span
                   className={`absolute top-2.5 right-2.5 w-2 h-2 rounded-full transition-all duration-300 ${
                     isSelected
-                      ? 'bg-[#E8A700] scale-125'
+                      ? 'bg-[#E8A700] scale-110'
                       : 'bg-transparent group-hover:bg-[#1E4752]/25'
                   }`}
                 />
-                <div className="mb-3.5 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-110">
-                  <IconComponent className="w-13 h-13 sm:w-14 sm:h-14" />
+                <div className="mb-3 transition-transform duration-300 group-hover:scale-105">
+                  <IconComponent className="w-12 h-12 sm:w-13 sm:h-13" />
                 </div>
-                <span className="text-[15px] sm:text-[17px] font-bold text-[#111827] tracking-tight group-hover:text-[#1E4752] transition-colors">
+                <span className="text-sm sm:text-[15px] font-bold text-[#1E4752] tracking-tight">
                   {item.shortTitle}
                 </span>
               </button>
@@ -578,9 +574,9 @@ export default function HotelStrengthsAndRoomHighlights() {
         <div className="mt-8 sm:mt-10">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1E4752] text-[#E8A700] text-[11px] font-bold uppercase tracking-wider">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1E4752] text-[#E8A700] text-xs font-semibold">
                 <Sparkles className="w-3.5 h-3.5" />
-                Gallery Điểm Cộng Khách Sạn
+                Điểm cộng khách sạn
               </span>
               <span className="text-xs sm:text-sm font-semibold text-[#1E4752]">
                 {currentStrength.badge}
@@ -596,7 +592,7 @@ export default function HotelStrengthsAndRoomHighlights() {
                   )
                 }
                 aria-label="Điểm mạnh trước"
-                className="w-9 h-9 rounded-full bg-white/90 hover:bg-[#1E4752] text-[#1E4752] hover:text-white flex items-center justify-center shadow-xs transition-all cursor-pointer"
+                className="w-9 h-9 rounded-full bg-white border border-[#1E4752]/15 hover:bg-[#1E4752] text-[#1E4752] hover:text-white flex items-center justify-center shadow-2xs transition-all cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -608,7 +604,7 @@ export default function HotelStrengthsAndRoomHighlights() {
                   )
                 }
                 aria-label="Điểm mạnh tiếp theo"
-                className="w-9 h-9 rounded-full bg-white/90 hover:bg-[#1E4752] text-[#1E4752] hover:text-white flex items-center justify-center shadow-xs transition-all cursor-pointer"
+                className="w-9 h-9 rounded-full bg-white border border-[#1E4752]/15 hover:bg-[#1E4752] text-[#1E4752] hover:text-white flex items-center justify-center shadow-2xs transition-all cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -616,7 +612,7 @@ export default function HotelStrengthsAndRoomHighlights() {
           </div>
 
           {/* 6-Slice Expanding Kinetic Accordion Strip (Desktop) */}
-          <div className="hidden lg:flex h-[430px] xl:h-[470px] gap-4 mb-8">
+          <div className="hidden lg:flex h-[420px] xl:h-[450px] gap-3.5 mb-8">
             {HOTEL_STRENGTHS_GALLERY.map((item, idx) => {
               const isExpanded = activeStrengthIdx === idx;
               const IconComp = item.icon;
@@ -627,7 +623,7 @@ export default function HotelStrengthsAndRoomHighlights() {
                   onMouseEnter={() => handleSelectStrength(idx)}
                   className={`relative rounded-2xl overflow-hidden cursor-pointer transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isExpanded
-                      ? 'flex-[3.8] shadow-2xl ring-2 ring-[#E8A700]/70'
+                      ? 'flex-[3.8] shadow-xl ring-2 ring-[#E8A700]/80'
                       : 'flex-1 opacity-85 hover:opacity-100'
                   }`}
                 >
@@ -641,18 +637,19 @@ export default function HotelStrengthsAndRoomHighlights() {
                   <div
                     className={`absolute inset-0 transition-opacity duration-500 ${
                       isExpanded
-                        ? 'bg-gradient-to-t from-[#0B1F26]/90 via-[#0B1F26]/35 to-transparent'
-                        : 'bg-gradient-to-t from-[#0B1F26]/85 via-[#0B1F26]/45 to-[#0B1F26]/20'
+                        ? 'bg-gradient-to-t from-[#1E4752]/92 via-[#1E4752]/35 to-transparent'
+                        : 'bg-gradient-to-t from-[#1E4752]/88 via-[#1E4752]/45 to-[#1E4752]/20'
                     }`}
                   />
 
                   <div className="absolute top-4 left-4 right-4 flex items-center justify-between">
-                    <span className="w-8 h-8 rounded-full bg-white/95 text-[#1E4752] text-xs font-black flex items-center justify-center shadow-md">
+                    <span className="tabular-nums w-8 h-8 rounded-full bg-white/95 text-[#1E4752] text-xs font-extrabold flex items-center justify-center shadow-sm">
                       0{idx + 1}
                     </span>
                     {isExpanded && (
-                      <span className="px-3 py-1 rounded-full bg-[#E8A700] text-[#111827] text-xs font-extrabold shadow-md">
-                        ★ {item.rating} • {item.metricValue}
+                      <span className="tabular-nums inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E8A700] text-[#1E4752] text-xs font-bold shadow-sm">
+                        <Star className="w-3.5 h-3.5 fill-current" />
+                        <span>{item.rating} • {item.metricValue}</span>
                       </span>
                     )}
                   </div>
@@ -660,10 +657,10 @@ export default function HotelStrengthsAndRoomHighlights() {
                   <div className="absolute bottom-0 inset-x-0 p-5 text-white">
                     {isExpanded ? (
                       <div className="space-y-1.5">
-                        <p className="text-[11px] font-bold uppercase tracking-widest text-[#E8A700]">
+                        <p className="text-xs font-semibold text-[#E8A700]">
                           {item.badge}
                         </p>
-                        <h3 className="text-lg sm:text-xl font-extrabold leading-snug">
+                        <h3 className="text-lg sm:text-xl font-bold leading-snug">
                           {item.fullTitle}
                         </h3>
                         <p className="text-xs text-white/85 line-clamp-2 max-w-2xl">
@@ -675,7 +672,7 @@ export default function HotelStrengthsAndRoomHighlights() {
                         <div className="w-9 h-9 rounded-xl bg-white/90 flex items-center justify-center">
                           <IconComp className="w-6 h-6" />
                         </div>
-                        <span className="text-xs font-bold tracking-tight line-clamp-1">
+                        <span className="text-xs font-semibold tracking-tight line-clamp-1">
                           {item.shortTitle}
                         </span>
                       </div>
@@ -686,28 +683,28 @@ export default function HotelStrengthsAndRoomHighlights() {
             })}
           </div>
 
-          <div className="rounded-3xl bg-white/95 backdrop-blur-md border border-[#1E4752]/10 p-6 sm:p-10 lg:p-12 shadow-lg">
+          <div className="rounded-2xl bg-white border border-[#1E4752]/12 p-6 sm:p-8 lg:p-10 shadow-sm">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
               {/* Left 7 Cols: Interactive Main Photo + 3 Sub-Gallery Thumbnails */}
               <div className="lg:col-span-7 space-y-4">
-                <div className="relative h-[320px] sm:h-[420px] lg:h-[460px] rounded-2xl overflow-hidden bg-gray-100 shadow-md group">
+                <div className="relative h-[320px] sm:h-[400px] lg:h-[440px] rounded-xl overflow-hidden bg-[#1E4752]/5 shadow-xs group">
                   <img
                     src={displayedStrengthPhoto}
                     alt={currentStrength.fullTitle}
                     className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#1E4752]/80 via-transparent to-transparent" />
                   <div className="absolute top-4 left-4 flex items-center gap-2">
-                    <span className="px-3.5 py-1.5 rounded-full bg-[#1E4752]/95 text-[#E8A700] text-xs font-extrabold">
+                    <span className="tabular-nums px-3.5 py-1.5 rounded-full bg-[#1E4752]/95 text-[#E8A700] text-xs font-bold">
                       {currentStrength.metricValue}
                     </span>
-                    <span className="px-3.5 py-1.5 rounded-full bg-white/95 text-[#111827] text-xs font-bold">
+                    <span className="px-3.5 py-1.5 rounded-full bg-white/95 text-[#1E4752] text-xs font-bold">
                       {currentStrength.metricLabel}
                     </span>
                   </div>
                   <div className="absolute bottom-5 left-5 right-5 flex items-end justify-between text-white">
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-wider text-[#E8A700]">
+                      <p className="text-xs font-semibold text-[#E8A700]">
                         {activeSubPhotoIdx === 0
                           ? currentStrength.shortTitle
                           : currentStrength.galleryPhotos[activeSubPhotoIdx - 1]?.tag}
@@ -718,20 +715,21 @@ export default function HotelStrengthsAndRoomHighlights() {
                           : currentStrength.galleryPhotos[activeSubPhotoIdx - 1]?.caption}
                       </p>
                     </div>
-                    <span className="hidden sm:inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-black/50 text-xs font-bold text-[#E8A700]">
-                      ★ {currentStrength.rating}
+                    <span className="tabular-nums hidden sm:inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#1E4752]/90 text-xs font-bold text-[#E8A700]">
+                      <Star className="w-3.5 h-3.5 fill-current" />
+                      <span>{currentStrength.rating}</span>
                     </span>
                   </div>
                 </div>
 
                 {/* 4 Gallery Thumbnails */}
-                <div className="grid grid-cols-4 gap-3.5 sm:gap-4">
+                <div className="grid grid-cols-4 gap-3 sm:gap-4">
                   <button
                     type="button"
                     onClick={() => setActiveSubPhotoIdx(0)}
-                    className={`relative h-22 sm:h-28 rounded-xl overflow-hidden cursor-pointer transition-all ${
+                    className={`relative h-20 sm:h-24 rounded-xl overflow-hidden cursor-pointer transition-all ${
                       activeSubPhotoIdx === 0
-                        ? 'ring-2 ring-[#1E4752] scale-[1.02] shadow-md'
+                        ? 'ring-2 ring-[#1E4752] shadow-xs'
                         : 'opacity-75 hover:opacity-100'
                     }`}
                   >
@@ -740,7 +738,7 @@ export default function HotelStrengthsAndRoomHighlights() {
                       alt="Ảnh chính"
                       className="w-full h-full object-cover"
                     />
-                    <span className="absolute bottom-1.5 left-1.5 right-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] font-bold text-white truncate">
+                    <span className="absolute bottom-1.5 left-1.5 right-1.5 px-2 py-0.5 rounded bg-[#1E4752]/85 text-[11px] font-semibold text-white truncate">
                       Tổng quan
                     </span>
                   </button>
@@ -753,9 +751,9 @@ export default function HotelStrengthsAndRoomHighlights() {
                         key={pIdx}
                         type="button"
                         onClick={() => setActiveSubPhotoIdx(thumbIndex)}
-                        className={`relative h-22 sm:h-28 rounded-xl overflow-hidden cursor-pointer transition-all ${
+                        className={`relative h-20 sm:h-24 rounded-xl overflow-hidden cursor-pointer transition-all ${
                           isThumbActive
-                            ? 'ring-2 ring-[#1E4752] scale-[1.02] shadow-md'
+                            ? 'ring-2 ring-[#1E4752] shadow-xs'
                             : 'opacity-75 hover:opacity-100'
                         }`}
                       >
@@ -764,7 +762,7 @@ export default function HotelStrengthsAndRoomHighlights() {
                           alt={photo.caption}
                           className="w-full h-full object-cover"
                         />
-                        <span className="absolute bottom-1.5 left-1.5 right-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] font-bold text-white truncate">
+                        <span className="absolute bottom-1.5 left-1.5 right-1.5 px-2 py-0.5 rounded bg-[#1E4752]/85 text-[11px] font-semibold text-white truncate">
                           {photo.tag}
                         </span>
                       </button>
@@ -776,30 +774,31 @@ export default function HotelStrengthsAndRoomHighlights() {
               {/* Right 5 Cols: Editorial Story & 4 Hotel Plus Points */}
               <div className="lg:col-span-5 space-y-5">
                 <div>
-                  <span className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#1E4752]">
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E4752]/80">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
                     {currentStrength.badge}
                   </span>
-                  <h3 className="mt-1.5 text-xl sm:text-2xl font-extrabold text-[#111827] leading-snug">
+                  <h3 className="mt-2 font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] leading-snug">
                     {currentStrength.fullTitle}
                   </h3>
-                  <p className="mt-3 text-sm text-gray-600 leading-relaxed">
+                  <p className="mt-3 text-sm sm:text-[15px] text-[#1E4752]/75 leading-relaxed">
                     {currentStrength.description}
                   </p>
                 </div>
 
                 <div className="space-y-2.5 pt-1">
-                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#1E4752]">
+                  <p className="text-xs font-bold text-[#1E4752]">
                     Điểm cộng khách sạn mang lại cho du khách:
                   </p>
                   {currentStrength.plusPoints.map((pt, i) => (
                     <div
                       key={i}
-                      className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#EBE5D5]/45 border border-[#1E4752]/8"
+                      className="flex items-start gap-2.5 p-3 rounded-xl bg-[#1E4752]/[0.03] border border-[#1E4752]/10"
                     >
                       <span className="w-5 h-5 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0 mt-0.5">
                         <Check className="w-3 h-3 stroke-[3]" />
                       </span>
-                      <span className="text-xs sm:text-[13px] font-semibold text-[#111827] leading-snug">
+                      <span className="text-xs sm:text-[13.5px] font-medium text-[#1E4752] leading-snug">
                         {pt}
                       </span>
                     </div>
@@ -809,24 +808,21 @@ export default function HotelStrengthsAndRoomHighlights() {
             </div>
           </div>
 
-        {/* =====================================================================
-            PART 2: EXACT IMAGE 2 LAYOUT ADAPTED FOR HOTEL ROOMS
-            ("Tận tâm chuyên nghiệp / CHẤT LƯỢNG PHÒNG NGHỈ ĐẲNG CẤP VÀ ĐIỂM NHẤN")
-            ===================================================================== */}
-        <div className="mt-20 sm:mt-24">
-          {/* Centered Header matching Image 2 Layout with Our Room Quality Content */}
-          <div className="text-center max-w-3xl mx-auto mb-10 sm:mb-12">
-            <p className="text-sm sm:text-base font-medium text-[#1E4752] tracking-wide mb-2">
+        {/* PART 2: ROOM QUALITY HIGHLIGHTS */}
+        <div className="mt-16 sm:mt-20">
+          <div className="text-center max-w-3xl mx-auto mb-8 sm:mb-10">
+            <p className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#1E4752]/80 mb-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
               Không gian lưu trú chuẩn mực & tiện nghi vượt trội
             </p>
-            <h2 className="text-2xl sm:text-4xl font-bold text-[#111827] uppercase tracking-wide leading-tight">
-              ĐIỂM MẠNH CHẤT LƯỢNG PHÒNG & ĐIỂM NHẤN TRONG PHÒNG
+            <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E4752] tracking-tight leading-tight text-balance">
+              Điểm mạnh chất lượng phòng & điểm nhấn lưu trú
             </h2>
           </div>
 
           {/* Carousel / View Mode Controls */}
-          <div className="flex items-center justify-between mb-5">
-            <p className="text-xs sm:text-sm font-medium text-[#1E4752]/80">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <p className="tabular-nums text-xs sm:text-sm font-medium text-[#1E4752]/75">
               Chọn từng thẻ điểm nhấn phòng ({activeRoomCardIdx + 1}/06) để xem chi tiết cấu trúc & phòng thực tế
             </p>
             <div className="flex items-center gap-2">
@@ -836,7 +832,7 @@ export default function HotelStrengthsAndRoomHighlights() {
                     type="button"
                     onClick={() => setRoomCarouselOffset((prev) => Math.max(0, prev - 1))}
                     disabled={roomCarouselOffset === 0}
-                    className="w-9 h-9 rounded-full bg-white/90 hover:bg-[#1E4752] disabled:opacity-40 text-[#1E4752] hover:text-white flex items-center justify-center shadow-xs transition-all cursor-pointer"
+                    className="w-9 h-9 rounded-full bg-white border border-[#1E4752]/15 hover:bg-[#1E4752] disabled:opacity-40 text-[#1E4752] hover:text-white flex items-center justify-center shadow-2xs transition-all cursor-pointer"
                     aria-label="Trượt sang trái"
                   >
                     <ChevronLeft className="w-4 h-4" />
@@ -845,7 +841,7 @@ export default function HotelStrengthsAndRoomHighlights() {
                     type="button"
                     onClick={() => setRoomCarouselOffset((prev) => Math.min(2, prev + 1))}
                     disabled={roomCarouselOffset >= 2}
-                    className="w-9 h-9 rounded-full bg-white/90 hover:bg-[#1E4752] disabled:opacity-40 text-[#1E4752] hover:text-white flex items-center justify-center shadow-xs transition-all cursor-pointer"
+                    className="w-9 h-9 rounded-full bg-white border border-[#1E4752]/15 hover:bg-[#1E4752] disabled:opacity-40 text-[#1E4752] hover:text-white flex items-center justify-center shadow-2xs transition-all cursor-pointer"
                     aria-label="Trượt sang phải"
                   >
                     <ChevronRight className="w-4 h-4" />
@@ -855,18 +851,18 @@ export default function HotelStrengthsAndRoomHighlights() {
               <button
                 type="button"
                 onClick={() => setShowAllSixRoomCards((prev) => !prev)}
-                className="px-3.5 py-1.5 rounded-full bg-white/90 hover:bg-[#1E4752] text-[#1E4752] hover:text-white text-xs font-bold transition-all shadow-xs cursor-pointer"
+                className="px-3.5 py-1.5 rounded-full bg-white border border-[#1E4752]/15 hover:bg-[#1E4752] text-[#1E4752] hover:text-white text-xs font-semibold transition-all shadow-2xs cursor-pointer"
               >
-                {showAllSixRoomCards ? 'Xem 4 thẻ chuẩn mẫu' : ' Mở rộng cả 06 điểm nhấn'}
+                {showAllSixRoomCards ? 'Thu gọn 4 thẻ' : 'Mở rộng cả 06 điểm nhấn'}
               </button>
             </div>
           </div>
 
-          {/* Tall Numbered Cards Grid (Exact Reference Image 2 Anatomy) */}
+          {/* Numbered Cards Grid */}
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 ${
               showAllSixRoomCards ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
-            } gap-6 lg:gap-7`}
+            } gap-5 lg:gap-6`}
           >
             {visibleRoomCards.map((card) => {
               const globalIdx = ROOM_QUALITY_HIGHLIGHTS.findIndex((c) => c.id === card.id);
@@ -877,50 +873,46 @@ export default function HotelStrengthsAndRoomHighlights() {
                 <div
                   key={card.id}
                   onClick={() => setActiveRoomCardIdx(globalIdx)}
-                  className={`group relative rounded-2xl p-8 sm:p-10 min-h-[360px] flex flex-col justify-between cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`group relative rounded-2xl p-6 sm:p-8 min-h-[330px] flex flex-col justify-between cursor-pointer border transition-all duration-300 ${
                     isCardActive
-                      ? 'bg-white shadow-2xl ring-2 ring-[#1E4752] -translate-y-2'
-                      : 'bg-[#F4F3F1] hover:bg-white shadow-xs hover:shadow-xl hover:-translate-y-1.5'
+                      ? 'bg-white border-[#1E4752] shadow-lg ring-2 ring-[#1E4752]/15 -translate-y-1'
+                      : 'bg-white/75 hover:bg-white border-[#1E4752]/12 shadow-2xs hover:shadow-md hover:-translate-y-0.5'
                   }`}
                 >
                   <div>
-                    {/* Top-left number matching Image 2 (01, 02, 03, 04...) */}
                     <div className="flex items-center justify-between">
                       <span
-                        className={`text-base sm:text-[17px] font-normal tracking-wide transition-colors ${
-                          isCardActive ? 'text-[#1E4752] font-bold' : 'text-gray-500'
+                        className={`tabular-nums font-mono text-sm sm:text-base transition-colors ${
+                          isCardActive ? 'text-[#1E4752] font-bold' : 'text-[#1E4752]/55 font-medium'
                         }`}
                       >
                         {card.num}
                       </span>
                       {isCardActive && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-[#E8A700]/20 text-[#1E4752] text-[10px] font-extrabold uppercase tracking-wider">
-                          Đang xem điểm nhấn
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#E8A700]/20 text-[#1E4752] text-[11px] font-bold">
+                          Đang xem
                         </span>
                       )}
                     </div>
 
-                    {/* Bold Black Title matching Image 2 */}
-                    <h3 className="mt-6 text-xl sm:text-[23px] font-bold text-[#111827] tracking-tight leading-snug group-hover:text-[#1E4752] transition-colors">
+                    <h3 className="mt-5 text-lg sm:text-xl font-bold text-[#1E4752] tracking-tight leading-snug">
                       {card.title}
                     </h3>
 
-                    {/* 3-line Muted Grey Description matching Image 2 */}
-                    <p className="mt-4 text-sm sm:text-[15px] text-gray-500 leading-relaxed font-normal">
+                    <p className="mt-3 text-sm text-[#1E4752]/75 leading-relaxed">
                       {card.shortDesc}
                     </p>
                   </div>
 
-                  {/* Bottom-left Custom Dual-Tone SVG Icon matching Image 2 */}
-                  <div className="mt-8 pt-2 flex items-end justify-between">
-                    <div className="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-110 group-hover:translate-x-1">
-                      <IconComp className="w-13 h-13 sm:w-14 sm:h-14" />
+                  <div className="mt-6 pt-2 flex items-end justify-between">
+                    <div className="transition-transform duration-300 group-hover:scale-105">
+                      <IconComp className="w-12 h-12 sm:w-13 sm:h-13" />
                     </div>
                     <span
-                      className={`text-xs font-bold inline-flex items-center gap-1 transition-opacity ${
+                      className={`text-xs font-semibold inline-flex items-center gap-1 transition-opacity ${
                         isCardActive
                           ? 'text-[#1E4752] opacity-100'
-                          : 'text-gray-400 opacity-0 group-hover:opacity-100'
+                          : 'text-[#1E4752]/65 opacity-0 group-hover:opacity-100'
                       }`}
                     >
                       Chi tiết phòng <ArrowUpRight className="w-3.5 h-3.5" />
@@ -931,35 +923,33 @@ export default function HotelStrengthsAndRoomHighlights() {
             })}
           </div>
 
-          <div className="mt-8 rounded-3xl bg-white/95 border border-[#1E4752]/10 p-6 sm:p-10 lg:p-12 shadow-lg">
+          <div className="mt-8 rounded-2xl bg-white border border-[#1E4752]/12 p-6 sm:p-8 lg:p-10 shadow-sm">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-              {/* Left 7 Cols: Large Unobstructed Room Highlight Imagery + Full Spec Strip */}
               <div className="lg:col-span-7 space-y-4">
-                <div className="relative h-[340px] sm:h-[430px] lg:h-[470px] rounded-2xl overflow-hidden shadow-md group">
+                <div className="relative h-[320px] sm:h-[400px] lg:h-[440px] rounded-xl overflow-hidden shadow-xs group">
                   <img
                     src={currentRoomHighlight.showcaseImage}
                     alt={currentRoomHighlight.title}
                     className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#1E4752]/65 via-transparent to-transparent" />
                   <div className="absolute top-4 left-4">
-                    <span className="px-4 py-1.5 rounded-full bg-[#1E4752] text-[#E8A700] text-xs font-extrabold uppercase tracking-wider shadow-md">
-                      Điểm nhấn phòng {currentRoomHighlight.num} • {currentRoomHighlight.title}
+                    <span className="tabular-nums px-3.5 py-1.5 rounded-full bg-[#1E4752] text-[#E8A700] text-xs font-bold shadow-sm">
+                      Điểm nhấn {currentRoomHighlight.num} • {currentRoomHighlight.title}
                     </span>
                   </div>
                 </div>
 
-                {/* 3 Full-Width Spec Cards Below Photo (No Image Occlusion or Text Truncation) */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   {currentRoomHighlight.specs.map((spec, sIdx) => (
                     <div
                       key={sIdx}
-                      className="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#1E4752]/10 text-[#111827]"
+                      className="p-3.5 rounded-xl bg-[#1E4752]/[0.03] border border-[#1E4752]/10"
                     >
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                      <p className="text-xs font-medium text-[#1E4752]/65">
                         {spec.label}
                       </p>
-                      <p className="text-xs sm:text-sm font-extrabold text-[#1E4752] mt-1 leading-snug">
+                      <p className="text-xs sm:text-sm font-bold text-[#1E4752] mt-1 leading-snug">
                         {spec.value}
                       </p>
                     </div>
@@ -967,30 +957,30 @@ export default function HotelStrengthsAndRoomHighlights() {
                 </div>
               </div>
 
-              {/* Right 5 Cols: Room Quality Breakdown & In-Room Highlights */}
-              <div className="lg:col-span-5 space-y-6">
+              <div className="lg:col-span-5 space-y-5">
                 <div>
-                  <span className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#1E4752]">
-                    TIÊU CHUẨN CHẤT LƯỢNG TRONG PHÒNG NGHỈ
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E4752]/80">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
+                    Tiêu chuẩn chất lượng trong phòng nghỉ
                   </span>
-                  <h3 className="mt-2 text-2xl sm:text-3xl font-extrabold text-[#111827] leading-snug">
+                  <h3 className="mt-2 font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] leading-snug">
                     {currentRoomHighlight.detailHeadline}
                   </h3>
-                  <p className="mt-3.5 text-sm sm:text-base text-gray-600 leading-relaxed">
+                  <p className="mt-3 text-sm sm:text-[15px] text-[#1E4752]/75 leading-relaxed">
                     {currentRoomHighlight.detailDesc}
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   {currentRoomHighlight.inRoomHighlights.map((hl, hIdx) => (
                     <div
                       key={hIdx}
-                      className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#EBE5D5]/45 border border-[#1E4752]/8"
+                      className="flex items-start gap-2.5 p-3 rounded-xl bg-[#1E4752]/[0.03] border border-[#1E4752]/10"
                     >
                       <span className="w-5 h-5 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0 mt-0.5">
                         <Check className="w-3 h-3 stroke-[3]" />
                       </span>
-                      <span className="text-xs sm:text-[13.5px] font-semibold text-[#111827] leading-snug">
+                      <span className="text-xs sm:text-[13.5px] font-medium text-[#1E4752] leading-snug">
                         {hl}
                       </span>
                     </div>
@@ -1001,24 +991,24 @@ export default function HotelStrengthsAndRoomHighlights() {
 
             {/* Live Backend Rooms Strip */}
             {liveRooms.length > 0 && (
-              <div className="mt-10 pt-8 border-t border-gray-200/80">
+              <div className="mt-10 pt-8 border-t border-[#1E4752]/10">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
                   <div className="flex items-center gap-2">
                     <BedDouble className="w-4 h-4 text-[#1E4752]" />
-                    <h4 className="text-sm sm:text-base font-extrabold text-[#111827] uppercase tracking-wider">
-                      Hạng Phòng Thực Tế Sở Hữu Điểm Nhấn &ldquo;{currentRoomHighlight.title}&rdquo;
+                    <h4 className="text-sm sm:text-base font-bold text-[#1E4752]">
+                      Hạng phòng thực tế sở hữu điểm nhấn &ldquo;{currentRoomHighlight.title}&rdquo;
                     </h4>
                   </div>
                   <Link
                     href="/hotels_home"
-                    className="text-xs sm:text-sm font-extrabold text-[#1E4752] hover:text-[#E8A700] inline-flex items-center gap-1 transition-colors"
+                    className="text-xs sm:text-sm font-bold text-[#1E4752] hover:underline underline-offset-4 inline-flex items-center gap-1 transition-colors"
                   >
                     Khám phá tất cả hạng phòng <ArrowUpRight className="w-4 h-4" />
                   </Link>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-6">
-                  {liveRooms.slice(0, 4).map((room: any, rIdx: number) => {
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                  {liveRooms.slice(0, 4).map((room, rIdx) => {
                     const rawImg =
                       room?.images?.[0]?.imageUrl ||
                       room?.images?.[0]?.url ||
@@ -1028,46 +1018,55 @@ export default function HotelStrengthsAndRoomHighlights() {
                       rawImg,
                       currentRoomHighlight.showcaseImage
                     );
-                    const price = Number(room?.price || room?.basePrice || 1850000);
+                    const price = Number(
+                      room?.pricePerNight || room?.price || room?.basePrice || 0
+                    );
                     const hotelId = room?.hotel?.id || room?.hotelId || 1;
 
                     return (
                       <Link
                         key={room?.id || rIdx}
                         href={`/hotels_home/${hotelId}`}
-                        className="group flex flex-col rounded-2xl bg-[#F8F7F4] hover:bg-white border border-gray-200/80 hover:border-[#1E4752]/40 overflow-hidden shadow-2xs hover:shadow-md transition-all"
+                        className="group flex flex-col rounded-xl bg-white border border-[#1E4752]/12 hover:border-[#1E4752]/35 overflow-hidden shadow-2xs hover:shadow-md transition-all"
                       >
-                        <div className="relative h-52 sm:h-56 overflow-hidden bg-gray-100">
+                        <div className="relative h-48 sm:h-52 overflow-hidden bg-[#1E4752]/5">
                           <img
                             src={imgSrc}
-                            alt={room?.name || 'Luxury Suite'}
+                            alt={room?.name || 'Hạng phòng tuyển chọn'}
                             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                             onError={(e) => {
                               (e.currentTarget as HTMLImageElement).src =
                                 currentRoomHighlight.showcaseImage;
                             }}
                           />
-                          <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-[#1E4752]/90 text-[#E8A700] text-[11px] font-bold">
-                            Chuẩn 5 Sao
+                          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#1E4752]/90 text-[#E8A700] text-[11px] font-semibold">
+                            Tuyển chọn
                           </span>
                         </div>
-                        <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between">
+                        <div className="p-4 flex-1 flex flex-col justify-between">
                           <div>
-                            <h5 className="text-base font-extrabold text-[#111827] group-hover:text-[#1E4752] line-clamp-1">
-                              {room?.name || `Grand Luxury Suite ${rIdx + 1}`}
+                            <h5 className="text-sm sm:text-base font-bold text-[#1E4752] line-clamp-1">
+                              {room?.name || `Hạng phòng nghỉ dưỡng ${rIdx + 1}`}
                             </h5>
-                            <p className="mt-1.5 text-xs text-gray-500">
-                              {room?.hotel?.name || 'Hệ thống Khách sạn Đối tác Traveleke'} • Tối đa{' '}
+                            <p className="tabular-nums mt-1 text-xs text-[#1E4752]/70 line-clamp-1">
+                              {room?.hotel?.name || 'Hệ thống khách sạn đối tác Traveleke'} • Tối đa{' '}
                               {room?.maxOccupancy || room?.capacity || 2} khách
                             </p>
                           </div>
-                          <div className="mt-3 pt-2 border-t border-gray-200/60 flex items-center justify-between">
-                            <span className="text-xs font-extrabold text-[#1E4752]">
-                              {price.toLocaleString('vi-VN')} ₫
-                              <span className="text-[10px] font-normal text-gray-500">/đêm</span>
+                          <div className="mt-3 pt-2.5 border-t border-[#1E4752]/10 flex items-center justify-between">
+                            <span className="tabular-nums text-xs font-extrabold text-[#1E4752]">
+                              {price > 0 ? (
+                                <>
+                                  {price.toLocaleString('vi-VN')} ₫
+                                  <span className="text-[11px] font-normal text-[#1E4752]/65">/đêm</span>
+                                </>
+                              ) : (
+                                'Xem giá theo ngày'
+                              )}
                             </span>
-                            <span className="text-[11px] font-bold text-[#1E4752] group-hover:translate-x-0.5 transition-transform">
-                              Xem phòng →
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E4752] group-hover:translate-x-0.5 transition-transform">
+                              <span>Xem phòng</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
                             </span>
                           </div>
                         </div>

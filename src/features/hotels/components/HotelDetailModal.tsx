@@ -50,38 +50,40 @@ export function HotelDetailModal({
   const [activeTab, setActiveTab] = useState<'info' | 'rooms'>('info');
 
   useEffect(() => {
-    if (isOpen && hotel) {
-      setActiveTab('info');
+    if (!isOpen || !hotel) return;
+    let cancelled = false;
 
-      // Fetch all hotel gallery images for the slider
-      const fetchImages = async () => {
-        try {
-          const res = await hotelsApi.getImages(hotel.id);
-          setImages(res);
-        } catch (err) {
-          console.error('Failed to load hotel images:', err);
-        }
-      };
+    const loadModalData = async () => {
+      await Promise.resolve();
+      if (!cancelled) {
+        setActiveTab('info');
+        setLoadingRooms(true);
+      }
 
-      // Fetch all rooms belonging to this hotel
-      const fetchRooms = async () => {
-        try {
-          setLoadingRooms(true);
-          const res = await roomsApi.getAll({
-            hotelId: Number(hotel.id),
-            perPage: 50,
-          });
-          setRooms(res.data);
-        } catch (err) {
-          console.error('Failed to load hotel rooms:', err);
-        } finally {
-          setLoadingRooms(false);
-        }
-      };
+      try {
+        const imgRes = await hotelsApi.getImages(hotel.id);
+        if (!cancelled) setImages(imgRes);
+      } catch (err) {
+        console.error('Failed to load hotel images:', err);
+      }
 
-      fetchImages();
-      fetchRooms();
-    }
+      try {
+        const roomRes = await roomsApi.getAll({
+          hotelId: Number(hotel.id),
+          perPage: 50,
+        });
+        if (!cancelled) setRooms(roomRes.data);
+      } catch (err) {
+        console.error('Failed to load hotel rooms:', err);
+      } finally {
+        if (!cancelled) setLoadingRooms(false);
+      }
+    };
+
+    loadModalData();
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, hotel]);
 
   if (!hotel) return null;

@@ -60,7 +60,10 @@ export function HotelEditModal({
   }, [hotel]);
 
   useEffect(() => {
-    if (hotel && isOpen) {
+    if (!hotel || !isOpen) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
       setFormData({
         name: hotel.name,
         slug: hotel.slug,
@@ -79,7 +82,10 @@ export function HotelEditModal({
       setNewFiles([]);
       setPrimaryNewIndex(0);
       fetchImages();
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [hotel, isOpen, fetchImages]);
 
   const handleDeleteExisting = async (imageId: string) => {
@@ -88,8 +94,8 @@ export function HotelEditModal({
       await hotelsApi.deleteImage(hotel.id, imageId);
       success('Đã xóa ảnh', 'Đã gỡ ảnh khỏi album thành công.');
       await fetchImages();
-    } catch (err: any) {
-      error('Lỗi xóa ảnh', err.message);
+    } catch (err: unknown) {
+      error('Lỗi xóa ảnh', err instanceof Error ? err.message : 'Không thể xóa ảnh.');
     }
   };
 
@@ -99,8 +105,8 @@ export function HotelEditModal({
       await hotelsApi.setPrimaryImage(hotel.id, imageId);
       success('Đã đổi ảnh chính', 'Ảnh được chọn đã được đặt làm ảnh đại diện.');
       await fetchImages();
-    } catch (err: any) {
-      error('Lỗi đổi ảnh chính', err.message);
+    } catch (err: unknown) {
+      error('Lỗi đổi ảnh chính', err instanceof Error ? err.message : 'Không thể đổi ảnh đại diện.');
     }
   };
 
@@ -119,7 +125,7 @@ export function HotelEditModal({
             const primaryId = uploaded[primaryNewIndex]?.id || uploaded[0].id;
             await hotelsApi.setPrimaryImage(hotel.id, primaryId);
           }
-        } catch (uploadErr: any) {
+        } catch (uploadErr: unknown) {
           console.error('Failed to upload new hotel images:', uploadErr);
         }
       }
@@ -134,8 +140,8 @@ export function HotelEditModal({
       success('Thành công', `Đã cập nhật khách sạn "${formData.name}" thành công!`);
       onSuccess();
       onClose();
-    } catch (err: any) {
-      error('Lỗi cập nhật khách sạn', err.message);
+    } catch (err: unknown) {
+      error('Lỗi cập nhật khách sạn', err instanceof Error ? err.message : 'Không thể cập nhật khách sạn.');
     } finally {
       setIsSubmitting(false);
     }

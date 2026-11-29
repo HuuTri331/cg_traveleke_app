@@ -1,13 +1,12 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import { servicesApi, ServiceCategory, RoomService } from '@/services/api/services.api';
 import {
   Check,
   Sparkles,
   Plus,
-  CheckSquare,
-  Square,
   Search,
   ShieldCheck,
   Shirt,
@@ -42,12 +41,18 @@ export interface RoomServicesPickerProps {
   selectedServiceIds: number[];
   onChange: (ids: number[]) => void;
   defaultCheckComplimentary?: boolean;
+  hotelId?: number | '';
+  required?: boolean;
+  helperNotice?: string;
 }
 
 export function RoomServicesPicker({
   selectedServiceIds,
   onChange,
   defaultCheckComplimentary = false,
+  hotelId,
+  required = false,
+  helperNotice,
 }: RoomServicesPickerProps) {
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<RoomService[]>([]);
@@ -63,18 +68,23 @@ export function RoomServicesPicker({
         setLoading(true);
         const [cats, svcs] = await Promise.all([
           servicesApi.getCategories(true),
-          servicesApi.getRoomServices(),
+          servicesApi.getRoomServices(
+            hotelId ? { hotelId: Number(hotelId) } : undefined,
+          ),
         ]);
         if (!mounted) return;
+        const activeSvcs = svcs.filter((s) => s.status === 'ACTIVE');
         setCategories(cats.filter((c) => c.status === 'ACTIVE'));
-        setServices(svcs.filter((s) => s.status === 'ACTIVE'));
+        setServices(activeSvcs);
 
-        // Nếu là tạo phòng mới và chưa có dịch vụ nào được chọn, tự động tích chọn toàn bộ dịch vụ MIỄN PHÍ mặc định
+        // Nếu là tạo phòng mới và chưa có dịch vụ nào được chọn, tự động tích chọn dịch vụ MIỄN PHÍ mặc định (hoặc dịch vụ đầu tiên nếu chỉ có gói thu phí)
         if (defaultCheckComplimentary && !hasInitializedDefaults && selectedServiceIds.length === 0) {
-          const freeIds = svcs
-            .filter((s) => s.status === 'ACTIVE' && s.isComplimentary)
+          const freeIds = activeSvcs
+            .filter((s) => s.isComplimentary)
             .map((s) => s.id);
-          onChange(freeIds);
+          if (freeIds.length > 0) {
+            onChange(freeIds);
+          }
           setHasInitializedDefaults(true);
         }
       } catch (err) {
@@ -83,11 +93,11 @@ export function RoomServicesPicker({
         if (mounted) setLoading(false);
       }
     };
-    load();
+    void load();
     return () => {
       mounted = false;
     };
-  }, [defaultCheckComplimentary, hasInitializedDefaults, onChange, selectedServiceIds.length]);
+  }, [defaultCheckComplimentary, hasInitializedDefaults, hotelId, onChange, selectedServiceIds.length]);
 
   const selectedSet = useMemo(() => new Set(selectedServiceIds), [selectedServiceIds]);
 
@@ -175,11 +185,12 @@ export function RoomServicesPicker({
               <Sparkles className="h-3.5 w-3.5" />
             </span>
             <label className="text-xs font-bold text-gray-900 dark:text-white uppercase tracking-wider">
-              Dịch vụ & Tiện ích kèm theo phòng
+              Dịch vụ & Tiện ích kèm theo phòng {required ? '*' : ''}
             </label>
           </div>
           <p className="text-xs-plus text-gray-500 dark:text-gray-400 mt-0.5">
-            Dịch vụ miễn phí mặc định có sẵn & Dịch vụ thu thêm phí (Add-on)
+            {helperNotice ||
+              'Bao gồm dịch vụ đi kèm miễn phí và gói dịch vụ phải trả thêm tiền khi lưu trú'}
           </p>
         </div>
 
@@ -195,6 +206,26 @@ export function RoomServicesPicker({
           </span>
         </div>
       </div>
+
+      {services.length === 0 && (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Chưa có dịch vụ đang hoạt động cho khách sạn này. Vui lòng tạo dịch vụ miễn phí đi kèm hoặc gói dịch vụ thu phí trước khi tạo phòng mới.
+          </span>
+          <Link
+            href="/services"
+            className="font-semibold underline hover:text-amber-950 dark:hover:text-amber-100 shrink-0"
+          >
+            Đi tới Quản lý dịch vụ →
+          </Link>
+        </div>
+      )}
+
+      {required && services.length > 0 && selectedServiceIds.length === 0 && (
+        <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/30 px-3.5 py-2 text-xs font-medium text-rose-700 dark:text-rose-300">
+          Bắt buộc chọn ít nhất 1 dịch vụ (dịch vụ miễn phí đi kèm hoặc gói dịch vụ thu thêm tiền) để gắn vào loại phòng mới.
+        </div>
+      )}
 
       {/* Toolbar & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

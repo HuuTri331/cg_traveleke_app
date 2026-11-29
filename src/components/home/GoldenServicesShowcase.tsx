@@ -432,18 +432,19 @@ export function GoldenServicesShowcase({
   return (
     <div className="w-full">
       {/* 1. CHECKERBOARD "DỊCH VỤ" SHOWCASE */}
-      <section className="bg-[#F8F8F8] py-16 sm:py-24 border-t border-[#EBE5D5]">
-        <div className="max-w-[1620px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-16">
+      <section className="bg-[#1E4752]/[0.03] py-16 sm:py-24 border-t border-[#1E4752]/10">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
           <div className="text-center mb-12 sm:mb-16">
-            <p className="text-xs sm:text-sm font-bold uppercase tracking-[0.2em] text-[#1E4752] mb-2">
-              HỆ SINH THÁI LƯU TRÚ TRAVELEKE
+            <p className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#1E4752]/80 mb-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
+              Hệ sinh thái lưu trú Traveleke
             </p>
-            <h2 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-normal uppercase tracking-[0.06em] text-[#1A1A1A]">
-              ĐIỂM MẠNH KHÁCH SẠN & CHẤT LƯỢNG PHÒNG
+            <h2 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-semibold text-[#1E4752] tracking-tight text-balance">
+              Điểm mạnh khách sạn & chất lượng phòng
             </h2>
           </div>
 
-          <div className="bg-[#F8F8F8]">
+          <div className="rounded-2xl overflow-hidden border border-[#1E4752]/12 bg-white shadow-xs divide-y divide-[#1E4752]/10 lg:divide-y-0">
             {LUXURY_SERVICE_PRESENTATIONS.map((service, index) => {
               const isTextLeft = index % 2 === 0;
               return (
@@ -452,15 +453,15 @@ export function GoldenServicesShowcase({
                   className="grid grid-cols-1 lg:grid-cols-2 gap-0 items-stretch"
                 >
                   <div
-                    className={`flex flex-col justify-center px-6 sm:px-12 lg:px-16 py-12 sm:py-16 bg-[#F8F8F8] ${
+                    className={`flex flex-col justify-center px-6 sm:px-12 lg:px-14 py-12 sm:py-16 bg-white ${
                       isTextLeft ? 'lg:order-1' : 'lg:order-2'
                     }`}
                   >
-                    <h3 className="text-2xl sm:text-[28px] font-bold text-[#1C1C1C] tracking-tight">
+                    <h3 className="font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] tracking-tight">
                       {service.checkerboardTitle}
                     </h3>
 
-                    <p className="mt-4 text-sm sm:text-[15.5px] text-[#3B3B3B] leading-[1.78] font-normal">
+                    <p className="mt-3.5 text-sm sm:text-[15.5px] text-[#1E4752]/75 leading-[1.75]">
                       {service.checkerboardDescription}
                     </p>
 
@@ -468,9 +469,9 @@ export function GoldenServicesShowcase({
                       {service.packages.slice(0, 2).map((pkg) => (
                         <span
                           key={pkg.name}
-                          className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1 text-xs font-medium text-[#1E4752] border border-[#1E4752]/12 shadow-2xs"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E4752]/[0.04] px-3 py-1 text-xs font-semibold text-[#1E4752] border border-[#1E4752]/12"
                         >
-                          <Sparkles className="w-3 h-3 text-[#E8A700]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
                           <span>{pkg.name}</span>
                         </span>
                       ))}
@@ -480,7 +481,7 @@ export function GoldenServicesShowcase({
                       <button
                         type="button"
                         onClick={() => handleInspectService(service)}
-                        className="lux-press inline-flex items-center justify-center bg-[#0A0A0A] hover:bg-[#1E4752] text-white px-7 py-3 text-sm font-semibold transition-all duration-300 cursor-pointer shadow-xs"
+                        className="inline-flex items-center justify-center rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white px-6 py-2.5 text-sm font-semibold active:scale-[0.985] transition-all cursor-pointer shadow-xs"
                       >
                         Xem thêm
                       </button>
@@ -494,7 +495,7 @@ export function GoldenServicesShowcase({
                             block: 'start',
                           });
                         }}
-                        className="inline-flex items-center gap-1.5 px-4 py-3 text-xs sm:text-sm font-semibold text-[#1E4752] hover:text-[#E8A700] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-bold text-[#1E4752] hover:underline underline-offset-4 transition-colors cursor-pointer"
                       >
                         <span>Nội dung trình bày riêng</span>
                         <ChevronRight className="w-4 h-4" />
@@ -503,7 +504,7 @@ export function GoldenServicesShowcase({
                   </div>
 
                   <div
-                    className={`group relative h-[360px] sm:h-[460px] lg:h-[540px] w-full overflow-hidden bg-[#1E4752]/10 ${
+                    className={`group relative h-[340px] sm:h-[440px] lg:h-[500px] w-full overflow-hidden bg-[#1E4752]/10 ${
                       isTextLeft ? 'lg:order-2' : 'lg:order-1'
                     }`}
                   >
@@ -512,9 +513,9 @@ export function GoldenServicesShowcase({
                       alt={service.checkerboardTitle}
                       className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 flex items-end p-6">
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#1E4752]/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 flex items-end p-6">
                       <div className="text-white">
-                        <p className="text-xs font-bold uppercase tracking-widest text-[#E8A700]">
+                        <p className="text-xs font-semibold text-[#E8A700]">
                           {service.editorialBadge}
                         </p>
                         <p className="text-sm font-medium mt-1">
@@ -529,20 +530,20 @@ export function GoldenServicesShowcase({
           </div>
         </div>
       </section>
-      {/* 2. DEDICATED SERVICE PRESENTATION SECTION ("NỘI DUNG TRÌNH BÀY RIÊNG VỀ TỪNG LOẠI DỊCH VỤ") */}
+      {/* 2. DEDICATED SERVICE PRESENTATION SECTION */}
       <section
         ref={presentationRef}
-        className="bg-white py-16 sm:py-24 border-t border-[#EBE5D5] scroll-mt-20"
+        className="bg-white py-16 sm:py-24 border-t border-[#1E4752]/10 scroll-mt-20"
       >
-        <div className="max-w-[1620px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-16">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-8 border-b border-[#1E4752]/12">
             <div>
-              <p className="text-sm sm:text-base font-semibold text-[#1E4752] flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#E8A700]" />
-                <span>Hồ Sơ Chi Tiết Điểm Mạnh Khách Sạn & Chất Lượng Phòng Nghỉ</span>
+              <p className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#1E4752]/80">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#E8A700]" />
+                <span>Hồ sơ chi tiết điểm mạnh khách sạn & chất lượng phòng nghỉ</span>
               </p>
-              <h2 className="mt-2 text-2xl sm:text-3xl lg:text-[34px] font-bold uppercase text-[#111827] tracking-tight">
-                KHÁM PHÁ CHUYÊN SÂU ĐIỂM CỘNG PHỤC VỤ & TIỆN NGHI PHÒNG TRÊN TRAVELEKE
+              <h2 className="mt-2 font-display text-3xl sm:text-4xl font-semibold text-[#1E4752] tracking-tight text-balance">
+                Khám phá chuyên sâu điểm cộng phục vụ & tiện nghi phòng
               </h2>
             </div>
 
@@ -558,10 +559,10 @@ export function GoldenServicesShowcase({
                       onSelectService(srv.id);
                       setSelectedGalleryIdx(-1);
                     }}
-                    className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer border ${
                       isSelected
-                        ? 'bg-[#1E4752] text-white shadow-[0_8px_20px_rgba(30,71,82,0.22)]'
-                        : 'bg-[#EBE5D5]/55 text-[#1E4752] hover:bg-[#EBE5D5]'
+                        ? 'bg-[#1E4752] text-white border-[#1E4752] shadow-xs'
+                        : 'bg-white text-[#1E4752] border-[#1E4752]/15 hover:border-[#1E4752]/40'
                     }`}
                   >
                     {srv.shortLabel}
@@ -572,70 +573,78 @@ export function GoldenServicesShowcase({
           </div>
 
           {/* Dedicated Editorial Presentation Card */}
-          <div className="mt-10 rounded-3xl border border-[#1E4752]/12 bg-[#FAF8F3] p-6 sm:p-10 shadow-[0_18px_50px_rgba(30,71,82,0.06)]">
+          <div className="mt-8 rounded-2xl border border-[#1E4752]/12 bg-[#1E4752]/[0.025] p-6 sm:p-8 lg:p-10 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[#1E4752]/10">
               <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4752] px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#E8A700]">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4752] px-3.5 py-1 text-xs font-semibold text-[#E8A700]">
                   {activeService.editorialBadge}
                 </span>
-                <h3 className="mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold text-[#111827]">
+                <h3 className="mt-3 font-display text-2xl sm:text-3xl font-semibold text-[#1E4752]">
                   {activeService.editorialTitle}
                 </h3>
-                <p className="mt-1.5 text-sm sm:text-base text-gray-600 max-w-3xl">
+                <p className="mt-1.5 text-sm sm:text-base text-[#1E4752]/75 max-w-3xl">
                   {activeService.editorialSubtitle}
                 </p>
               </div>
               <Link
                 href="/hotels_home"
-                className="lux-press inline-flex items-center gap-2 rounded-lg bg-[#1E4752] hover:bg-[#16363f] text-white px-6 py-3 text-xs sm:text-sm font-semibold shadow-sm transition-all"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white px-6 py-3 text-xs sm:text-sm font-semibold shadow-xs active:scale-[0.985] transition-all"
               >
-                <span>Đặt dịch vụ & Phòng ngay</span>
+                <span>Đặt dịch vụ & phòng ngay</span>
                 <ArrowRight className="w-4 h-4 text-[#E8A700]" />
               </Link>
             </div>
 
             {/* 4 Metadata Info Boxes */}
             <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="rounded-2xl bg-white p-4 border border-[#1E4752]/10 flex items-start gap-3">
-                <Clock className="w-5 h-5 text-[#E8A700] shrink-0 mt-0.5" />
+              <div className="rounded-xl bg-white p-4 border border-[#1E4752]/12 flex items-start gap-3">
+                <div className="w-8 h-8 rounded-lg bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                  <Clock className="w-4 h-4" />
+                </div>
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                    Khung Giờ Phục Vụ
+                  <p className="text-xs font-medium text-[#1E4752]/65">
+                    Khung giờ phục vụ
                   </p>
-                  <p className="mt-0.5 text-xs sm:text-sm font-bold text-[#1E4752]">
+                  <p className="tabular-nums mt-0.5 text-xs sm:text-sm font-bold text-[#1E4752]">
                     {activeService.openingHours}
                   </p>
                 </div>
               </div>
-              <div className="rounded-2xl bg-white p-4 border border-[#1E4752]/10 flex items-start gap-3">
-                <MapPin className="w-5 h-5 text-[#E8A700] shrink-0 mt-0.5" />
+              <div className="rounded-xl bg-white p-4 border border-[#1E4752]/12 flex items-start gap-3">
+                <div className="w-8 h-8 rounded-lg bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                  <MapPin className="w-4 h-4" />
+                </div>
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                    Vị Trí Tại Khu Nghỉ Dưỡng
+                  <p className="text-xs font-medium text-[#1E4752]/65">
+                    Vị trí tại khu nghỉ dưỡng
                   </p>
                   <p className="mt-0.5 text-xs sm:text-sm font-bold text-[#1E4752]">
                     {activeService.location}
                   </p>
                 </div>
               </div>
-              <div className="rounded-2xl bg-white p-4 border border-[#1E4752]/10 flex items-start gap-3">
-                <ShieldCheck className="w-5 h-5 text-[#E8A700] shrink-0 mt-0.5" />
+              <div className="rounded-xl bg-white p-4 border border-[#1E4752]/12 flex items-start gap-3">
+                <div className="w-8 h-8 rounded-lg bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                    Tiêu Chuẩn & Quy Định
+                  <p className="text-xs font-medium text-[#1E4752]/65">
+                    Tiêu chuẩn & quy định
                   </p>
                   <p className="mt-0.5 text-xs sm:text-sm font-bold text-[#1E4752]">
                     {activeService.dressCodeOrPolicy}
                   </p>
                 </div>
               </div>
-              <div className="rounded-2xl bg-white p-4 border border-[#1E4752]/10 flex items-start gap-3">
-                <PhoneCall className="w-5 h-5 text-[#E8A700] shrink-0 mt-0.5" />
+              <div className="rounded-xl bg-white p-4 border border-[#1E4752]/12 flex items-start gap-3">
+                <div className="w-8 h-8 rounded-lg bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0">
+                  <PhoneCall className="w-4 h-4" />
+                </div>
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                    Tổng Đài Đặt Dịch Vụ
+                  <p className="text-xs font-medium text-[#1E4752]/65">
+                    Tổng đài đặt dịch vụ
                   </p>
-                  <p className="mt-0.5 text-xs sm:text-sm font-bold text-[#1E4752]">
+                  <p className="tabular-nums mt-0.5 text-xs sm:text-sm font-bold text-[#1E4752]">
                     {activeService.hotline}
                   </p>
                 </div>
@@ -643,7 +652,7 @@ export function GoldenServicesShowcase({
             </div>
             <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
               <div className="lg:col-span-6 space-y-6">
-                <div className="overflow-hidden rounded-2xl border-4 border-white shadow-lg h-[340px] sm:h-[430px] lg:h-[470px] bg-[#1E4752]/10">
+                <div className="overflow-hidden rounded-xl border border-[#1E4752]/12 shadow-sm h-[320px] sm:h-[410px] lg:h-[440px] bg-[#1E4752]/10">
                   <img
                     src={currentHeroPhoto}
                     alt={activeService.editorialTitle}
@@ -651,7 +660,7 @@ export function GoldenServicesShowcase({
                   />
                 </div>
 
-                <div className="grid grid-cols-4 gap-3.5 sm:gap-4">
+                <div className="grid grid-cols-4 gap-3 sm:gap-4">
                   {allPhotos.map((imgUrl, idx) => {
                     const isCurrent =
                       (selectedGalleryIdx === -1 && idx === 0) || selectedGalleryIdx === idx;
@@ -660,7 +669,7 @@ export function GoldenServicesShowcase({
                         key={imgUrl}
                         type="button"
                         onClick={() => setSelectedGalleryIdx(idx)}
-                        className={`relative h-20 sm:h-28 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
+                        className={`relative h-20 sm:h-24 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
                           isCurrent
                             ? 'border-[#1E4752] ring-2 ring-[#E8A700]'
                             : 'border-white opacity-75 hover:opacity-100'
@@ -676,19 +685,21 @@ export function GoldenServicesShowcase({
                   })}
                 </div>
 
-                <div className="space-y-3.5 text-sm sm:text-[15px] text-gray-600 leading-relaxed">
+                <div className="space-y-3 text-sm sm:text-[15px] text-[#1E4752]/80 leading-relaxed">
                   <p>{activeService.storyParagraphs[0]}</p>
                   <p>{activeService.storyParagraphs[1]}</p>
                 </div>
 
-                <div className="rounded-2xl bg-white p-5 border border-[#1E4752]/10 space-y-2.5">
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#1E4752]">
-                    Điểm Nhấn Đặc Quyền Của {activeService.shortLabel}
+                <div className="rounded-xl bg-white p-5 border border-[#1E4752]/12 space-y-2.5">
+                  <h4 className="text-xs font-bold text-[#1E4752]">
+                    Điểm nhấn đặc quyền của {activeService.shortLabel}
                   </h4>
                   <div className="grid grid-cols-1 gap-2.5 pt-1">
                     {activeService.highlights.map((hl) => (
-                      <div key={hl} className="flex items-start gap-2.5 text-xs sm:text-sm font-medium text-[#111827]">
-                        <Check className="w-4 h-4 text-[#1E4752] shrink-0 mt-0.5 stroke-[2.5]" />
+                      <div key={hl} className="flex items-start gap-2.5 text-xs sm:text-sm font-medium text-[#1E4752]">
+                        <span className="w-4 h-4 rounded-full bg-[#1E4752] text-[#E8A700] flex items-center justify-center shrink-0 mt-0.5">
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
                         <span>{hl}</span>
                       </div>
                     ))}
@@ -697,41 +708,41 @@ export function GoldenServicesShowcase({
               </div>
 
               <div className="lg:col-span-6 flex flex-col justify-between space-y-6">
-                <div className="rounded-2xl bg-white p-6 sm:p-7 border border-[#1E4752]/12 shadow-xs space-y-5">
+                <div className="rounded-xl bg-white p-6 sm:p-7 border border-[#1E4752]/12 shadow-2xs space-y-5">
                   <div className="border-b border-[#1E4752]/10 pb-4">
-                    <span className="text-[11px] font-bold uppercase tracking-widest text-[#E8A700]">
-                      Bảng Giá & Gói Dịch Vụ Niêm Yết
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8A700]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#1E4752]">
+                      Bảng giá & gói dịch vụ niêm yết
                     </span>
-                    <h4 className="mt-1 text-lg sm:text-xl font-bold text-[#111827]">
+                    <h4 className="mt-2 text-lg sm:text-xl font-bold text-[#1E4752]">
                       {activeService.packagesTitle}
                     </h4>
                   </div>
 
-                  <div className="space-y-4">
+                  <div className="space-y-3.5">
                     {activeService.packages.map((pkg) => (
                       <div
                         key={pkg.name}
-                        className="rounded-xl border border-[#1E4752]/10 bg-[#FAF8F3]/65 p-4 hover:border-[#1E4752]/30 hover:bg-white transition-all"
+                        className="rounded-xl border border-[#1E4752]/10 bg-[#1E4752]/[0.02] p-4 hover:border-[#1E4752]/30 hover:bg-white transition-all"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
-                            <h5 className="text-sm sm:text-[15px] font-bold text-[#111827]">{pkg.name}</h5>
-                            <span className="text-xs font-medium text-gray-500">{pkg.durationOrUnit}</span>
+                            <h5 className="text-sm sm:text-[15px] font-bold text-[#1E4752]">{pkg.name}</h5>
+                            <span className="text-xs font-medium text-[#1E4752]/65">{pkg.durationOrUnit}</span>
                           </div>
-                          <span className="rounded-lg bg-[#1E4752] px-3 py-1 text-xs font-bold text-[#E8A700] shrink-0">
+                          <span className="tabular-nums rounded-lg bg-[#1E4752] px-3 py-1 text-xs font-bold text-[#E8A700] shrink-0">
                             {pkg.price}
                           </span>
                         </div>
-                        <p className="mt-2 text-xs sm:text-sm text-gray-600 leading-relaxed">{pkg.detail}</p>
+                        <p className="mt-2 text-xs sm:text-sm text-[#1E4752]/75 leading-relaxed">{pkg.detail}</p>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                <div className="rounded-2xl bg-[#1E4752] p-6 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
+                <div className="rounded-xl bg-[#1E4752] p-6 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#E8A700]">
-                      Đặc Quyền Dành Cho Khách Đặt Phòng Trực Tuyến Trên Traveleke
+                    <p className="text-xs font-semibold text-[#E8A700]">
+                      Đặc quyền dành cho khách đặt phòng trực tuyến trên Traveleke
                     </p>
                     <p className="mt-1 text-sm font-medium text-white/90">
                       Cam kết 100% chất lượng {activeService.shortLabel} đúng mô tả và hỗ trợ ưu tiên khi đặt phòng qua Traveleke.
@@ -740,9 +751,9 @@ export function GoldenServicesShowcase({
                   <button
                     type="button"
                     onClick={() => handleInspectService(activeService)}
-                    className="lux-press shrink-0 rounded-lg bg-[#E8A700] hover:bg-[#d49800] text-[#111827] px-5 py-2.5 text-xs sm:text-sm font-extrabold transition cursor-pointer"
+                    className="shrink-0 rounded-xl bg-[#E8A700] hover:bg-[#d49800] text-[#1E4752] px-5 py-2.5 text-xs sm:text-sm font-bold active:scale-[0.985] transition cursor-pointer"
                   >
-                    Xem Chi Tiết Cam Kết
+                    Xem chi tiết cam kết
                   </button>
                 </div>
               </div>

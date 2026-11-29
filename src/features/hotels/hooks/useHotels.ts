@@ -40,15 +40,18 @@ export function useHotels() {
       const res = await hotelsApi.getAll(params);
       setHotels(res.data);
       setMeta(res.meta);
-    } catch (err: any) {
-      showErrorToast('Lỗi nạp danh sách khách sạn', err.message);
+    } catch (err: unknown) {
+      showErrorToast(
+        'Lỗi nạp danh sách khách sạn',
+        err instanceof Error ? err.message : 'Không thể tải danh sách khách sạn.',
+      );
     } finally {
       setLoading(false);
     }
   }, [currentPage, search, status, hotelTypeId, locationId, showErrorToast]);
 
   useEffect(() => {
-    fetchHotels();
+    void Promise.resolve().then(fetchHotels);
   }, [fetchHotels]);
 
   const refresh = () => {

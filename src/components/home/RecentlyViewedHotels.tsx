@@ -2,11 +2,11 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight, Star, MapPin, Eye, ArrowRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Star, MapPin, History, ArrowRight } from 'lucide-react';
 import { analyticsApi, type RecentlyViewedHotel } from '@/services/api/analytics.api';
 import LuxurySectionHeader from '@/components/hotel-shared/LuxurySectionHeader';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:3001';
+const BACKEND_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:3001').replace(/\/api\/?$/, '');
 const PLACEHOLDER_IMAGE = '/images/hotel-placeholder.png';
 
 const getImageUrl = (url?: string | null) => {
@@ -16,7 +16,7 @@ const getImageUrl = (url?: string | null) => {
 };
 
 const formatVND = (amount?: number | null) => {
-  if (!amount) return 'Liên hệ';
+  if (!amount) return 'Xem báo giá';
   return (
     new Intl.NumberFormat('vi-VN', {
       style: 'decimal',
@@ -31,11 +31,10 @@ export default function RecentlyViewedHotels() {
   const [startIndex, setStartIndex] = useState(0);
 
   useEffect(() => {
+    let active = true;
     const loadRecentlyViewed = async () => {
       try {
-        setLoading(true);
         const apiHotels = await analyticsApi.getRecentlyViewed(10);
-
         let localHotels: RecentlyViewedHotel[] = [];
         if (typeof window !== 'undefined') {
           const raw = localStorage.getItem('traveleke_recently_viewed');
@@ -52,16 +51,18 @@ export default function RecentlyViewedHotels() {
         localHotels.forEach((h) => mergedMap.set(String(h.hotelId), h));
         apiHotels.forEach((h) => mergedMap.set(String(h.hotelId), h));
 
-        const mergedList = Array.from(mergedMap.values());
-        setHotels(mergedList);
-      } catch (err) {
-        console.warn('Lỗi tải khách sạn đã xem:', err);
+        if (active) setHotels(Array.from(mergedMap.values()));
+      } catch {
+        // Ignore non-critical history error
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     loadRecentlyViewed();
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (!loading && hotels.length === 0) {
@@ -72,63 +73,46 @@ export default function RecentlyViewedHotels() {
   const canNext = startIndex + itemsPerPage < hotels.length;
   const canPrev = startIndex > 0;
 
-  const handleNext = () => {
-    if (canNext) setStartIndex((prev) => prev + 1);
-  };
-
-  const handlePrev = () => {
-    if (canPrev) setStartIndex((prev) => prev - 1);
-  };
-
   return (
-    <section className="max-w-[1620px] mx-auto px-4 sm:px-8 lg:px-12 xl:px-16 py-12">
+    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
       <LuxurySectionHeader
-        eyebrow="LỊCH SỬ DU KHÁCH"
-        title="Khách Sạn Bạn Đã Xem Gần Đây"
-        subtitle="Tiếp tục khám phá và hoàn tất kế hoạch lưu trú cho điểm đến yêu thích của bạn."
+        title="Điểm lưu trú bạn vừa xem"
+        subtitle="Tiếp tục xem hạng phòng và hoàn tất kế hoạch lưu trú đang dang dở."
         align="left"
         action={
-          hotels.length > itemsPerPage && (
+          hotels.length > itemsPerPage ? (
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={!canPrev}
-                onClick={handlePrev}
-                className="w-10 h-10 rounded-xl border border-[#1E4752]/20 text-[#1E4752] hover:bg-[#1E4752]/5 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer"
-                title="Trước"
+                onClick={() => canPrev && setStartIndex((prev) => prev - 1)}
+                className="w-9.5 h-9.5 rounded-xl border border-[#1E4752]/20 bg-white text-[#1E4752] hover:bg-[#1E4752]/6 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors cursor-pointer"
+                aria-label="Lịch sử trước"
               >
-                <ChevronLeft className="w-5 h-5" />
+                <ChevronLeft className="w-4.5 h-4.5" />
               </button>
               <button
                 type="button"
                 disabled={!canNext}
-                onClick={handleNext}
-                className="w-10 h-10 rounded-xl border border-[#1E4752]/20 text-[#1E4752] hover:bg-[#1E4752]/5 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer"
-                title="Sau"
+                onClick={() => canNext && setStartIndex((prev) => prev + 1)}
+                className="w-9.5 h-9.5 rounded-xl border border-[#1E4752]/20 bg-white text-[#1E4752] hover:bg-[#1E4752]/6 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors cursor-pointer"
+                aria-label="Lịch sử sau"
               >
-                <ChevronRight className="w-5 h-5" />
+                <ChevronRight className="w-4.5 h-4.5" />
               </button>
             </div>
-          )
+          ) : undefined
         }
       />
 
-      {loading && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+      {loading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[...Array(4)].map((_, i) => (
-            <div
-              key={i}
-              className="rounded-2xl border border-[#1E4752]/10 p-4 space-y-3 animate-pulse bg-white"
-            >
-              <div className="h-44 bg-[#1E4752]/10 rounded-xl" />
-              <div className="h-4 bg-[#1E4752]/10 rounded-md w-3/4" />
-            </div>
+            <div key={i} className="h-24 rounded-2xl lux-shimmer border border-[#1E4752]/10" />
           ))}
         </div>
-      )}
-
-      {!loading && hotels.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {hotels.slice(startIndex, startIndex + itemsPerPage).map((hotel) => {
             const stars = hotel.starRating || 5;
 
@@ -136,47 +120,37 @@ export default function RecentlyViewedHotels() {
               <Link
                 key={hotel.hotelId}
                 href={`/hotels_home/${hotel.hotelId}`}
-                className="group flex flex-col h-full rounded-2xl bg-white border border-[#1E4752]/12 overflow-hidden shadow-xs hover:shadow-xl hover:-translate-y-1 transition-all duration-300"
+                className="lux-card-hover group flex items-center gap-3.5 rounded-2xl bg-white border border-[#1E4752]/14 p-3"
               >
-                <div className="relative h-52 sm:h-56 w-full overflow-hidden bg-[#1E4752]/5">
+                <div className="relative h-20 w-20 shrink-0 rounded-xl overflow-hidden bg-[#1E4752]/6">
                   <img
                     src={getImageUrl(hotel.coverImageUrl)}
                     alt={hotel.name}
-                    className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
+                    className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                     onError={(e) => {
                       (e.target as HTMLImageElement).src = PLACEHOLDER_IMAGE;
                     }}
                   />
-                  <div className="absolute top-3 left-3 flex items-center gap-1 rounded-full bg-white/95 backdrop-blur-xs px-2.5 py-0.5 text-2xs font-bold text-[#1E4752] border border-[#1E4752]/10 shadow-xs">
-                    <Eye className="w-3 h-3 text-[#E8A700]" />
-                    <span>Đã xem</span>
-                  </div>
                 </div>
 
-                <div className="flex flex-1 flex-col p-4 justify-between space-y-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-0.5">
-                      {Array.from({ length: stars }).map((_, i) => (
-                        <Star key={i} className="w-3 h-3 text-[#E8A700] fill-[#E8A700]" />
-                      ))}
-                    </div>
-                    <h3 className="font-extrabold text-[#1E4752] text-sm line-clamp-1 group-hover:text-[#E8A700] transition-colors">
-                      {hotel.name}
-                    </h3>
-                    {hotel.address && (
-                      <p className="line-clamp-1 text-2xs text-[#1E4752]/65 flex items-center gap-1">
-                        <MapPin className="h-3 w-3 text-[#E8A700] shrink-0" />
-                        <span>{hotel.address}</span>
-                      </p>
-                    )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1 text-xs font-semibold text-[#1E4752]/75 tabular-nums">
+                    <History className="w-3 h-3 text-[#1E4752]" />
+                    <span>{stars}</span>
+                    <Star className="w-3 h-3 text-[#E8A700] fill-[#E8A700]" />
                   </div>
-
-                  <div className="pt-2 border-t border-[#1E4752]/10 flex items-center justify-between text-xs font-extrabold text-[#1E4752]">
+                  <h3 className="font-bold text-sm text-[#1E4752] truncate group-hover:underline mt-0.5">
+                    {hotel.name}
+                  </h3>
+                  {hotel.address && (
+                    <p className="truncate text-xs text-[#1E4752]/70 flex items-center gap-1 mt-0.5">
+                      <MapPin className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{hotel.address}</span>
+                    </p>
+                  )}
+                  <div className="mt-1.5 flex items-center justify-between text-xs font-extrabold text-[#1E4752] tabular-nums">
                     <span>{formatVND(hotel.minPricePerNight)}</span>
-                    <span className="text-[#E8A700] text-2xs flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-                      <span>Xem lại</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[#1E4752] group-hover:translate-x-0.5 transition-transform" />
                   </div>
                 </div>
               </Link>

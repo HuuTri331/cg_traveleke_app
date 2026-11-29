@@ -33,12 +33,17 @@ export function Dropdown({
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsOpen(false);
+    };
 
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
@@ -48,14 +53,17 @@ export function Dropdown({
 
       {isOpen && (
         <div
+          role="menu"
           className={cn(
-            'absolute z-50 mt-1.5 w-48 rounded-xl border border-gray-200 bg-white p-1.5 shadow-xl transition-all dark:border-gray-800 dark:bg-gray-900 animate-in fade-in zoom-in-95 duration-150',
+            'absolute z-50 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_16px_36px_-10px_rgba(15,23,42,0.18)] transition-all dark:border-slate-800 dark:bg-slate-900 lux-scale-in',
             align === 'right' ? 'right-0' : 'left-0',
-            className
+            className,
           )}
         >
           {items.map((item, idx) => (
             <button
+              type="button"
+              role="menuitem"
               key={idx}
               disabled={item.disabled}
               onClick={() => {
@@ -63,11 +71,11 @@ export function Dropdown({
                 setIsOpen(false);
               }}
               className={cn(
-                'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors text-left cursor-pointer',
+                'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors text-left cursor-pointer',
                 item.variant === 'danger'
-                  ? 'text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30'
-                  : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800',
-                item.disabled ? 'opacity-40 cursor-not-allowed' : ''
+                  ? 'text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30'
+                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800',
+                item.disabled ? 'opacity-40 pointer-events-none' : '',
               )}
             >
               {item.icon && <span className="h-4 w-4 shrink-0">{item.icon}</span>}

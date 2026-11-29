@@ -2,6 +2,10 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
+import { Modal } from '@/components/ui/Modal';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { AlertCircle, BedDouble } from 'lucide-react';
 import {
   AllocateUnitsPayload,
   AllocationReceipt,
@@ -38,21 +42,21 @@ export default function RoomAssignmentDialog({
     try {
       const list = await roomUnitsApi.getBookingCandidates(bookingId);
       setCandidates(Array.isArray(list) ? list : []);
-    } catch (err: any) {
-      setError(err?.userMessage || 'Không thể tải danh sách phòng vật lý khả dụng.');
+    } catch (err: unknown) {
+      const maybeUserMsg = (err as { userMessage?: string })?.userMessage;
+      setError(maybeUserMsg || 'Không thể tải danh sách phòng vật lý khả dụng.');
     } finally {
       setLoading(false);
     }
   }, [bookingId]);
 
   useEffect(() => {
-    void reloadBookingAndRoomCandidates();
+    void Promise.resolve().then(reloadBookingAndRoomCandidates);
   }, [reloadBookingAndRoomCandidates]);
 
   const toggleUnit = (unitId: string) => {
     setSelectedIds((prev) => {
       const next = prev.includes(unitId) ? prev.filter((id) => id !== unitId) : [...prev, unitId];
-      // Tạo commandId mới khi người dùng thay đổi lựa chọn phòng; giữ nguyên khi retry cùng lựa chọn
       setCommandId(`alloc_${bookingId}_${next.slice().sort().join('-')}_${Date.now()}`);
       return next;
     });
@@ -69,9 +73,9 @@ export default function RoomAssignmentDialog({
     } catch (err: unknown) {
       if (axios.isAxiosError(err) && err.response?.status === 409) {
         await reloadBookingAndRoomCandidates();
-        setError('Phòng vừa được người khác nhận hoặc booking đã thay đổi. Vui lòng chọn lại.');
+        setError('Phòng vừa được người khác nhận hoặc đơn đặt đã thay đổi. Vui lòng chọn lại.');
       } else {
-        setError('Không thể giao phòng. Kiểm tra dữ liệu rồi thử lại.');
+        setError('Không thể gán phòng vật lý. Vui lòng kiểm tra dữ liệu rồi thử lại.');
       }
     } finally {
       setSaving(false);
@@ -88,88 +92,91 @@ export default function RoomAssignmentDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-bold text-slate-900">
-            Gán phòng vật lý cho Booking #{bookingId}
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-sm text-slate-500 hover:text-slate-800"
-          >
-            Đóng
-          </button>
+    <Modal
+      isOpen={true}
+      onClose={onClose}
+      title={`Gán Phòng Vật Lý · Đơn #${bookingId}`}
+      subtitle={`Cần chọn đủ ${requiredCount} phòng vật lý sạch sẵn sàng đón khách`}
+      maxWidth="lg"
+    >
+      <div className="space-y-4 text-xs">
+        <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/60 tabular-nums">
+          <span className="text-slate-600 dark:text-slate-300">
+            Số lượng phòng vật lý yêu cầu: <strong className="text-slate-900 dark:text-slate-100">{requiredCount}</strong>
+          </span>
+          <Badge variant={selectedIds.length === requiredCount ? 'success' : 'warning'}>
+            Đã chọn {selectedIds.length}/{requiredCount}
+          </Badge>
         </div>
 
-        <p className="mb-3 text-sm text-slate-600">
-          Số lượng phòng vật lý cần chọn: <strong>{requiredCount}</strong> (Đã chọn:{' '}
-          {selectedIds.length})
-        </p>
-
         {error && (
-          <div className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>
+          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
         )}
 
         {loading ? (
-          <div className="py-6 text-center text-sm text-slate-500">
-            Đang tải danh sách phòng vật lý khả dụng...
+          <div className="space-y-2">
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <div key={idx} className="h-14 w-full rounded-lg ops-skeleton" />
+            ))}
+          </div>
+        ) : candidates.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            <BedDouble className="mx-auto mb-2 h-6 w-6 text-slate-400" />
+            Không có phòng vật lý trống cho kỳ lưu trú này.
           </div>
         ) : (
-          <div className="max-h-64 space-y-2 overflow-y-auto">
+          <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
             {candidates.map((unit) => {
               const checked = selectedIds.includes(String(unit.id));
               return (
                 <label
                   key={unit.id}
-                  className={`flex cursor-pointer items-center justify-between rounded-lg border p-3 ${
-                    checked ? 'border-blue-600 bg-blue-50' : 'border-slate-200'
+                  className={`flex cursor-pointer items-center justify-between rounded-lg border p-3 transition-colors ${
+                    checked
+                      ? 'border-brand-600 bg-brand-50/60 dark:border-brand-500 dark:bg-brand-950/30'
+                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
                   }`}
                 >
                   <div>
-                    <div className="font-semibold text-slate-900">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                       Phòng #{unit.roomNumber} {unit.floor ? `(Tầng ${unit.floor})` : ''}
                     </div>
-                    <div className="text-xs text-slate-500">
-                      Buồng phòng: {unit.housekeepingState} | Vận hành: {unit.operationalStatus}
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Buồng phòng: <strong className="font-mono">{unit.housekeepingState}</strong> · Vận hành:{' '}
+                      <strong className="font-mono">{unit.operationalStatus}</strong>
                     </div>
                   </div>
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleUnit(String(unit.id))}
-                    className="h-4 w-4"
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 dark:border-slate-700 dark:bg-slate-900"
                   />
                 </label>
               );
             })}
-            {candidates.length === 0 && (
-              <div className="py-4 text-center text-sm text-slate-500">
-                Không có phòng vật lý trống cho kỳ lưu trú này.
-              </div>
-            )}
           </div>
         )}
 
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700"
-          >
+        <div className="flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={saving}>
             Hủy
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="primary"
+            size="sm"
+            isLoading={saving}
             disabled={!allowedToAssign || saving || selectedIds.length !== requiredCount}
             onClick={handleAssign}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
-            {saving ? 'Đang lưu...' : 'Xác nhận phân phòng'}
-          </button>
+            Xác nhận phân phòng
+          </Button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -1,13 +1,34 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import logo from '@/assets/image/logo.png';
+import resortBanner from '@/assets/image/banner2.png';
 import { apiClient } from '@/services/api/client';
+import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
 import { DatePicker } from '@/components/ui/DatePicker';
-import { Building2, Palmtree, Award, Bell, MapPin, Lock, Plane, Ban, Clock, AlertCircle, CheckCircle2, User, Mail, Eye, EyeOff, X, Phone } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  MapPin,
+  Lock,
+  Ban,
+  Clock,
+  AlertCircle,
+  CheckCircle2,
+  User,
+  Mail,
+  Eye,
+  EyeOff,
+  X,
+  Phone,
+  Camera,
+  ShieldCheck,
+  KeyRound,
+  Check,
+} from 'lucide-react';
 
 const LOCKOUT_KEY = 'traveleke_register_lockout';
 
@@ -17,8 +38,70 @@ interface StoredLockout {
   message: string;
 }
 
+interface InitialLockoutState {
+  isLocked: boolean;
+  tier: 1 | 2;
+  message: string;
+  remainingSeconds: number;
+}
+
+function readInitialLockout(): InitialLockoutState {
+  if (typeof window === 'undefined') {
+    return { isLocked: false, tier: 1, message: '', remainingSeconds: 0 };
+  }
+  const storedStr = window.localStorage.getItem(LOCKOUT_KEY);
+  if (!storedStr) {
+    return { isLocked: false, tier: 1, message: '', remainingSeconds: 0 };
+  }
+  try {
+    const stored = JSON.parse(storedStr) as StoredLockout;
+    const now = Date.now();
+    if (stored.lockedUntil > now) {
+      return {
+        isLocked: true,
+        tier: stored.tier || 1,
+        message:
+          stored.message || 'Bạn tạm thời bị khóa do vi phạm nhập thông tin hoặc email không có thật.',
+        remainingSeconds: Math.ceil((stored.lockedUntil - now) / 1000),
+      };
+    }
+    window.localStorage.removeItem(LOCKOUT_KEY);
+  } catch {
+    window.localStorage.removeItem(LOCKOUT_KEY);
+  }
+  return { isLocked: false, tier: 1, message: '', remainingSeconds: 0 };
+}
+
+function RegisterSplitSkeleton() {
+  return (
+    <div className="luxury-site min-h-[100dvh] grid lg:grid-cols-12 bg-white">
+      <div className="hidden lg:block lg:col-span-5 bg-[#1E4752] relative overflow-hidden">
+        <div className="absolute inset-0 lux-shimmer opacity-30" />
+      </div>
+      <div className="lg:col-span-7 flex items-center justify-center px-6 py-12">
+        <div className="w-full max-w-[480px] space-y-5">
+          <div className="h-10 w-36 rounded-lg lux-shimmer" />
+          <div className="h-8 w-60 rounded-lg lux-shimmer" />
+          <div className="h-12 w-full rounded-xl lux-shimmer" />
+          <div className="h-12 w-full rounded-xl lux-shimmer" />
+          <div className="h-12 w-full rounded-xl lux-shimmer" />
+          <div className="h-12 w-full rounded-xl lux-shimmer" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function RegisterPage() {
   const router = useRouter();
+  const { isCustomerAuthenticated, isCustomerLoading } = useCustomerAuth();
+
+  // Đã đăng nhập thành công mà cố tình vào lại trang đăng ký -> Đá thẳng về trang chủ (/home)
+  useEffect(() => {
+    if (!isCustomerLoading && isCustomerAuthenticated) {
+      router.replace('/home');
+    }
+  }, [isCustomerLoading, isCustomerAuthenticated, router]);
 
   // Form state
   const [fullName, setFullName] = useState('');
@@ -33,76 +116,43 @@ export default function RegisterPage() {
   // Avatar
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // UI state
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isValidatingEmail, setIsValidatingEmail] = useState(false);
+  const [emailVerifiedClean, setEmailVerifiedClean] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
 
-  // Lockout / Anti-spam state
-  const [isLocked, setIsLocked] = useState(false);
-  const [lockoutTier, setLockoutTier] = useState<1 | 2>(1);
-  const [lockoutMessage, setLockoutMessage] = useState('');
-  const [remainingSeconds, setRemainingSeconds] = useState(0);
+  // Lockout / Anti-spam state (khởi tạo đồng bộ tránh cascading render)
+  const [lockoutState, setLockoutState] = useState<InitialLockoutState>(readInitialLockout);
+  const { isLocked, tier: lockoutTier, message: lockoutMessage, remainingSeconds } = lockoutState;
 
-  // 1. Kiểm tra trạng thái khóa từ localStorage khi mở trang
+  // Bộ đếm ngược thời gian khóa từng giây
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const storedStr = localStorage.getItem(LOCKOUT_KEY);
-    if (!storedStr) return;
-
-    try {
-      const stored: StoredLockout = JSON.parse(storedStr);
-      const now = Date.now();
-      if (stored.lockedUntil > now) {
-        setIsLocked(true);
-        setLockoutTier(stored.tier || 1);
-        setLockoutMessage(stored.message || 'Bạn tạm thời bị khóa do vi phạm nhập email không có thật.');
-        setRemainingSeconds(Math.ceil((stored.lockedUntil - now) / 1000));
-      } else {
-        localStorage.removeItem(LOCKOUT_KEY);
-      }
-    } catch {
-      localStorage.removeItem(LOCKOUT_KEY);
-    }
-  }, []);
-
-  // 2. Bộ đếm ngược thời gian khóa từng giây
-  useEffect(() => {
-    if (!isLocked || remainingSeconds <= 0) {
-      if (isLocked && remainingSeconds <= 0) {
-        setIsLocked(false);
-        setError('');
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem(LOCKOUT_KEY);
-        }
-      }
-      return;
-    }
+    if (!isLocked || remainingSeconds <= 0) return;
 
     const interval = setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          setIsLocked(false);
-          setError('');
+      setLockoutState((prev) => {
+        if (prev.remainingSeconds <= 1) {
           if (typeof window !== 'undefined') {
-            localStorage.removeItem(LOCKOUT_KEY);
+            window.localStorage.removeItem(LOCKOUT_KEY);
           }
-          return 0;
+          return { isLocked: false, tier: 1, message: '', remainingSeconds: 0 };
         }
-        return prev - 1;
+        return { ...prev, remainingSeconds: prev.remainingSeconds - 1 };
       });
     }, 1000);
 
     return () => clearInterval(interval);
   }, [isLocked, remainingSeconds]);
 
-  // Hàm định dạng thời gian đếm ngược (MM:SS hoặc HH:MM:SS)
   const formatRemainingTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
@@ -113,41 +163,81 @@ export default function RegisterPage() {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  // Kích hoạt khóa khi phát hiện vi phạm từ API
   const applyLockout = useCallback((tier: 1 | 2, lockedUntil: number, message: string) => {
-    setIsLocked(true);
-    setLockoutTier(tier);
-    setLockoutMessage(message);
     const remaining = Math.max(1, Math.ceil((lockedUntil - Date.now()) / 1000));
-    setRemainingSeconds(remaining);
+    setLockoutState({
+      isLocked: true,
+      tier,
+      message,
+      remainingSeconds: remaining,
+    });
 
     if (typeof window !== 'undefined') {
-      localStorage.setItem(
-        LOCKOUT_KEY,
-        JSON.stringify({ lockedUntil, tier, message })
-      );
+      window.localStorage.setItem(LOCKOUT_KEY, JSON.stringify({ lockedUntil, tier, message }));
     }
   }, []);
 
-  // 3. Kiểm tra email trực tiếp với backend (chặn từ ngữ thô tục / email ảo / DNS MX)
-  const checkEmailValidity = async (targetEmail: string): Promise<boolean> => {
+  // Đánh giá độ mạnh mật khẩu trực quan theo thời gian thực
+  const passwordStrength = useMemo(() => {
+    if (!password) return { score: 0, label: '', color: 'bg-[#1E4752]/15' };
+    let score = 0;
+    if (password.length >= 6) score += 1;
+    if (password.length >= 10 || (/[a-z]/.test(password) && /[A-Z]/.test(password))) score += 1;
+    if (/\d/.test(password)) score += 1;
+    if (/[^A-Za-z0-9]/.test(password)) score += 1;
+
+    if (score <= 1) return { score: 1, label: 'Cơ bản (nên thêm chữ hoa & số)', color: 'bg-amber-500' };
+    if (score === 2) return { score: 2, label: 'Khá tốt', color: 'bg-[#E8A700]' };
+    if (score === 3) return { score: 3, label: 'Mạnh', color: 'bg-emerald-600' };
+    return { score: 4, label: 'Rất mạnh & an toàn cao', color: 'bg-[#1E4752]' };
+  }, [password]);
+
+  // Kiểm tra email & họ tên trực tiếp với backend (chặn từ ngữ thô tục / email ảo / DNS MX)
+  const checkEmailValidity = async (
+    targetEmail: string,
+    isPreview = false,
+  ): Promise<boolean> => {
     if (isLocked) return false;
     const trimmed = targetEmail.trim();
     if (!trimmed || !trimmed.includes('@')) return false;
 
     setIsValidatingEmail(true);
     try {
-      await apiClient.post('/auth/validate-email', { email: trimmed });
+      await apiClient.post('/auth/validate-email', {
+        email: trimmed,
+        fullName: fullName.trim() || undefined,
+        preview: isPreview,
+      });
+      setError('');
+      setEmailVerifiedClean(true);
       return true;
-    } catch (err: any) {
-      const data = err?.response?.data;
-      if (data?.locked || err?.locked) {
-        const tier = (data?.tier || err?.tier || 1) as 1 | 2;
-        const until = data?.lockedUntil || err?.lockedUntil || (Date.now() + (tier === 2 ? 36000000 : 600000));
-        const msg = data?.message || err?.message || 'Gmail không có thực! Bạn bị tạm khóa.';
+    } catch (err: unknown) {
+      setEmailVerifiedClean(false);
+      const typedErr = err as Error & {
+        locked?: boolean;
+        tier?: 1 | 2;
+        lockedUntil?: number;
+        response?: {
+          data?: {
+            locked?: boolean;
+            tier?: 1 | 2;
+            lockedUntil?: number;
+            message?: string;
+          };
+        };
+      };
+      const data = typedErr?.response?.data;
+      if (data?.locked || typedErr?.locked) {
+        const tier = (data?.tier || typedErr?.tier || 1) as 1 | 2;
+        const until =
+          data?.lockedUntil ||
+          typedErr?.lockedUntil ||
+          Date.now() + (tier === 2 ? 36000000 : 600000);
+        const msg =
+          data?.message || typedErr?.message || 'Thông tin hoặc Gmail không có thực! Bạn bị tạm khóa.';
         applyLockout(tier, until, msg);
       } else {
-        setError(data?.message || err.message || 'Email không hợp lệ.');
+        setError(data?.message || typedErr.message || 'Địa chỉ email không hợp lệ.');
       }
       return false;
     } finally {
@@ -157,17 +247,39 @@ export default function RegisterPage() {
 
   const handleEmailBlur = async () => {
     if (!email.trim() || isLocked) return;
-    await checkEmailValidity(email);
+    await checkEmailValidity(email, true);
   };
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (isLocked) return;
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processSelectedAvatar = (file?: File | null) => {
+    if (!file || isLocked) return;
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setError('Chỉ hỗ trợ ảnh đại diện định dạng JPG, PNG hoặc WEBP.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Kích thước ảnh đại diện không được vượt quá 5MB.');
+      return;
+    }
+    setError('');
     setAvatarFile(file);
     const reader = new FileReader();
     reader.onload = () => setAvatarPreview(reader.result as string);
     reader.readAsDataURL(file);
+  };
+
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    processSelectedAvatar(e.target.files?.[0]);
+  };
+
+  const handleAvatarDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    processSelectedAvatar(e.dataTransfer.files?.[0]);
+  };
+
+  const handleKeyModifiers = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    setCapsLockOn(e.getModifierState('CapsLock'));
   };
 
   // Chuyển từ Bước 1 sang Bước 2
@@ -178,7 +290,7 @@ export default function RegisterPage() {
     if (isLocked) return;
 
     if (!fullName.trim() || !email.trim() || !password || !confirmPassword) {
-      setError('Vui lòng điền đầy đủ thông tin bắt buộc.');
+      setError('Vui lòng điền đầy đủ Họ tên, Gmail và Mật khẩu bắt buộc.');
       return;
     }
     if (password !== confirmPassword) {
@@ -190,8 +302,7 @@ export default function RegisterPage() {
       return;
     }
 
-    // Kiểm tra tính hợp lệ của email với máy chủ
-    const isValid = await checkEmailValidity(email);
+    const isValid = await checkEmailValidity(email, false);
     if (!isValid) return;
 
     setStep(2);
@@ -221,22 +332,42 @@ export default function RegisterPage() {
       });
 
       setSuccessMsg(
-        'Đăng ký tài khoản thành công! Chúng tôi đã gửi liên kết xác thực đến email của bạn. Đang chuyển hướng...',
+        'Đăng ký hồ sơ thành công! Liên kết kích hoạt đã được gửi tới Gmail của bạn. Đang chuyển tới trang xác thực...',
       );
       setTimeout(() => {
         router.push(`/verify-email?email=${encodeURIComponent(email.trim())}`);
-      }, 1400);
-    } catch (err: any) {
-      const data = err?.response?.data;
-      if (data?.locked || err?.locked) {
-        const tier = (data?.tier || err?.tier || 1) as 1 | 2;
-        const until = data?.lockedUntil || err?.lockedUntil || (Date.now() + (tier === 2 ? 36000000 : 600000));
-        const msg = data?.message || err?.message || 'Phát hiện email không có thực!';
+      }, 1200);
+    } catch (err: unknown) {
+      const typedErr = err as Error & {
+        locked?: boolean;
+        tier?: 1 | 2;
+        lockedUntil?: number;
+        response?: {
+          data?: {
+            locked?: boolean;
+            tier?: 1 | 2;
+            lockedUntil?: number;
+            message?: string | string[];
+          };
+        };
+      };
+      const data = typedErr?.response?.data;
+      if (data?.locked || typedErr?.locked) {
+        const tier = (data?.tier || typedErr?.tier || 1) as 1 | 2;
+        const until =
+          data?.lockedUntil ||
+          typedErr?.lockedUntil ||
+          Date.now() + (tier === 2 ? 36000000 : 600000);
+        const rawMsg = data?.message;
+        const msg =
+          (typeof rawMsg === 'string' ? rawMsg : undefined) ||
+          typedErr?.message ||
+          'Phát hiện thông tin hoặc email không hợp lệ!';
         applyLockout(tier, until, msg);
       } else {
         const msg =
           data?.message ||
-          (err instanceof Error ? err.message : 'Đăng ký thất bại, vui lòng thử lại.');
+          (typedErr instanceof Error ? typedErr.message : 'Đăng ký thất bại, vui lòng thử lại.');
         setError(Array.isArray(msg) ? msg.join('. ') : msg);
       }
     } finally {
@@ -244,154 +375,280 @@ export default function RegisterPage() {
     }
   };
 
-  const genderOptions = [
+  const genderOptions: Array<{ value: 'MALE' | 'FEMALE' | 'OTHER'; label: string }> = [
     { value: 'MALE', label: 'Nam' },
     { value: 'FEMALE', label: 'Nữ' },
+    { value: 'OTHER', label: 'Khác' },
   ];
 
-  const inputClass = `w-full rounded-xl border border-[#1E4752]/20 px-4 py-3 text-sm text-[#1E4752] placeholder-[#1E4752]/40 outline-none transition focus:border-[#E8A700] focus:bg-white focus:ring-2 focus:ring-[#E8A700]/25 ${
+  const inputClass = `lux-input-field w-full rounded-xl border border-[#1E4752]/22 px-4 py-3 text-sm text-[#1E4752] placeholder-[#1E4752]/50 outline-none ${
     isLocked ? 'bg-gray-100 cursor-not-allowed opacity-60' : 'bg-white'
   }`;
 
-  const labelClass = 'block text-sm font-semibold text-[#1E4752] mb-1.5';
+  const labelClass = 'block text-sm font-semibold text-[#1E4752]';
+
+  if (isCustomerLoading || isCustomerAuthenticated) {
+    return <RegisterSplitSkeleton />;
+  }
 
   return (
-    <div className="luxury-site min-h-screen flex bg-white">
-      {/* Left panel */}
-      <div className="hidden lg:flex lg:w-5/12 flex-col items-center justify-center relative overflow-hidden bg-[#1E4752] p-12 border-r border-[#E8A700]/25">
-        <div className="absolute -top-24 -right-24 h-80 w-80 rounded-full bg-[#E8A700]/10 blur-2xl" />
-        <div className="absolute -bottom-16 -left-16 h-64 w-64 rounded-full bg-[#E8A700]/10 blur-2xl" />
+    <div className="luxury-site min-h-[100dvh] grid lg:grid-cols-12 bg-white">
+      {/* Left Column — Editorial Sanctuary Backdrop & Live Onboarding Journey */}
+      <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-[#1E4752] p-12 xl:p-14 flex-col justify-between">
+        <div className="absolute inset-0 overflow-hidden">
+          <Image
+            src={resortBanner}
+            alt="Khu nghỉ dưỡng cao cấp Traveleke"
+            fill
+            priority
+            sizes="42vw"
+            className="object-cover object-center lux-photo-drift"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#112A31]/96 via-[#1E4752]/78 to-[#132F37]/60" />
+          <div className="absolute inset-6 border border-white/12 rounded-2xl pointer-events-none" />
+        </div>
 
-        <div className="relative z-10 text-center">
-          <div className="mb-8 inline-flex h-20 w-20 items-center justify-center rounded-3xl bg-[#E8A700]/15 border border-[#E8A700]/35 backdrop-blur-sm text-[#E8A700]">
-            <Plane className="h-10 w-10 text-[#E8A700]" />
+        {/* Top Return Link */}
+        <div className="relative z-10 flex items-center justify-between">
+          <Link
+            href="/home"
+            className="inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/18 border border-white/20 backdrop-blur-md px-4 py-2 text-xs font-semibold text-white transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 text-[#E8A700]" strokeWidth={1.75} />
+            <span>Về trang chủ</span>
+          </Link>
+          <span className="text-xs font-medium text-white/80 tabular-nums">
+            Bước {step}/2
+          </span>
+        </div>
+
+        {/* Bottom Contextual Story & 2-Stage Live Progress */}
+        <div className="relative z-10 space-y-7">
+          <div className="space-y-3">
+            <h1 className="font-display text-3xl xl:text-[2.4rem] font-semibold text-white leading-[1.15] tracking-tight">
+              Khởi tạo đặc quyền <em className="italic font-normal text-[#F5C451] pr-1">nghỉ dưỡng</em> chính chủ.
+            </h1>
+            <p className="text-sm text-white/85 leading-relaxed max-w-[42ch]">
+              Mỗi tài khoản Traveleke được bảo vệ bằng xác thực hộp thư thực tế nhằm đảm bảo an toàn tuyệt đối cho mọi giao dịch đặt phòng.
+            </p>
           </div>
-          <h1 className="font-display text-4xl font-bold text-white leading-tight mb-4">
-            Khám phá thế giới
-            <br />
-            <span className="text-[#E8A700]">cùng Traveleke!</span>
-          </h1>
-          <p className="text-white/80 text-lg max-w-sm mx-auto leading-relaxed">
-            Tạo tài khoản để tận hưởng không gian nghỉ dưỡng sang trọng và những hành trình tour độc đáo nhất.
-          </p>
 
-          <div className="mt-10 space-y-4 text-left">
-            {[
-              {
-                icon: Building2,
-                title: 'Nghỉ dưỡng đẳng cấp',
-                desc: 'Hàng ngàn khách sạn & resort cao cấp với tiện nghi chuẩn quốc tế.',
-              },
-              {
-                icon: Palmtree,
-                title: 'Tour du lịch độc đáo',
-                desc: 'Lịch trình linh hoạt, trải nghiệm bản sắc văn hóa và điểm đến hàng đầu.',
-              },
-              {
-                icon: Award,
-                title: 'Đặc quyền thành viên',
-                desc: 'Ưu đãi giá tốt nhất được đảm bảo, tích lũy điểm thưởng và giữ chỗ tức thì.',
-              },
-              {
-                icon: Bell,
-                title: 'Dịch vụ tận tâm 24/7',
-                desc: 'Đội ngũ chăm sóc chu đáo, luôn sẵn sàng đồng hành trên từng chuyến đi.',
-              },
-            ].map((b) => {
-              const BIcon = b.icon;
-              return (
-                <div key={b.title} className="flex items-start gap-3.5 text-white">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 border border-white/15 backdrop-blur-xs text-[#E8A700]">
-                    <BIcon className="h-5 w-5" />
-                  </span>
-                  <div>
-                    <div className="text-sm font-bold text-white">{b.title}</div>
-                    <div className="text-xs text-white/75 leading-relaxed">{b.desc}</div>
-                  </div>
-                </div>
-              );
-            })}
+          {/* Live Architectural Stepper */}
+          <div className="space-y-3 pt-4 border-t border-white/15">
+            <div
+              className={`flex items-start gap-3.5 rounded-xl p-3.5 transition-colors ${
+                step === 1
+                  ? 'bg-white/12 border border-[#E8A700]/45'
+                  : 'bg-white/[0.05] border border-white/10'
+              }`}
+            >
+              <span
+                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums ${
+                  step > 1
+                    ? 'bg-[#E8A700] text-[#1E4752]'
+                    : 'bg-white text-[#1E4752]'
+                }`}
+              >
+                {step > 1 ? <Check className="h-3.5 w-3.5" strokeWidth={2.5} /> : '1'}
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-white">Định danh & Bảo mật Gmail</p>
+                <p className="text-xs text-white/75 mt-0.5">
+                  Kiểm tra hộp thư Gmail thực tế và thiết lập mật khẩu an toàn.
+                </p>
+              </div>
+            </div>
+
+            <div
+              className={`flex items-start gap-3.5 rounded-xl p-3.5 transition-colors ${
+                step === 2
+                  ? 'bg-white/12 border border-[#E8A700]/45'
+                  : 'bg-white/[0.04] border border-white/10 opacity-80'
+              }`}
+            >
+              <span
+                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums ${
+                  step === 2
+                    ? 'bg-[#E8A700] text-[#1E4752]'
+                    : 'bg-white/20 text-white'
+                }`}
+              >
+                2
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-white">Hồ sơ lưu trú & Kích hoạt</p>
+                <p className="text-xs text-white/75 mt-0.5">
+                  Bổ sung thông tin liên hệ lễ tân và nhận thư kích hoạt một chạm.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-white/75">
+            <ShieldCheck className="h-4 w-4 text-[#E8A700] shrink-0" strokeWidth={1.75} />
+            <span>Tài khoản chỉ kích hoạt sau khi bạn xác nhận liên kết trong Gmail.</span>
           </div>
         </div>
-      </div>
+      </aside>
 
-      {/* Right panel */}
-      <div className="flex flex-1 items-center justify-center px-6 py-8 overflow-y-auto bg-white">
-        <div className="lux-fade-up w-full max-w-lg">
-          {/* Logo */}
-          <div className="mb-6 flex flex-col items-center">
-            <Link href="/home">
-              <Image src={logo} alt="Traveleke" className="h-12 w-auto object-contain mb-3" priority />
+      {/* Right Column — Clean Interactive Registration Form */}
+      <main className="lg:col-span-7 flex flex-col justify-between px-6 py-8 sm:px-12 lg:px-16 xl:px-20 bg-white overflow-y-auto">
+        {/* Top Bar */}
+        <div className="flex items-center justify-between">
+          <Link href="/home" className="inline-flex items-center gap-2 group">
+            <Image
+              src={logo}
+              alt="Traveleke"
+              className="h-10 sm:h-11 w-auto object-contain transition-transform duration-200 group-hover:scale-[1.02]"
+              priority
+            />
+          </Link>
+          <p className="text-xs sm:text-sm text-[#1E4752]/75">
+            Đã có tài khoản?{' '}
+            <Link
+              href="/customer-login"
+              className="font-bold text-[#1E4752] hover:text-[#B88200] underline decoration-[#E8A700] decoration-2 underline-offset-4 transition-colors"
+            >
+              Đăng nhập
             </Link>
-            <h2 className="font-display text-2xl font-bold text-[#1E4752]">Tạo tài khoản mới</h2>
-            <p className="mt-1 text-sm text-[#1E4752]/70">Điền thông tin chính xác để kích hoạt tài khoản</p>
+          </p>
+        </div>
+
+        {/* Form Core */}
+        <div className="w-full max-w-[490px] mx-auto my-auto py-6">
+          <div className="lux-fade-up mb-6">
+            <h2 className="font-display text-3xl font-bold text-[#1E4752] tracking-tight leading-tight">
+              Tạo tài khoản thành viên
+            </h2>
+            <p className="mt-1.5 text-sm text-[#1E4752]/75">
+              {step === 1
+                ? 'Nhập họ tên và địa chỉ Gmail chính chủ để bắt đầu.'
+                : 'Hoàn thiện thông tin liên hệ đặt phòng (có thể cập nhật sau).'}
+            </p>
           </div>
 
-          {/* BANNER KHÓA PHÒNG NGỪA SPAM (10 PHÚT HOẶC 10 GIỜ) */}
+          {/* Interactive Step Tabs */}
+          <div className="lux-fade-up lux-stagger-1 mb-6 grid grid-cols-2 gap-2.5 p-1 rounded-xl bg-[#1E4752]/[0.05] border border-[#1E4752]/10">
+            <button
+              type="button"
+              disabled={isLocked || isLoading}
+              onClick={() => setStep(1)}
+              className={`flex items-center justify-center gap-2 rounded-lg py-2 px-3 text-xs font-bold transition-all cursor-pointer ${
+                step === 1
+                  ? 'bg-white text-[#1E4752] shadow-xs border border-[#1E4752]/12'
+                  : 'text-[#1E4752]/70 hover:text-[#1E4752]'
+              }`}
+            >
+              <span
+                className={`flex h-4 w-4 items-center justify-center rounded-full text-[11px] tabular-nums ${
+                  step > 1 ? 'bg-[#E8A700] text-[#1E4752]' : 'bg-[#1E4752] text-white'
+                }`}
+              >
+                {step > 1 ? <Check className="h-3 w-3" strokeWidth={2.5} /> : '1'}
+              </span>
+              <span>1. Tài khoản & Gmail</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={step === 1 || isLocked || isLoading}
+              onClick={() => {
+                if (step === 2) setStep(2);
+              }}
+              className={`flex items-center justify-center gap-2 rounded-lg py-2 px-3 text-xs font-bold transition-all ${
+                step === 2
+                  ? 'bg-white text-[#1E4752] shadow-xs border border-[#1E4752]/12'
+                  : 'text-[#1E4752]/45 cursor-not-allowed'
+              }`}
+            >
+              <span
+                className={`flex h-4 w-4 items-center justify-center rounded-full text-[11px] tabular-nums ${
+                  step === 2 ? 'bg-[#1E4752] text-white' : 'bg-[#1E4752]/20 text-[#1E4752]/70'
+                }`}
+              >
+                2
+              </span>
+              <span>2. Hồ sơ & Ảnh đại diện</span>
+            </button>
+          </div>
+
+          {/* Authoritative Anti-Spam Lockout Panel (Calm, crisp, tabular-nums countdown) */}
           {isLocked && (
-            <div className="mb-6 rounded-2xl border-2 border-red-400 bg-red-50/95 p-5 text-red-900 shadow-md animate-pulse">
+            <div
+              role="alert"
+              className="lux-scale-in mb-6 rounded-2xl border border-red-300 bg-red-50/90 p-5 text-red-950 shadow-[0_12px_28px_-12px_rgba(220,38,38,0.2)]"
+            >
               <div className="flex items-start gap-3.5">
-                <Ban className="h-7 w-7 text-red-600 shrink-0 mt-0.5" />
-                <div className="flex-1">
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="font-extrabold text-sm uppercase tracking-wider text-red-700 bg-red-100 px-2.5 py-0.5 rounded-full">
-                      {lockoutTier === 2 ? 'KHÓA PHẠT 10 GIỜ' : 'TẠM KHÓA 10 PHÚT'}
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-700">
+                  <Ban className="h-5 w-5" strokeWidth={1.75} />
+                </div>
+                <div className="flex-1 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-xs text-red-800 bg-red-100 border border-red-200 px-2.5 py-0.5 rounded-md">
+                      <span className="h-1.5 w-1.5 rounded-full bg-red-600 animate-ping" />
+                      {lockoutTier === 2 ? 'Khóa bảo vệ 10 giờ' : 'Tạm khóa bảo vệ 10 phút'}
                     </span>
                   </div>
-                  <p className="text-sm font-bold leading-relaxed text-red-900 mt-1">
+                  <p className="text-sm font-medium leading-relaxed text-red-900">
                     {lockoutMessage}
                   </p>
-                  <div className="mt-3.5 flex items-center gap-2 font-mono text-xs sm:text-sm font-bold bg-white border border-red-200 rounded-xl px-3.5 py-2 text-red-700 shadow-inner w-fit">
-                    <Clock className="h-4 w-4 text-red-600 shrink-0" />
-                    <span>Thời gian mở khóa còn lại:</span>
-                    <span className="text-red-600 text-base">{formatRemainingTime(remainingSeconds)}</span>
+                  <div className="inline-flex items-center gap-2 rounded-lg bg-white border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-800 tabular-nums">
+                    <Clock className="h-3.5 w-3.5 text-red-600 shrink-0" strokeWidth={1.75} />
+                    <span>Mở khóa sau:</span>
+                    <span className="text-sm font-bold text-red-700">
+                      {formatRemainingTime(remainingSeconds)}
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Step indicator */}
-          <div className="mb-6 flex items-center gap-3">
-            <div className={`flex-1 h-1.5 rounded-full transition-colors ${step >= 1 ? 'bg-[#E8A700]' : 'bg-[#1E4752]/15'}`} />
-            <div className={`flex-1 h-1.5 rounded-full transition-colors ${step >= 2 ? 'bg-[#E8A700]' : 'bg-[#1E4752]/15'}`} />
-          </div>
-          <p className="mb-6 text-xs text-[#1E4752]/65 font-semibold uppercase tracking-wider">
-            Bước {step} / 2 — {step === 1 ? 'Thông tin tài khoản' : 'Thông tin cá nhân & Avatar'}
-          </p>
-
-          {/* Regular Alerts */}
+          {/* Inline Error & Success Feedback */}
           {error && !isLocked && (
-            <div className="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
-              <span>{error}</span>
+            <div
+              role="alert"
+              className="lux-scale-in mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50/85 px-4 py-3 text-sm text-red-800"
+            >
+              <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span className="leading-relaxed font-medium">{error}</span>
             </div>
           )}
+
           {successMsg && (
-            <div className="mb-4 flex items-start gap-3 rounded-xl border border-[#E8A700]/40 bg-[#E8A700]/12 px-4 py-3 text-sm text-[#1E4752]">
-              <CheckCircle2 className="h-5 w-5 text-[#E8A700] shrink-0 mt-0.5" />
-              <span>{successMsg}</span>
+            <div
+              role="status"
+              className="lux-scale-in mb-5 flex items-start gap-3 rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/[0.04] px-4 py-3.5 text-sm text-[#1E4752]"
+            >
+              <CheckCircle2 className="h-5 w-5 text-[#E8A700] shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span className="leading-relaxed font-medium">{successMsg}</span>
             </div>
           )}
 
           <form onSubmit={step === 1 ? handleNextStep : handleSubmit} className="space-y-4">
             {step === 1 ? (
-              <>
+              <div className="lux-fade-up space-y-4">
                 {/* Full name */}
-                <div>
-                  <label className={labelClass}>
-                    Họ và tên <span className="text-[#E8A700]">*</span>
+                <div className="space-y-1.5">
+                  <label htmlFor="register-fullname" className={labelClass}>
+                    Họ và tên <span className="text-[#B88200]">*</span>
                   </label>
                   <div className="relative">
-                    <User className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/50 pointer-events-none" />
+                    <User
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/60 pointer-events-none"
+                      strokeWidth={1.75}
+                    />
                     <input
                       id="register-fullname"
                       name="fullName"
                       type="text"
                       disabled={isLocked}
                       value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Nguyễn Văn A"
+                      onChange={(e) => {
+                        setFullName(e.target.value);
+                        if (error) setError('');
+                      }}
+                      placeholder="Ví dụ: Nguyễn Hoàng Long"
                       className={`${inputClass} pl-10`}
                       spellCheck={false}
                       autoComplete="name"
@@ -402,148 +659,286 @@ export default function RegisterPage() {
                   </div>
                 </div>
 
-                {/* Email with real-time validation */}
-                <div>
-                  <label className={labelClass}>
-                    Email Gmail chính thống <span className="text-[#E8A700]">*</span>
-                  </label>
+                {/* Email with live DNS & Gmail verification state */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="register-email" className={labelClass}>
+                      Địa chỉ Gmail chính chủ <span className="text-[#B88200]">*</span>
+                    </label>
+                    {isValidatingEmail ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E4752]/75">
+                        <span className="h-3 w-3 animate-spin rounded-full border-2 border-[#E8A700] border-t-transparent" />
+                        <span>Đang đối soát DNS...</span>
+                      </span>
+                    ) : emailVerifiedClean && email.trim() ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" strokeWidth={2} />
+                        <span>Email hợp lệ</span>
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="relative">
-                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/50 pointer-events-none" />
+                    <Mail
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/60 pointer-events-none"
+                      strokeWidth={1.75}
+                    />
                     <input
+                      id="register-email"
+                      name="email"
                       type="email"
+                      autoComplete="email"
                       disabled={isLocked}
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setEmailVerifiedClean(false);
+                        if (error) setError('');
+                      }}
                       onBlur={handleEmailBlur}
-                      placeholder="you@gmail.com"
-                      className={`${inputClass} pl-10 ${isValidatingEmail ? 'pr-10' : ''}`}
+                      placeholder="tenban@gmail.com"
+                      className={`${inputClass} pl-10 ${
+                        emailVerifiedClean && email.trim() ? 'border-emerald-500/60 pr-10' : ''
+                      }`}
                       required
                     />
-                    {isValidatingEmail && (
-                      <div className="absolute right-3.5 top-1/2 -translate-y-1/2">
-                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-[#E8A700] border-t-transparent" />
-                      </div>
+                    {emailVerifiedClean && email.trim() && !isValidatingEmail && (
+                      <CheckCircle2
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-600 pointer-events-none"
+                        strokeWidth={2}
+                      />
                     )}
                   </div>
-                  <p className="mt-1 text-xs-plus text-[#1E4752]/65">
-                    Hệ thống sẽ tự động đối soát DNS và từ chối mọi email không tồn tại hoặc thô tục.
+                  <p className="text-xs text-[#1E4752]/68 leading-relaxed">
+                    Hệ thống tự động gửi liên kết xác thực về hộp thư này và từ chối mọi email ảo hoặc ngôn từ vi phạm.
                   </p>
                 </div>
 
-                {/* Password */}
-                <div>
-                  <label className={labelClass}>
-                    Mật khẩu <span className="text-[#E8A700]">*</span>
-                  </label>
+                {/* Password + Strength Meter */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="register-password" className={labelClass}>
+                      Mật khẩu <span className="text-[#B88200]">*</span>
+                    </label>
+                    {capsLockOn && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                        <KeyRound className="h-3 w-3" strokeWidth={1.75} />
+                        <span>Đang bật Caps Lock</span>
+                      </span>
+                    )}
+                  </div>
                   <div className="relative">
-                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/50 pointer-events-none" />
+                    <Lock
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/60 pointer-events-none"
+                      strokeWidth={1.75}
+                    />
                     <input
+                      id="register-password"
+                      name="password"
                       type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
                       disabled={isLocked}
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Ít nhất 6 ký tự"
-                      className={`${inputClass} pl-10 pr-12`}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (error) setError('');
+                      }}
+                      onKeyUp={handleKeyModifiers}
+                      onKeyDown={handleKeyModifiers}
+                      onBlur={() => setCapsLockOn(false)}
+                      placeholder="Tối thiểu 6 ký tự"
+                      className={`${inputClass} pl-10 pr-11`}
                       required
                     />
                     <button
                       type="button"
                       disabled={isLocked}
+                      aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                       onClick={() => setShowPassword((p) => !p)}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#1E4752]/50 hover:text-[#1E4752] flex items-center justify-center"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#1E4752]/60 hover:text-[#1E4752] hover:bg-[#1E4752]/5 transition-colors cursor-pointer"
                     >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+                      ) : (
+                        <Eye className="h-4 w-4" strokeWidth={1.75} />
+                      )}
                     </button>
                   </div>
+
+                  {/* 4-Bar Password Strength Meter */}
+                  {password.length > 0 && (
+                    <div className="pt-1 space-y-1">
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[1, 2, 3, 4].map((level) => (
+                          <div
+                            key={level}
+                            className={`h-1 rounded-full transition-colors duration-200 ${
+                              passwordStrength.score >= level
+                                ? passwordStrength.color
+                                : 'bg-[#1E4752]/12'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <p className="text-xs text-[#1E4752]/70 font-medium">
+                        Độ an toàn mật khẩu: <span className="text-[#1E4752] font-semibold">{passwordStrength.label}</span>
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Confirm password */}
-                <div>
-                  <label className={labelClass}>
-                    Xác nhận mật khẩu <span className="text-[#E8A700]">*</span>
+                <div className="space-y-1.5">
+                  <label htmlFor="register-confirm-password" className={labelClass}>
+                    Xác nhận mật khẩu <span className="text-[#B88200]">*</span>
                   </label>
                   <div className="relative">
-                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/50 pointer-events-none" />
+                    <Lock
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/60 pointer-events-none"
+                      strokeWidth={1.75}
+                    />
                     <input
+                      id="register-confirm-password"
+                      name="confirmPassword"
                       type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
                       disabled={isLocked}
                       value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Nhập lại mật khẩu"
-                      className={`${inputClass} pl-10 pr-12`}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value);
+                        if (error) setError('');
+                      }}
+                      placeholder="Nhập lại chính xác mật khẩu"
+                      className={`${inputClass} pl-10 pr-11`}
                       required
                     />
                     <button
                       type="button"
                       disabled={isLocked}
+                      aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
                       onClick={() => setShowConfirmPassword((p) => !p)}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#1E4752]/50 hover:text-[#1E4752] flex items-center justify-center"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#1E4752]/60 hover:text-[#1E4752] hover:bg-[#1E4752]/5 transition-colors cursor-pointer"
                     >
-                      {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showConfirmPassword ? (
+                        <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+                      ) : (
+                        <Eye className="h-4 w-4" strokeWidth={1.75} />
+                      )}
                     </button>
                   </div>
                   {confirmPassword && password !== confirmPassword && (
-                    <p className="mt-1.5 text-xs text-red-500 font-medium flex items-center gap-1">
-                      <AlertCircle className="h-3.5 w-3.5 text-red-500 shrink-0" />
-                      <span>Mật khẩu không khớp</span>
+                    <p className="text-xs text-red-600 font-medium flex items-center gap-1.5 pt-0.5">
+                      <AlertCircle className="h-3.5 w-3.5 text-red-600 shrink-0" strokeWidth={1.75} />
+                      <span>Mật khẩu xác nhận chưa khớp.</span>
+                    </p>
+                  )}
+                  {confirmPassword && password === confirmPassword && password.length >= 6 && (
+                    <p className="text-xs text-emerald-700 font-medium flex items-center gap-1.5 pt-0.5">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" strokeWidth={2} />
+                      <span>Mật khẩu xác nhận đã khớp.</span>
                     </p>
                   )}
                 </div>
 
                 {/* Next Step Button */}
-                <button
-                  type="submit"
-                  disabled={isLocked || isValidatingEmail}
-                  className={`lux-press w-full rounded-xl px-6 py-3.5 text-sm font-bold text-white shadow-[0_10px_24px_-8px_rgba(30,71,82,0.4)] transition-all ${
-                    isLocked
-                      ? 'bg-gray-400 cursor-not-allowed shadow-none'
-                      : 'bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] cursor-pointer'
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={isLocked || isValidatingEmail}
+                    className={`lux-press group w-full flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-sm font-bold text-white transition-all ${
+                      isLocked
+                        ? 'bg-gray-400 cursor-not-allowed'
+                        : 'bg-[#1E4752] hover:bg-[#163841] shadow-[0_12px_28px_-10px_rgba(30,71,82,0.45)] cursor-pointer'
+                    }`}
+                  >
+                    {isLocked ? (
+                      <>
+                        <Lock className="h-4 w-4" strokeWidth={1.75} />
+                        <span className="tabular-nums">
+                          Tạm khóa ({formatRemainingTime(remainingSeconds)})
+                        </span>
+                      </>
+                    ) : isValidatingEmail ? (
+                      <>
+                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-[#E8A700]" />
+                        <span>Đang xác minh hộp thư Gmail...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Tiếp tục hoàn thiện hồ sơ</span>
+                        <ArrowRight
+                          className="h-4 w-4 text-[#E8A700] transition-transform duration-200 group-hover:translate-x-1"
+                          strokeWidth={2}
+                        />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="lux-fade-up space-y-4">
+                {/* Interactive Drag-and-Drop Avatar Studio */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (!isLocked) setIsDragOver(true);
+                  }}
+                  onDragLeave={() => setIsDragOver(false)}
+                  onDrop={handleAvatarDrop}
+                  className={`flex items-center gap-4 rounded-2xl border border-dashed p-4 transition-colors ${
+                    isDragOver
+                      ? 'border-[#E8A700] bg-[#E8A700]/8'
+                      : 'border-[#1E4752]/22 bg-[#1E4752]/[0.02]'
                   }`}
                 >
-                  {isLocked ? (
-                    <span className="flex items-center justify-center gap-2">
-                      <Lock className="h-4 w-4" />
-                      <span>Đã bị khóa: Thử lại sau ({formatRemainingTime(remainingSeconds)})</span>
-                    </span>
-                  ) : isValidatingEmail ? (
-                    <span>Đang kiểm tra Gmail...</span>
-                  ) : (
-                    'Tiếp theo →'
-                  )}
-                </button>
-              </>
-            ) : (
-              <>
-                {/* Avatar upload */}
-                <div className="flex flex-col items-center gap-3">
-                  <div className="relative">
+                  <div className="relative shrink-0">
                     <button
                       type="button"
                       disabled={isLocked}
                       onClick={() => fileInputRef.current?.click()}
-                      className={`h-24 w-24 overflow-hidden rounded-full bg-[#1E4752]/8 flex items-center justify-center border-4 border-[#E8A700]/35 shadow-md transition ${
-                        isLocked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:scale-105'
+                      className={`group relative h-20 w-20 overflow-hidden rounded-full bg-white flex items-center justify-center ring-2 ring-[#E8A700]/50 shadow-sm transition ${
+                        isLocked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:ring-[#E8A700]'
                       }`}
                     >
                       {avatarPreview ? (
-                        <img src={avatarPreview} alt="Avatar" className="h-full w-full object-cover" />
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={avatarPreview} alt="Ảnh đại diện xem trước" className="h-full w-full object-cover" />
                       ) : (
-                        <User className="h-10 w-10 text-[#1E4752]" />
+                        <Camera className="h-7 w-7 text-[#1E4752]/65 group-hover:text-[#1E4752] transition-colors" strokeWidth={1.75} />
                       )}
                     </button>
                     {avatarPreview && !isLocked && (
                       <button
                         type="button"
+                        aria-label="Xóa ảnh đại diện đã chọn"
                         onClick={() => {
                           setAvatarFile(null);
                           setAvatarPreview(null);
                         }}
-                        className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-red-500 text-white text-xs flex items-center justify-center shadow hover:bg-red-600 transition"
+                        className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-xs hover:bg-red-700 transition cursor-pointer"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" strokeWidth={2} />
                       </button>
                     )}
                   </div>
+
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <p className="text-sm font-semibold text-[#1E4752]">
+                      Ảnh đại diện cá nhân <span className="text-xs font-normal text-[#1E4752]/65">(Tùy chọn)</span>
+                    </p>
+                    <p className="text-xs text-[#1E4752]/70 leading-relaxed">
+                      Kéo thả ảnh vào đây hoặc{' '}
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="font-bold text-[#1E4752] underline decoration-[#E8A700] decoration-2 underline-offset-2 hover:text-[#B88200] cursor-pointer"
+                      >
+                        chọn tệp từ máy
+                      </button>
+                      . Hỗ trợ JPG, PNG, WEBP tối đa 5MB.
+                    </p>
+                  </div>
+
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -552,32 +947,42 @@ export default function RegisterPage() {
                     className="hidden"
                     onChange={handleAvatarChange}
                   />
-                  <span className="text-xs text-[#1E4752]/70">
-                    Ảnh đại diện avatar (tuỳ chọn, tối đa 5MB)
-                  </span>
                 </div>
 
                 {/* Phone */}
-                <div>
-                  <label className={labelClass}>Số điện thoại</label>
+                <div className="space-y-1.5">
+                  <label htmlFor="register-phone" className={labelClass}>
+                    Số điện thoại liên hệ <span className="text-xs font-normal text-[#1E4752]/65">(Hỗ trợ check-in nhanh)</span>
+                  </label>
                   <div className="relative">
-                    <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/50 pointer-events-none" />
+                    <Phone
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/60 pointer-events-none"
+                      strokeWidth={1.75}
+                    />
                     <input
+                      id="register-phone"
+                      name="phone"
                       type="tel"
+                      autoComplete="tel"
                       disabled={isLocked}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="0901234567"
-                      className={`${inputClass} pl-10`}
+                      className={`${inputClass} pl-10 tabular-nums`}
                     />
                   </div>
                 </div>
 
                 {/* Address */}
-                <div>
-                  <label className={labelClass} htmlFor="register-address">Địa chỉ</label>
+                <div className="space-y-1.5">
+                  <label className={labelClass} htmlFor="register-address">
+                    Địa chỉ liên hệ
+                  </label>
                   <div className="relative">
-                    <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/50" />
+                    <MapPin
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#1E4752]/60 pointer-events-none"
+                      strokeWidth={1.75}
+                    />
                     <input
                       id="register-address"
                       name="address"
@@ -585,7 +990,7 @@ export default function RegisterPage() {
                       disabled={isLocked}
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
-                      placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố"
+                      placeholder="Số nhà, tên đường, quận/huyện, tỉnh/thành phố"
                       className={`${inputClass} pl-10`}
                       spellCheck={false}
                       autoComplete="street-address"
@@ -595,9 +1000,9 @@ export default function RegisterPage() {
                   </div>
                 </div>
 
-                {/* Date of birth & Gender */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
+                {/* Date of birth & Tactile Gender Pills */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
                     <label className={labelClass}>Ngày sinh</label>
                     <DatePicker
                       disabled={isLocked}
@@ -607,72 +1012,84 @@ export default function RegisterPage() {
                       placeholder="dd/mm/yyyy"
                     />
                   </div>
-                  <div>
-                    <label className={labelClass}>Giới tính</label>
-                    <select
-                      disabled={isLocked}
-                      value={gender}
-                      onChange={(e) => setGender(e.target.value as any)}
-                      className={inputClass}
-                    >
-                      <option value="">Chọn giới tính</option>
-                      {genderOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+
+                  <div className="space-y-1.5">
+                    <span className={labelClass}>Giới tính</span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {genderOptions.map((o) => {
+                        const selected = gender === o.value;
+                        return (
+                          <button
+                            key={o.value}
+                            type="button"
+                            disabled={isLocked}
+                            onClick={() => setGender(selected ? '' : o.value)}
+                            className={`lux-press rounded-xl border py-3 text-xs font-bold transition-all cursor-pointer ${
+                              selected
+                                ? 'border-[#1E4752] bg-[#1E4752] text-white shadow-xs'
+                                : 'border-[#1E4752]/20 bg-white text-[#1E4752]/80 hover:border-[#1E4752]/45 hover:text-[#1E4752]'
+                            }`}
+                          >
+                            {o.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
-                {/* Actions */}
-                <div className="flex gap-3 pt-2">
+                {/* Step 2 Actions */}
+                <div className="flex items-center gap-3 pt-3">
                   <button
                     type="button"
                     disabled={isLocked || isLoading}
                     onClick={() => setStep(1)}
-                    className="flex-1 rounded-xl border border-[#1E4752]/20 py-3.5 text-sm font-semibold text-[#1E4752] transition hover:bg-[#1E4752]/5 disabled:opacity-50"
+                    className="lux-press inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#1E4752]/22 px-5 py-3.5 text-sm font-semibold text-[#1E4752] transition hover:bg-[#1E4752]/5 disabled:opacity-50 cursor-pointer"
                   >
-                    ← Quay lại
+                    <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+                    <span>Quay lại</span>
                   </button>
 
                   <button
                     type="submit"
                     disabled={isLocked || isLoading}
-                    className={`lux-press flex-2 w-full rounded-xl px-6 py-3.5 text-sm font-bold text-white shadow-[0_10px_24px_-8px_rgba(30,71,82,0.4)] transition-all ${
+                    className={`lux-press flex-1 flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-sm font-bold text-white transition-all ${
                       isLocked
-                        ? 'bg-gray-400 cursor-not-allowed shadow-none'
-                        : 'bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] cursor-pointer'
+                        ? 'bg-gray-400 cursor-not-allowed'
+                        : 'bg-[#1E4752] hover:bg-[#163841] shadow-[0_12px_28px_-10px_rgba(30,71,82,0.45)] cursor-pointer'
                     }`}
                   >
                     {isLocked ? (
-                      <span className="flex items-center justify-center gap-2">
-                        <Lock className="h-4 w-4 text-white" />
-                        <span>Đã bị khóa ({formatRemainingTime(remainingSeconds)})</span>
-                      </span>
+                      <>
+                        <Lock className="h-4 w-4 text-white" strokeWidth={1.75} />
+                        <span className="tabular-nums">
+                          Tạm khóa ({formatRemainingTime(remainingSeconds)})
+                        </span>
+                      </>
                     ) : isLoading ? (
-                      <span className="flex items-center justify-center gap-2">
-                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                        <span>Đang đăng ký & gửi mail...</span>
-                      </span>
+                      <>
+                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-[#E8A700]" />
+                        <span>Đang khởi tạo & gửi thư xác thực...</span>
+                      </>
                     ) : (
-                      'Hoàn tất đăng ký'
+                      <>
+                        <span>Hoàn tất & Nhận thư xác thực</span>
+                        <ArrowRight className="h-4 w-4 text-[#E8A700]" strokeWidth={2} />
+                      </>
                     )}
                   </button>
                 </div>
-              </>
+              </div>
             )}
           </form>
-
-          {/* Login link */}
-          <p className="mt-6 text-center text-sm text-[#1E4752]/75">
-            Đã có tài khoản?{' '}
-            <Link href="/customer-login" className="font-bold text-[#1E4752] hover:text-[#E8A700] transition-colors">
-              Đăng nhập ngay
-            </Link>
-          </p>
         </div>
-      </div>
+
+        {/* Bottom Support Note */}
+        <footer className="text-xs text-[#1E4752]/60 flex items-center justify-between gap-4 pt-4">
+          <span>© 2026 Traveleke Hospitality</span>
+          <span>Bảo mật chuẩn Opaque Token & DNS MX</span>
+        </footer>
+      </main>
     </div>
   );
 }

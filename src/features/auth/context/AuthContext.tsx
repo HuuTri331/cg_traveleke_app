@@ -1,10 +1,18 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { authApi } from '@/services/api/auth.api';
-import { setInMemoryAccessToken } from '@/services/api/client';
-import { disconnectSocket } from '@/lib/socket';
+import {
+  getInMemoryAccessToken,
+  purgeLegacyBrowserAuthStorage,
+  resolvePortalContext,
+  setInMemoryAccessToken,
+  silentRefreshSession,
+  STAFF_PORTAL_PREFIXES,
+  subscribeAccessTokenChange,
+} from '@/services/api/client';
+import { disconnectSocket, updateSocketAuthToken } from '@/lib/socket';
 import { LoginDto, UserProfile } from '@/types/auth';
 
 interface AuthContextType {
@@ -21,136 +29,96 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const STAFF_PROTECTED_ROUTES = [
-  '/dashboard',
-  '/hotels',
-  '/rooms',
-  '/room-types',
-  '/bookings',
-  '/staff',
-  '/customers',
-  '/hotel-staff',
-  '/services',
-  '/staff-skills',
-  '/shifts',
-  '/approvals',
-  '/profile',
-];
+const STAFF_PROTECTED_ROUTES = STAFF_PORTAL_PREFIXES.filter((p) => p !== '/login');
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('traveleke_token');
-    }
-    return null;
-  });
-
-  const [user, setUser] = useState<UserProfile | null>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const storedUser = localStorage.getItem('traveleke_user');
-        return storedUser ? JSON.parse(storedUser) : null;
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  });
-
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
-      const storedToken = localStorage.getItem('traveleke_token');
-      const storedUser = localStorage.getItem('traveleke_user');
-      // Nếu không có token hoặc đã có user cache sẵn, không cần block UI
-      if (!storedToken || storedUser) {
-        return false;
-      }
-      return true;
+      return resolvePortalContext(window.location.pathname) === 'staff';
     }
     return false;
   });
 
+  const hasHydratedStaffRef = useRef(false);
   const router = useRouter();
   const pathname = usePathname();
 
-  // Khởi tạo trạng thái xác thực khi mở web (khôi phục session tức thì, xác thực ngầm)
-  const initAuth = useCallback(async () => {
+  // Đồng bộ tự động khi Axios Interceptor xoay vòng Access Token mới trong RAM
+  useEffect(() => {
+    return subscribeAccessTokenChange((ctx, newToken, newUser) => {
+      if (ctx !== 'staff') return;
+      setToken(newToken);
+      if (!newToken) {
+        setUser(null);
+      } else if (newUser) {
+        setUser(newUser);
+      }
+      updateSocketAuthToken(newToken);
+    });
+  }, []);
+
+  // Khôi phục phiên Nhân viên/Admin từ HttpOnly Refresh Cookie vào RAM (không dùng localStorage)
+  const initStaffAuth = useCallback(async () => {
+    if (typeof window === 'undefined') return;
+    purgeLegacyBrowserAuthStorage();
+    setIsLoading(true);
     try {
-      const storedToken = typeof window !== 'undefined' ? localStorage.getItem('traveleke_token') : null;
-      const storedUser = typeof window !== 'undefined' ? localStorage.getItem('traveleke_user') : null;
-
-      if (!storedToken) {
-        setInMemoryAccessToken('staff', null);
-        setIsLoading(false);
-        return;
-      }
-
-      setInMemoryAccessToken('staff', storedToken);
-      setToken(storedToken);
-      if (storedUser) {
+      const ramToken = getInMemoryAccessToken('staff');
+      if (ramToken) {
         try {
-          const parsedUser = JSON.parse(storedUser);
-          setUser(parsedUser);
-          setIsLoading(false);
+          const profile = await authApi.getMe();
+          if (profile.role !== 'CUSTOMER') {
+            setToken(ramToken);
+            setUser(profile);
+            hasHydratedStaffRef.current = true;
+            return;
+          }
         } catch {
-          // ignore
+          // Tiếp tục silent refresh bên dưới
         }
       }
 
-      // Fetch fresh profile từ server ở chế độ nền kèm timeout an toàn 1.5s tránh loading kéo dài
-      try {
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Auth request timeout')), 1500),
-        );
-        const profile = await Promise.race([authApi.getMe(), timeoutPromise]);
-        if (profile.role === 'CUSTOMER') {
-          localStorage.removeItem('traveleke_token');
-          localStorage.removeItem('traveleke_user');
-          setToken(null);
-          setUser(null);
-          setIsLoading(false);
-          return;
-        }
-        setUser(profile);
-        localStorage.setItem('traveleke_user', JSON.stringify(profile));
-      } catch {
-        // Token hết hạn hoặc server timeout: xoá session cũ
-        localStorage.removeItem('traveleke_token');
-        localStorage.removeItem('traveleke_user');
+      const refreshed = await silentRefreshSession('staff');
+      if (refreshed && refreshed.user.role !== 'CUSTOMER') {
+        setToken(refreshed.accessToken);
+        setUser(refreshed.user);
+      } else {
+        setInMemoryAccessToken('staff', null, null);
         setToken(null);
         setUser(null);
       }
     } finally {
+      hasHydratedStaffRef.current = true;
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    initAuth();
-  }, [initAuth]);
+    const isStaffPortal = resolvePortalContext(pathname) === 'staff';
+    if (isStaffPortal && !hasHydratedStaffRef.current) {
+      void initStaffAuth();
+    }
+  }, [pathname, initStaffAuth]);
 
-  // Kiểm tra route bảo vệ: chỉ chặn các route của Admin/Nhân viên
+  // Kiểm tra bảo vệ các route Quản trị & chặn nhân viên đã đăng nhập quay lại /login
   useEffect(() => {
-    if (!isLoading) {
-      const isStaffProtected = STAFF_PROTECTED_ROUTES.some(
-        (r) => pathname === r || pathname.startsWith(r + '/'),
-      );
-      const isLoginPage = pathname === '/login';
-      const hasToken = !!token;
+    const isStaffPortal = resolvePortalContext(pathname) === 'staff';
+    if (!isStaffPortal) return;
+    if (!hasHydratedStaffRef.current || isLoading) return;
 
-      if (isStaffProtected) {
-        const customerToken = typeof window !== 'undefined' ? localStorage.getItem('traveleke_customer_token') : null;
-        const isCustomer = user?.role === 'CUSTOMER' || !!customerToken;
+    const isStaffProtected = STAFF_PROTECTED_ROUTES.some(
+      (r) => pathname === r || pathname?.startsWith(`${r}/`),
+    );
+    const isLoginPage = pathname === '/login';
+    const hasStaffAuth = Boolean(token) && Boolean(user) && user?.role !== 'CUSTOMER';
 
-        // Nếu là khách hàng hoặc chưa có token nhân viên, cấm truy cập
-        if (!hasToken || user?.role === 'CUSTOMER') {
-          // Khách hàng đã đăng nhập cố tình vô trang admin -> đá về trang chủ khách hàng (/home)
-          // Chưa đăng nhập gì cả cố tình vào -> đá về trang đăng nhập admin (/login)
-          router.replace(isCustomer ? '/home' : '/login');
-        }
-      } else if (hasToken && isLoginPage) {
-        router.replace('/dashboard');
-      }
+    if (isStaffProtected && !hasStaffAuth) {
+      const hasCustomerRamToken = Boolean(getInMemoryAccessToken('customer'));
+      router.replace(hasCustomerRamToken ? '/home' : '/login');
+    } else if (isLoginPage && hasStaffAuth) {
+      router.replace('/dashboard');
     }
   }, [isLoading, token, user, pathname, router]);
 
@@ -166,13 +134,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           );
         }
 
-        setInMemoryAccessToken('staff', data.access_token);
-        localStorage.setItem('traveleke_token', data.access_token);
-        localStorage.removeItem('traveleke_refresh_token');
-        localStorage.setItem('traveleke_user', JSON.stringify(data.user));
+        hasHydratedStaffRef.current = true;
+        setInMemoryAccessToken('staff', data.access_token, data.user);
         setToken(data.access_token);
         setUser(data.user);
-        router.push('/dashboard');
+        router.replace('/dashboard');
       } finally {
         setIsLoading(false);
       }
@@ -185,30 +151,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await authApi.logout();
     } finally {
-      setInMemoryAccessToken('staff', null);
+      setInMemoryAccessToken('staff', null, null);
       disconnectSocket();
-      localStorage.removeItem('traveleke_token');
-      localStorage.removeItem('traveleke_refresh_token');
-      localStorage.removeItem('traveleke_user');
       setToken(null);
       setUser(null);
       setIsLoading(false);
-      router.push('/login');
+      router.replace('/login');
     }
   }, [router]);
-
 
   const refreshProfile = useCallback(async () => {
     try {
       const profile = await authApi.getMe();
       setUser(profile);
-      localStorage.setItem('traveleke_user', JSON.stringify(profile));
     } catch {
       // Ignored
     }
   }, []);
 
-  const isAuthenticated = !!token && !!user;
+  const isAuthenticated = Boolean(token) && Boolean(user) && user?.role !== 'CUSTOMER';
   const isAdmin = user?.role === 'ADMIN';
   const isEmployee = user?.role === 'EMPLOYEE' || user?.role === 'ADMIN';
 

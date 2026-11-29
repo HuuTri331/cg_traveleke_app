@@ -7,6 +7,9 @@ export interface CreateBookingData {
   checkInAt: string;
   checkOutAt: string;
   totalGuests: number;
+  adultsCount?: number;
+  childrenCount?: number;
+  selectedServices?: Array<{ serviceId: string; quantity: number }>;
   roomCount: number;
   contactName: string;
   contactEmail: string;
@@ -16,6 +19,29 @@ export interface CreateBookingData {
   quoteId?: string;
   quoteVersion?: number;
   priceHash?: string;
+}
+
+export interface BookingPaymentGateStatus {
+  bookingId: string;
+  bookingCode: string;
+  hotelId?: string;
+  roomId?: string | null;
+  checkInAt?: string | null;
+  checkOutAt?: string | null;
+  totalGuests?: number;
+  roomCount?: number;
+  bookingStatus: string;
+  paymentStatus: string;
+  holdStatus: string | null;
+  holdExpiresAt: string | null;
+  paymentCutoffAt: string | null;
+  estimatedTotal: number;
+  latestAttemptNo: number;
+  vnpTransactionNo: string | null;
+  paidAt?: string | null;
+  isAlreadyPaid?: boolean;
+  canResumePayment?: boolean;
+  canRetryExpiredPayment?: boolean;
 }
 
 export interface BookingHistory {
@@ -86,6 +112,7 @@ export interface AdminBookingItem {
     | 'REJECTED'
     | 'CANCELLED'
     | 'PAYMENT_EXPIRED'
+    | 'PAYMENT_FAILED'
     | 'PAYMENT_REVIEW'
     | 'NO_SHOW'
     | 'CLOSED_NO_SHOW';
@@ -136,6 +163,31 @@ export interface BookingStatusLogItem {
   changedByName?: string;
 }
 
+export interface BookingDetailServiceSnapshot {
+  id: number | string;
+  serviceId: number | string;
+  serviceName: string;
+  serviceType?: string;
+  categoryName?: string | null;
+  unit?: string;
+  basePrice?: string | number;
+  isComplimentary?: boolean | number;
+  quotaIncluded?: number | null;
+  status?: string;
+  note?: string | null;
+}
+
+export interface BookingDetailServiceRequest {
+  id: number | string;
+  serviceId: number | string;
+  serviceName: string;
+  unitPrice: string | number;
+  quantity: number;
+  totalPrice: string | number;
+  status: string;
+  note?: string | null;
+}
+
 export interface AdminBookingDetail extends AdminBookingItem {
   roomId?: string;
   roomName?: string;
@@ -148,6 +200,9 @@ export interface AdminBookingDetail extends AdminBookingItem {
   customerPhone?: string;
   statusLogs?: BookingStatusLogItem[];
   paidAt?: string | null;
+  responsibleContact?: BookingHistory['responsibleContact'];
+  serviceSnapshots?: BookingDetailServiceSnapshot[];
+  serviceRequests?: BookingDetailServiceRequest[];
 }
 
 export interface QueryBookingParams {
@@ -254,7 +309,7 @@ export const bookingApi = {
   // ===============================
   // TRẠNG THÁI THANH TOÁN
   // ===============================
-  getPaymentStatus: async (bookingId: string) => {
+  getPaymentStatus: async (bookingId: string): Promise<BookingPaymentGateStatus> => {
     const response = await apiClient.get(`/payments/status/${bookingId}`);
     return response.data;
   },
@@ -297,7 +352,7 @@ export const bookingApi = {
   updateStatus: async (
     id: string,
     data: { status: string; note?: string }
-  ): Promise<{ success: boolean; message: string; data: any }> => {
+  ): Promise<{ success: boolean; message: string; data: unknown }> => {
     const response = await apiClient.patch(`/bookings/${id}/status`, data);
     return response.data;
   },
@@ -323,7 +378,20 @@ export const bookingApi = {
   // ===============================
   // DANH SÁCH NHÂN VIÊN KHẢ DỤNG ĐỂ PHÂN CÔNG
   // ===============================
-  getAvailableStaff: async (bookingId: string): Promise<any> => {
+  getAvailableStaff: async (bookingId: string): Promise<{
+    staff?: Array<{
+      id: string;
+      fullName: string;
+      email: string;
+      phone?: string | null;
+      staffRole?: string;
+      activeWorkload?: number;
+      isCurrentlyAssigned?: boolean;
+      [key: string]: unknown;
+    }>;
+    roomInfo?: Record<string, unknown> | null;
+    canReassign?: boolean;
+  }> => {
     const response = await apiClient.get(`/bookings/${bookingId}/available-staff`);
     return response.data;
   },
@@ -348,7 +416,7 @@ export const bookingApi = {
   reassignStaff: async (
     bookingId: string,
     data: { staffUserId: string; note?: string }
-  ): Promise<{ success: boolean; message: string; data?: any }> => {
+  ): Promise<{ success: boolean; message: string; data?: unknown }> => {
     const response = await apiClient.patch(`/bookings/${bookingId}/reassign`, data);
     return response.data;
   },
@@ -372,7 +440,7 @@ export const bookingApi = {
       note?: string;
       callReference?: string;
     }
-  ): Promise<{ message: string; data: any }> => {
+  ): Promise<{ message: string; data: unknown }> => {
     const response = await apiClient.post('/bookings/front-desk', data);
     return response.data;
   },

@@ -159,8 +159,17 @@ export const servicesApi = {
   getRoomServices: async (params?: {
     hotelId?: number;
     categoryId?: number;
+    includeInactive?: boolean;
   }): Promise<RoomService[]> => {
-    const res = await apiClient.get('/services/room-services', { params });
+    const queryParams: Record<string, string | number> = {};
+    if (params?.hotelId !== undefined) queryParams.hotelId = params.hotelId;
+    if (params?.categoryId !== undefined) queryParams.categoryId = params.categoryId;
+    if (params?.includeInactive !== undefined) {
+      queryParams.includeInactive = String(params.includeInactive);
+    }
+    const res = await apiClient.get('/services/room-services', {
+      params: Object.keys(queryParams).length > 0 ? queryParams : undefined,
+    });
     return res.data;
   },
 
@@ -179,7 +188,14 @@ export const servicesApi = {
     return res.data;
   },
 
-  deleteRoomService: async (id: number): Promise<{ message: string }> => {
+  deleteRoomService: async (
+    id: number,
+  ): Promise<{
+    lockedInsteadOfDeleted?: boolean;
+    hadHistoricalUsage?: boolean;
+    status?: 'INACTIVE';
+    message: string;
+  }> => {
     const res = await apiClient.delete(`/services/room-services/${id}`);
     return res.data;
   },

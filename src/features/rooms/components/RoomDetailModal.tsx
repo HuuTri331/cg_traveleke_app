@@ -45,31 +45,36 @@ export function RoomDetailModal({
   const [services, setServices] = useState<RoomAssignedService[]>([]);
 
   useEffect(() => {
-    if (isOpen && room) {
-      const fetchImages = async () => {
-        try {
-          const res = await roomsApi.getImages(room.id);
-          setImages(res);
-        } catch (err) {
-          console.error('Failed to load room gallery images:', err);
-        }
-      };
-      fetchImages();
+    if (!isOpen || !room) return;
+    let cancelled = false;
 
-      // Load assigned services
-      if (room.services && room.services.length > 0) {
-        setServices(room.services);
-      } else {
-        apiClient
-          .get(`/rooms/${room.id}/services`)
-          .then((res) => {
-            if (Array.isArray(res.data)) {
-              setServices(res.data);
-            }
-          })
-          .catch((err) => console.error('Failed to load room services in modal:', err));
+    const loadRoomDetails = async () => {
+      try {
+        const res = await roomsApi.getImages(room.id);
+        if (!cancelled) setImages(res);
+      } catch (err) {
+        console.error('Failed to load room gallery images:', err);
       }
-    }
+
+      if (room.services && room.services.length > 0) {
+        await Promise.resolve();
+        if (!cancelled) setServices(room.services);
+      } else {
+        try {
+          const res = await apiClient.get(`/rooms/${room.id}/services`);
+          if (!cancelled && Array.isArray(res.data)) {
+            setServices(res.data);
+          }
+        } catch (err) {
+          console.error('Failed to load room services in modal:', err);
+        }
+      }
+    };
+
+    loadRoomDetails();
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, room]);
 
   if (!room) return null;

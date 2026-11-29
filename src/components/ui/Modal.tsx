@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -10,6 +10,7 @@ export interface ModalProps {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
+  footer?: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl';
 }
 
@@ -19,8 +20,11 @@ export function Modal({
   title,
   subtitle,
   children,
+  footer,
   maxWidth = 'lg',
 }: ModalProps) {
+  const titleId = useId();
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -54,42 +58,51 @@ export function Modal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-y-auto">
-      {/* Backdrop */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in"
+        className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs transition-opacity"
         onClick={onClose}
+        aria-hidden="true"
       />
 
-      {/* Modal Dialog */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className={cn(
-          'relative w-full rounded-2xl bg-white dark:bg-gray-900 shadow-2xl border border-gray-200 dark:border-gray-800 z-10 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200',
-          maxWidthStyles[maxWidth]
+          'relative w-full rounded-xl bg-white dark:bg-slate-900 shadow-[0_24px_48px_-12px_rgba(15,23,42,0.28)] border border-slate-200 dark:border-slate-800 z-10 overflow-hidden flex flex-col max-h-[90dvh] lux-scale-in',
+          maxWidthStyles[maxWidth],
         )}
       >
-        {/* Header */}
-        <div className="flex items-start justify-between border-b border-gray-100 dark:border-gray-800 px-5 sm:px-6 py-4 bg-gray-50/50 dark:bg-gray-800/30">
-          <div>
-            <h3 className="text-base sm:text-lg font-bold text-gray-900 dark:text-white">
+        <div className="flex items-start justify-between border-b border-slate-200/80 dark:border-slate-800 px-5 sm:px-6 py-4 bg-slate-50/60 dark:bg-slate-900">
+          <div className="pr-4">
+            <h3
+              id={titleId}
+              className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100"
+            >
               {title}
             </h3>
             {subtitle && (
-              <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                {subtitle}
-              </p>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-300 transition-colors cursor-pointer"
+            aria-label="Đóng hộp thoại"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4.5 w-4.5" />
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-4 sm:p-6 overflow-y-auto custom-scrollbar flex-1">{children}</div>
+        <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex-1">{children}</div>
+
+        {footer && (
+          <div className="border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900 px-5 sm:px-6 py-3.5 flex items-center justify-end gap-2.5">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

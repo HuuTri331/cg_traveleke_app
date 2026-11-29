@@ -9,19 +9,69 @@ import {
   Clock,
   ArrowRight,
   RotateCcw,
-  Building2,
-  Calendar,
   CreditCard,
   AlertTriangle,
 } from 'lucide-react';
 import HeaderCommon from '@/components/common/HeaderCommon';
 import FooterCommon from '@/components/common/FooterCommon';
+import { useToast } from '@/components/ui/Toast';
 import { apiClient } from '@/services/api/client';
 import { bookingApi } from '@/services/api/booking.api';
+
+interface PaymentStatusPayload {
+  bookingId?: string;
+  bookingCode?: string;
+  bookingStatus?: string;
+  paymentStatus?: string;
+  holdStatus?: string;
+  estimatedTotal?: string | number;
+  payment?: {
+    status?: string;
+    vnpTransactionNo?: string;
+  };
+  hold?: {
+    status?: string;
+  };
+}
+
+function extractApiError(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybe = err as {
+      response?: { data?: { message?: string | string[] } };
+      message?: string;
+    };
+    const msg = maybe.response?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (typeof maybe.message === 'string' && maybe.message.trim()) return maybe.message;
+  }
+  return fallback;
+}
+
+function PaymentVerificationSkeleton() {
+  return (
+    <div className="bg-white rounded-2xl p-8 sm:p-10 shadow-2xs border border-[#1E4752]/15 space-y-6">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <div className="w-16 h-16 rounded-2xl lux-shimmer" />
+        <div className="h-5 w-48 rounded-md lux-shimmer" />
+        <div className="h-4 w-72 max-w-full rounded-md lux-shimmer" />
+      </div>
+      <div className="rounded-xl border border-[#1E4752]/10 p-5 space-y-3">
+        <div className="h-4 w-full rounded lux-shimmer" />
+        <div className="h-4 w-5/6 rounded lux-shimmer" />
+        <div className="h-4 w-2/3 rounded lux-shimmer" />
+      </div>
+      <p className="text-xs font-medium text-[#1E4752]/70 text-center">
+        Hệ thống đang đối soát trạng thái giao dịch với cổng thanh toán VNPay...
+      </p>
+    </div>
+  );
+}
 
 function PaymentResultContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const toast = useToast();
 
   const txnRef = searchParams.get('vnp_TxnRef');
   const vnpResponseCode = searchParams.get('vnp_ResponseCode');
@@ -31,30 +81,42 @@ function PaymentResultContent() {
   const [paymentStatus, setPaymentStatus] = useState<
     'CHECKING' | 'PAID' | 'PENDING' | 'FAILED' | 'EXPIRED'
   >('CHECKING');
-  const [bookingDetails, setBookingDetails] = useState<{
-    bookingId?: string;
-    bookingCode?: string;
-    bookingStatus?: string;
-    estimatedTotal?: string | number;
-    payment?: any;
-  } | null>(null);
+  const [bookingDetails, setBookingDetails] = useState<PaymentStatusPayload | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [isRetrying, setIsRetrying] = useState(false);
 
   useEffect(() => {
+    let isMounted = true;
+
     if (!txnRef) {
-      setPaymentStatus('FAILED');
-      setErrorMessage('Không tìm thấy thông tin mã giao dịch VNPay.');
-      return;
+      Promise.resolve().then(() => {
+        if (!isMounted) return;
+        setPaymentStatus('FAILED');
+        setErrorMessage('Không tìm thấy thông tin mã giao dịch VNPay.');
+      });
+      return () => {
+        isMounted = false;
+      };
     }
 
-    let isMounted = true;
     let attempts = 0;
     const maxAttempts = 6;
+    const signedQueryObj = Object.fromEntries(searchParams.entries());
+    const hasSignedCallback = Boolean(signedQueryObj.vnp_SecureHash);
+    let ipnSyncedOnce = false;
+    let redirectTimer: ReturnType<typeof setTimeout> | null = null;
 
     const verifyStatus = async () => {
       try {
-        const response = await apiClient.get(`/payments/status-by-ref/${txnRef}`);
+        // Đồng bộ chữ ký HMAC-SHA512 trực tiếp lên cổng đối soát IPN trước khi đọc trạng thái (đảm bảo cả PAID và PAYMENT_FAILED cập nhật tức thì trên localhost & production)
+        if (hasSignedCallback && !ipnSyncedOnce) {
+          ipnSyncedOnce = true;
+          await apiClient
+            .get('/payments/vnpay/ipn', { params: signedQueryObj })
+            .catch(() => null);
+        }
+
+        const response = await apiClient.get<PaymentStatusPayload>(`/payments/status-by-ref/${txnRef}`);
         const data = response.data;
         if (!isMounted) return;
 
@@ -62,49 +124,56 @@ function PaymentResultContent() {
         const pStatus = data.paymentStatus || data.payment?.status;
         const hStatus = data.holdStatus || data.hold?.status;
 
-        // Vấn đề 14 (Section 12 & 26): Chỉ báo thành công khi server xác nhận cả PAID và giữ chỗ COMMITTED
         if (pStatus === 'PAID' && (!hStatus || hStatus === 'COMMITTED')) {
           setPaymentStatus('PAID');
+          if (typeof window !== 'undefined') {
+            sessionStorage.removeItem('traveleke_pending_order');
+            sessionStorage.removeItem('traveleke_order_cutoff');
+            sessionStorage.removeItem('traveleke_checkout_idempotency_key');
+            sessionStorage.removeItem('traveleke_checkout_idempotency_context');
+          }
+          // Sau khi xác nhận thanh toán thành công, tự động đưa khách về trang danh sách đơn hàng (dùng replace để không quay lại trang thanh toán)
+          redirectTimer = setTimeout(() => {
+            if (isMounted) {
+              router.replace('/booking-history');
+            }
+          }, 1800);
         } else if (pStatus === 'PAID_REQUIRES_REVIEW' || (pStatus === 'PAID' && hStatus && hStatus !== 'COMMITTED')) {
           setPaymentStatus('PENDING');
           setErrorMessage(
-            'Giao dịch thanh toán đang trong quá trình đối soát tồn phòng (Reconciliation). Bộ phận lễ tân sẽ thông báo kết quả ngay khi hoàn tất.',
+            'Giao dịch thanh toán đang trong quá trình đối soát tồn phòng. Bộ phận lễ tân sẽ thông báo kết quả ngay khi hoàn tất.',
           );
-        } else if (pStatus === 'FAILED') {
+        } else if (pStatus === 'FAILED' || data.bookingStatus === 'PAYMENT_FAILED') {
           setPaymentStatus('FAILED');
-          setErrorMessage('Giao dịch thanh toán không thành công hoặc đã bị hủy.');
-        } else if (pStatus === 'EXPIRED') {
+          setErrorMessage('Giao dịch thanh toán không thành công hoặc đã bị hủy. Bạn có thể thực hiện thanh toán lại cho đơn hàng này.');
+        } else if (pStatus === 'EXPIRED' || data.bookingStatus === 'PAYMENT_EXPIRED') {
           setPaymentStatus('EXPIRED');
-          setErrorMessage('Phiên giao dịch thanh toán đã quá thời hạn.');
+          setErrorMessage('Phiên giao dịch thanh toán 20 phút đã quá thời hạn. Bạn có thể bấm Thanh toán lại bên dưới.');
+        } else if (attempts < maxAttempts) {
+          attempts++;
+          setTimeout(verifyStatus, 2500);
         } else {
-          // Vẫn đang PENDING: tiếp tục poll ngắn chờ IPN xử lý
-          if (attempts < maxAttempts) {
-            attempts++;
-            setTimeout(verifyStatus, 2500);
-          } else {
-            // Section 7: Tuyệt đối không tự suy diễn PAID từ vnp_ResponseCode!
-            setPaymentStatus('PENDING');
-          }
+          setPaymentStatus('PENDING');
         }
-      } catch (err: any) {
+      } catch {
         if (!isMounted) return;
         if (attempts < maxAttempts) {
           attempts++;
           setTimeout(verifyStatus, 2500);
         } else {
-          // Lỗi backend hoặc timeout -> Chưa thể xác nhận
           setPaymentStatus('PENDING');
           setErrorMessage('Chưa thể nhận diện trạng thái cuối cùng. Vui lòng kiểm tra tại Lịch sử đặt phòng.');
         }
       }
     };
 
-    verifyStatus();
+    void verifyStatus();
 
     return () => {
       isMounted = false;
+      if (redirectTimer) clearTimeout(redirectTimer);
     };
-  }, [txnRef, vnpResponseCode]);
+  }, [txnRef, vnpResponseCode, searchParams, router]);
 
   const handleRetryPayment = async () => {
     if (!bookingDetails?.bookingId) {
@@ -114,17 +183,20 @@ function PaymentResultContent() {
 
     setIsRetrying(true);
     try {
-      const res = await bookingApi.retryPayment(bookingDetails.bookingId);
+      const res = (await bookingApi.retryPayment(bookingDetails.bookingId)) as {
+        paymentUrl?: string;
+        data?: { paymentUrl?: string };
+      };
       const newPaymentUrl = res.paymentUrl || res.data?.paymentUrl;
       if (newPaymentUrl) {
         window.location.assign(newPaymentUrl);
       } else {
         router.push('/booking-history');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setIsRetrying(false);
-      const msg = err.response?.data?.message || err.message;
-      alert(msg || 'Không thể tạo phiên thanh toán mới.');
+      const msg = extractApiError(err, 'Không thể tạo phiên thanh toán mới.');
+      toast.error('Không thể mở lại thanh toán', msg);
       router.push('/booking-history');
     }
   };
@@ -136,39 +208,30 @@ function PaymentResultContent() {
     : '0';
 
   return (
-    <div className="luxury-site min-h-screen bg-white flex flex-col font-sans antialiased text-[#1E4752]">
+    <div className="luxury-site min-h-dvh bg-white flex flex-col font-sans antialiased text-[#1E4752]">
       <HeaderCommon />
 
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-12 flex flex-col justify-center lux-fade-up">
-        {paymentStatus === 'CHECKING' && (
-          <div className="bg-white rounded-3xl p-10 shadow-xs border border-[#1E4752]/15 text-center flex flex-col items-center gap-4">
-            <div className="w-14 h-14 border-4 border-[#E8A700] border-t-transparent rounded-full animate-spin" />
-            <h2 className="font-display text-xl font-bold text-[#1E4752]">Đang xác thực kết quả thanh toán...</h2>
-            <p className="text-sm text-[#1E4752]/75 max-w-md">
-              Hệ thống đang đối soát trạng thái giao dịch với cổng VNPay. Quá trình này có thể mất vài giây.
-            </p>
-          </div>
-        )}
+      <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-12 flex flex-col justify-center">
+        {paymentStatus === 'CHECKING' && <PaymentVerificationSkeleton />}
 
         {paymentStatus === 'PAID' && (
-          <div className="bg-white rounded-3xl p-8 sm:p-10 shadow-xs border border-[#1E4752]/15 text-center flex flex-col items-center lux-scale-in">
-            <div className="w-20 h-20 bg-[#E8A700]/15 text-[#1E4752] rounded-full flex items-center justify-center mb-5 ring-8 ring-[#E8A700]/10">
-              <CheckCircle2 className="w-11 h-11 text-[#E8A700]" />
+          <div className="bg-white rounded-2xl p-8 sm:p-10 shadow-sm border border-[#1E4752]/15 text-center flex flex-col items-center">
+            <div className="w-16 h-16 bg-[#1E4752] text-[#E8A700] rounded-2xl flex items-center justify-center mb-4 shadow-xs">
+              <CheckCircle2 className="w-9 h-9" />
             </div>
 
-            <span className="px-3.5 py-1 bg-[#1E4752] text-[#E8A700] text-xs font-extrabold rounded-full uppercase tracking-wider mb-2">
+            <span className="px-3.5 py-1 bg-[#E8A700]/20 text-[#1E4752] text-xs font-bold rounded-full mb-2">
               Giao dịch thành công
             </span>
 
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1E4752] tracking-tight">
-              Thanh Toán Đặt Phòng Hoàn Tất!
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] tracking-tight">
+              Thanh toán đặt phòng hoàn tất
             </h1>
             <p className="text-sm text-[#1E4752]/75 mt-2 max-w-md">
-              Cảm ơn quý khách. Đơn đặt phòng của bạn đã được thanh toán thành công và chuyển tới khách sạn để xác nhận tiếp nhận.
+              Cảm ơn quý khách. Đơn đặt phòng của bạn đã được thanh toán thành công và chuyển tới khách sạn để phân công đón tiếp.
             </p>
 
-            {/* Thông tin biên lai thanh toán */}
-            <div className="w-full bg-[#1E4752]/4 rounded-2xl p-6 my-8 text-left border border-[#1E4752]/15 divide-y divide-[#1E4752]/10">
+            <div className="w-full bg-[#1E4752]/[0.03] rounded-xl p-5 my-7 text-left border border-[#1E4752]/12 divide-y divide-[#1E4752]/10">
               <div className="pb-3 flex justify-between items-center text-sm">
                 <span className="text-[#1E4752]/70">Mã đơn đặt phòng:</span>
                 <span className="font-bold text-[#1E4752] font-mono text-base tabular-nums">
@@ -186,27 +249,26 @@ function PaymentResultContent() {
               <div className="py-3 flex justify-between items-center text-sm">
                 <span className="text-[#1E4752]/70">Phương thức:</span>
                 <span className="font-semibold text-[#1E4752] flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-[#E8A700]" />
-                  Cổng VNPay Sandbox
+                  <CreditCard className="w-4 h-4 text-[#1E4752]" />
+                  Cổng thanh toán VNPay
                 </span>
               </div>
 
               <div className="pt-3 flex justify-between items-center text-sm">
                 <span className="text-[#1E4752] font-semibold">Tổng tiền thanh toán:</span>
                 <span className="font-extrabold text-[#1E4752] text-lg tabular-nums">
-                  {amountDisplay} <span className="text-[#E8A700]">₫</span>
+                  {amountDisplay} ₫
                 </span>
               </div>
             </div>
 
-            {/* Trạng thái nghiệp vụ */}
-            <div className="w-full mb-8 bg-[#E8A700]/12 border border-[#E8A700]/35 rounded-xl p-4 flex items-start gap-3 text-left">
+            <div className="w-full mb-7 bg-[#E8A700]/12 border border-[#E8A700]/35 rounded-xl p-4 flex items-start gap-3 text-left">
               <Clock className="w-5 h-5 text-[#1E4752] shrink-0 mt-0.5" />
               <div>
                 <p className="text-sm font-bold text-[#1E4752]">
-                  Trạng thái: Đã thanh toán - Đang chờ khách sạn xác nhận
+                  Đã thanh toán — Đang chờ khách sạn xác nhận nhận phòng
                 </p>
-                <p className="text-xs text-[#1E4752]/80 mt-0.5">
+                <p className="text-xs text-[#1E4752]/80 mt-0.5 leading-relaxed">
                   Lễ tân khách sạn sẽ kiểm tra thông tin và gửi thông báo xác nhận phòng qua Email và ứng dụng cho bạn.
                 </p>
               </div>
@@ -215,39 +277,39 @@ function PaymentResultContent() {
             <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
               <Link
                 href="/booking-history"
-                className="lux-press px-6 py-3.5 bg-[#E8A700] hover:bg-[#E8A700]/90 text-[#1E4752] font-extrabold rounded-xl transition flex items-center justify-center gap-2 shadow-xs"
+                className="px-6 py-3 bg-[#E8A700] hover:bg-[#d99b00] text-[#1E4752] text-sm font-bold rounded-xl active:scale-[0.985] transition flex items-center justify-center gap-2 shadow-2xs"
               >
-                Xem Lịch Sử Đặt Phòng
+                Xem lịch sử đặt phòng
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <Link
                 href="/"
-                className="lux-press px-6 py-3.5 bg-white hover:bg-[#1E4752]/5 border border-[#1E4752]/20 text-[#1E4752] font-bold rounded-xl transition flex items-center justify-center"
+                className="px-6 py-3 bg-white hover:bg-[#1E4752]/5 border border-[#1E4752]/20 text-[#1E4752] text-sm font-semibold rounded-xl transition flex items-center justify-center"
               >
-                Về Trang Chủ
+                Về trang chủ
               </Link>
             </div>
           </div>
         )}
 
         {(paymentStatus === 'FAILED' || paymentStatus === 'EXPIRED') && (
-          <div className="bg-white rounded-3xl p-8 sm:p-10 shadow-xs border border-[#1E4752]/20 text-center flex flex-col items-center lux-scale-in">
-            <div className="w-20 h-20 bg-[#1E4752]/8 text-[#1E4752] rounded-full flex items-center justify-center mb-5 ring-8 ring-[#1E4752]/5">
-              <XCircle className="w-11 h-11 text-[#1E4752]" />
+          <div className="bg-white rounded-2xl p-8 sm:p-10 shadow-sm border border-[#1E4752]/15 text-center flex flex-col items-center">
+            <div className="w-16 h-16 bg-[#1E4752]/[0.06] text-[#1E4752] rounded-2xl flex items-center justify-center mb-4">
+              <XCircle className="w-9 h-9 text-[#1E4752]" />
             </div>
 
-            <span className="px-3.5 py-1 bg-[#E8A700]/20 text-[#1E4752] text-xs font-extrabold rounded-full uppercase tracking-wider mb-2">
-              {paymentStatus === 'EXPIRED' ? 'Hết hạn thanh toán' : 'Giao dịch thất bại'}
+            <span className="px-3.5 py-1 bg-[#E8A700]/20 text-[#1E4752] text-xs font-bold rounded-full mb-2">
+              {paymentStatus === 'EXPIRED' ? 'Hết hạn thanh toán' : 'Giao dịch chưa hoàn tất'}
             </span>
 
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1E4752] tracking-tight">
-              {paymentStatus === 'EXPIRED' ? 'Phiên Thanh Toán Đã Hết Hạn' : 'Thanh Toán Không Thành Công'}
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] tracking-tight">
+              {paymentStatus === 'EXPIRED' ? 'Phiên thanh toán đã hết hạn' : 'Thanh toán không thành công'}
             </h1>
             <p className="text-sm text-[#1E4752]/75 mt-2 max-w-md">
-              {errorMessage || 'Rất tiếc, giao dịch chưa được xác nhận bởi cổng thanh toán VNPay hoặc bạn đã hủy giao dịch.'}
+              {errorMessage || 'Giao dịch chưa được xác nhận bởi cổng thanh toán VNPay hoặc bạn đã hủy giao dịch.'}
             </p>
 
-            <div className="w-full bg-[#1E4752]/4 rounded-2xl p-6 my-8 text-left border border-[#1E4752]/15 text-sm space-y-2">
+            <div className="w-full bg-[#1E4752]/[0.03] rounded-xl p-5 my-7 text-left border border-[#1E4752]/12 text-sm space-y-2">
               <div className="flex justify-between">
                 <span className="text-[#1E4752]/70">Mã tham chiếu:</span>
                 <span className="font-mono font-bold text-[#1E4752] tabular-nums">{txnRef || '---'}</span>
@@ -260,42 +322,43 @@ function PaymentResultContent() {
 
             <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
               <button
+                type="button"
                 onClick={handleRetryPayment}
                 disabled={isRetrying}
-                className="lux-press px-6 py-3.5 bg-[#E8A700] hover:bg-[#E8A700]/90 disabled:opacity-50 text-[#1E4752] font-extrabold rounded-xl transition flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+                className="px-6 py-3 bg-[#E8A700] hover:bg-[#d99b00] disabled:opacity-50 text-[#1E4752] text-sm font-bold rounded-xl active:scale-[0.985] transition flex items-center justify-center gap-2 shadow-2xs cursor-pointer"
               >
                 <RotateCcw className={`w-4 h-4 ${isRetrying ? 'animate-spin' : ''}`} />
-                {isRetrying ? 'Đang tạo phiên mới...' : 'Thanh Toán Lại'}
+                {isRetrying ? 'Đang tạo phiên mới...' : 'Thanh toán lại'}
               </button>
               <Link
                 href="/booking-history"
-                className="lux-press px-6 py-3.5 bg-white hover:bg-[#1E4752]/5 border border-[#1E4752]/20 text-[#1E4752] font-bold rounded-xl transition flex items-center justify-center"
+                className="px-6 py-3 bg-white hover:bg-[#1E4752]/5 border border-[#1E4752]/20 text-[#1E4752] text-sm font-semibold rounded-xl transition flex items-center justify-center"
               >
-                Về Lịch Sử Đặt Phòng
+                Về lịch sử đặt phòng
               </Link>
             </div>
           </div>
         )}
 
         {paymentStatus === 'PENDING' && (
-          <div className="bg-white rounded-3xl p-8 sm:p-10 shadow-xs border border-[#E8A700]/40 text-center flex flex-col items-center lux-scale-in">
-            <div className="w-20 h-20 bg-[#E8A700]/15 text-[#1E4752] rounded-full flex items-center justify-center mb-5 ring-8 ring-[#E8A700]/10">
-              <AlertTriangle className="w-11 h-11 text-[#E8A700]" />
+          <div className="bg-white rounded-2xl p-8 sm:p-10 shadow-sm border border-[#E8A700]/45 text-center flex flex-col items-center">
+            <div className="w-16 h-16 bg-[#E8A700]/20 text-[#1E4752] rounded-2xl flex items-center justify-center mb-4">
+              <AlertTriangle className="w-9 h-9 text-[#1E4752]" />
             </div>
 
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1E4752] tracking-tight">
-              Giao Dịch Đang Được Xử Lý
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] tracking-tight">
+              Giao dịch đang được đối soát
             </h1>
             <p className="text-sm text-[#1E4752]/75 mt-2 max-w-md">
-              Hệ thống đang chờ thông báo chính thức từ ngân hàng. Trạng thái sẽ được tự động đồng bộ trong ít phút.
+              {errorMessage || 'Hệ thống đang chờ thông báo chính thức từ ngân hàng. Trạng thái sẽ được đồng bộ tự động trong ít phút.'}
             </p>
 
-            <div className="flex gap-3 mt-8">
+            <div className="flex gap-3 mt-7">
               <Link
                 href="/booking-history"
-                className="lux-press px-6 py-3.5 bg-[#E8A700] hover:bg-[#E8A700]/90 text-[#1E4752] font-extrabold rounded-xl transition"
+                className="px-6 py-3 bg-[#E8A700] hover:bg-[#d99b00] text-[#1E4752] text-sm font-bold rounded-xl transition"
               >
-                Kiểm Tra Tại Lịch Sử Đặt Phòng
+                Kiểm tra tại lịch sử đặt phòng
               </Link>
             </div>
           </div>
@@ -311,8 +374,12 @@ export default function PaymentResultPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-white flex items-center justify-center">
-          <div className="w-10 h-10 border-4 border-[#E8A700] border-t-transparent rounded-full animate-spin" />
+        <div className="luxury-site min-h-dvh bg-white flex flex-col">
+          <HeaderCommon />
+          <div className="flex-1 max-w-2xl w-full mx-auto px-4 py-12 flex flex-col justify-center">
+            <PaymentVerificationSkeleton />
+          </div>
+          <FooterCommon />
         </div>
       }
     >

@@ -2,17 +2,14 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Brain,
   Plus,
   Edit2,
   Trash2,
   RefreshCw,
   Search,
-  X,
   Star,
   StarOff,
   CheckCircle2,
-  AlertTriangle,
   Users,
   Award,
   TrendingUp,
@@ -25,28 +22,30 @@ import {
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { usersApi } from '@/services/api/users.api';
 import { useToast } from '@/components/ui/Toast';
+import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
+import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
-import { staffSkillsApi, SkillCategory, StaffSkill, SkillStats } from '@/services/api/staff-skills.api';
+import {
+  staffSkillsApi,
+  SkillCategory,
+  StaffSkill,
+  SkillStats,
+} from '@/services/api/staff-skills.api';
 import { UserProfile } from '@/types/auth';
 
-// ============================================================
-// LEVEL CONFIGURATION
-// ============================================================
 const LEVEL_CONFIG = [
-  { level: 1, label: 'Cơ bản', color: 'text-gray-500', bg: 'bg-gray-100 dark:bg-gray-800', ring: 'ring-gray-300' },
-  { level: 2, label: 'Trung cấp', color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-500/10', ring: 'ring-blue-300' },
-  { level: 3, label: 'Thành thạo', color: 'text-emerald-600', bg: 'bg-emerald-50 dark:bg-emerald-500/10', ring: 'ring-emerald-300' },
-  { level: 4, label: 'Chuyên gia', color: 'text-violet-600', bg: 'bg-violet-50 dark:bg-violet-500/10', ring: 'ring-violet-300' },
-  { level: 5, label: 'Xuất sắc', color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-500/10', ring: 'ring-amber-300' },
+  { level: 1, label: 'Cơ bản', color: 'text-slate-600 dark:text-slate-300', bg: 'bg-slate-100 dark:bg-slate-800' },
+  { level: 2, label: 'Trung cấp', color: 'text-sky-700 dark:text-sky-300', bg: 'bg-sky-50 dark:bg-sky-500/15' },
+  { level: 3, label: 'Thành thạo', color: 'text-emerald-700 dark:text-emerald-300', bg: 'bg-emerald-50 dark:bg-emerald-500/15' },
+  { level: 4, label: 'Chuyên sâu', color: 'text-brand-700 dark:text-brand-300', bg: 'bg-brand-50 dark:bg-brand-500/15' },
+  { level: 5, label: 'Xuất sắc', color: 'text-amber-700 dark:text-amber-300', bg: 'bg-amber-50 dark:bg-amber-500/15' },
 ];
 
 function getLevelConfig(level: number) {
   return LEVEL_CONFIG[Math.min(Math.max(level, 1), 5) - 1];
 }
 
-// ============================================================
-// STAR RATING COMPONENT
-// ============================================================
 function StarRating({
   level,
   interactive = false,
@@ -84,7 +83,7 @@ function StarRating({
               )}
             />
           ) : (
-            <StarOff className="h-4 w-4 text-gray-300 dark:text-gray-600" />
+            <StarOff className="h-4 w-4 text-slate-300 dark:text-slate-600" />
           )}
         </button>
       ))}
@@ -92,9 +91,9 @@ function StarRating({
   );
 }
 
-// ============================================================
-// MODAL: Thêm / Sửa Kỹ Năng Nhân Viên
-// ============================================================
+const fieldCls =
+  'w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/25 disabled:opacity-50';
+
 function SkillModal({
   skill,
   userId,
@@ -120,7 +119,10 @@ function SkillModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.skillId) { error('Lỗi', 'Vui lòng chọn kỹ năng'); return; }
+    if (!form.skillId) {
+      error('Lỗi', 'Vui lòng chọn kỹ năng');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -144,114 +146,99 @@ function SkillModal({
   const levelCfg = getLevelConfig(form.level);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in">
-      <div className="w-full max-w-md bg-white dark:bg-gray-900 rounded-3xl p-6 sm:p-8 border border-gray-200 dark:border-gray-800 shadow-2xl animate-in zoom-in-95">
-        <div className="flex items-center justify-between pb-4 border-b border-gray-100 dark:border-gray-800 mb-5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500 text-white shadow-md shadow-amber-500/30">
-              <Award className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                {skill ? 'Cập nhật kỹ năng' : 'Thêm kỹ năng mới'}
-              </h3>
-              <p className="text-xs text-gray-500">Hồ sơ năng lực nhân viên</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
-            <X className="h-5 w-5" />
-          </button>
+    <Modal
+      isOpen
+      onClose={onClose}
+      title={skill ? 'Cập nhật kỹ năng nhân viên' : 'Thêm kỹ năng mới'}
+      subtitle="Hồ sơ năng lực & kinh nghiệm chuyên môn"
+      maxWidth="md"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Danh mục kỹ năng *
+          </label>
+          <select
+            value={form.skillId}
+            onChange={(e) => setForm({ ...form, skillId: Number(e.target.value) })}
+            disabled={!!skill}
+            className={fieldCls}
+          >
+            {categories.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {cat.name}
+              </option>
+            ))}
+          </select>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Danh mục kỹ năng <span className="text-rose-500">*</span>
-            </label>
-            <select
-              value={form.skillId}
-              onChange={(e) => setForm({ ...form, skillId: Number(e.target.value) })}
-              disabled={!!skill}
-              className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white focus:outline-none focus:border-amber-500 disabled:opacity-50"
-            >
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>{cat.name}</option>
-              ))}
-            </select>
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+            Mức độ thành thạo
+          </label>
+          <div className="flex items-center gap-3">
+            <StarRating level={form.level} interactive onChange={(l) => setForm({ ...form, level: l })} />
+            <span className={cn('tabular-nums text-xs font-semibold px-2.5 py-1 rounded-md', levelCfg.bg, levelCfg.color)}>
+              {form.level}/5 — {levelCfg.label}
+            </span>
           </div>
+        </div>
 
-          {/* Star Rating */}
+        <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-2">
-              Mức độ thành thạo
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Số năm kinh nghiệm
             </label>
-            <div className="flex items-center gap-3">
-              <StarRating level={form.level} interactive onChange={(l) => setForm({ ...form, level: l })} />
-              <span className={cn('text-xs font-bold px-2.5 py-1 rounded-lg', levelCfg.bg, levelCfg.color)}>
-                {form.level}/5 – {levelCfg.label}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                Số năm kinh nghiệm
-              </label>
-              <input
-                type="number"
-                min={0}
-                step={0.5}
-                value={form.yearsExp}
-                onChange={(e) => setForm({ ...form, yearsExp: e.target.value })}
-                placeholder="VD: 2.5"
-                className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-amber-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                Chứng chỉ
-              </label>
-              <input
-                type="text"
-                value={form.certificate}
-                onChange={(e) => setForm({ ...form, certificate: e.target.value })}
-                placeholder="Tên chứng chỉ..."
-                className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-amber-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Ghi chú
-            </label>
-            <textarea
-              value={form.note}
-              onChange={(e) => setForm({ ...form, note: e.target.value })}
-              rows={2}
-              placeholder="Ghi chú về kỹ năng này..."
-              className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-amber-500 resize-none"
+            <input
+              type="number"
+              min={0}
+              step={0.5}
+              value={form.yearsExp}
+              onChange={(e) => setForm({ ...form, yearsExp: e.target.value })}
+              placeholder="VD: 2.5"
+              className={`tabular-nums ${fieldCls}`}
             />
           </div>
-
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100 dark:border-gray-800">
-            <button type="button" onClick={onClose} className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300 text-xs font-bold hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors cursor-pointer">
-              Hủy bỏ
-            </button>
-            <button type="submit" disabled={submitting} className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl shadow-md transition-all disabled:opacity-50 cursor-pointer">
-              {submitting ? 'Đang lưu...' : skill ? 'Cập nhật' : 'Thêm Kỹ Năng'}
-            </button>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Chứng chỉ
+            </label>
+            <input
+              type="text"
+              value={form.certificate}
+              onChange={(e) => setForm({ ...form, certificate: e.target.value })}
+              placeholder="Tên chứng chỉ..."
+              className={fieldCls}
+            />
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Ghi chú
+          </label>
+          <textarea
+            value={form.note}
+            onChange={(e) => setForm({ ...form, note: e.target.value })}
+            rows={2}
+            placeholder="Ghi chú về kỹ năng này..."
+            className={`${fieldCls} resize-none`}
+          />
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Hủy
+          </Button>
+          <Button type="submit" isLoading={submitting}>
+            {skill ? 'Cập nhật' : 'Thêm kỹ năng'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
-// ============================================================
-// STAFF SKILL CARD
-// ============================================================
 function StaffSkillCard({
   staff,
   skills,
@@ -278,53 +265,65 @@ function StaffSkillCard({
   const avgLevel = skills.length > 0 ? skills.reduce((s, sk) => s + sk.level, 0) / skills.length : 0;
 
   return (
-    <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden shadow-xs hover:shadow-md transition-shadow">
-      {/* Card Header */}
+    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
       <div className="flex items-center justify-between p-4 gap-3">
-        <div className="flex items-center gap-3">
-          <div className={cn(
-            'h-10 w-10 rounded-xl flex items-center justify-center text-white font-bold text-sm shrink-0',
-            staff.role === 'ADMIN'
-              ? 'bg-gradient-to-tr from-amber-600 to-amber-400'
-              : 'bg-gradient-to-tr from-brand-600 to-indigo-500',
-          )}>
-            {staff.fullName?.slice(0, 2).toUpperCase() ?? 'NV'}
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={cn(
+              'h-9.5 w-9.5 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 uppercase',
+              staff.role === 'ADMIN'
+                ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                : 'bg-brand-600 text-[#E8A700]',
+            )}
+          >
+            {staff.fullName?.slice(0, 2) ?? 'NV'}
           </div>
           <div className="min-w-0">
-            <div className="font-bold text-sm text-gray-900 dark:text-white truncate">{staff.fullName}</div>
-            <div className="text-xs-plus text-gray-400 truncate">{staff.email}</div>
+            <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
+              {staff.fullName}
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{staff.email}</div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          {/* Avg level badge */}
+        <div className="tabular-nums flex items-center gap-3 shrink-0">
           {skills.length > 0 && (
             <div className="text-center hidden sm:block">
-              <div className="text-xs font-black text-gray-900 dark:text-white">{avgLevel.toFixed(1)}</div>
-              <div className="text-2xs text-gray-400">avg level</div>
+              <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                {avgLevel.toFixed(1)}
+              </div>
+              <div className="text-[11px] text-slate-400">trung bình</div>
             </div>
           )}
           <div className="text-center">
-            <div className="text-xs font-black text-gray-900 dark:text-white">{skills.length}</div>
-            <div className="text-2xs text-gray-400">kỹ năng</div>
+            <div className="text-xs font-bold text-slate-900 dark:text-slate-100">{skills.length}</div>
+            <div className="text-[11px] text-slate-400">kỹ năng</div>
           </div>
           <button
+            type="button"
             onClick={() => setExpanded(!expanded)}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+            aria-label="Mở rộng danh sách kỹ năng"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
           >
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
         </div>
       </div>
 
-      {/* Skill chips preview */}
       {!expanded && skills.length > 0 && (
-        <div className="px-4 pb-3 flex flex-wrap gap-1.5">
+        <div className="px-4 pb-3.5 flex flex-wrap gap-1.5">
           {skills.slice(0, 4).map((sk) => {
             const cfg = getLevelConfig(sk.level);
             const cat = skillCategories.find((c) => c.id === sk.skillId);
             return (
-              <span key={sk.id} className={cn('text-2xs font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1', cfg.bg, cfg.color)}>
+              <span
+                key={sk.id}
+                className={cn(
+                  'text-[11px] font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1',
+                  cfg.bg,
+                  cfg.color,
+                )}
+              >
                 <span>{cat?.name ?? 'Kỹ năng'}</span>
                 <span className="inline-flex items-center">
                   {Array.from({ length: Math.min(Math.max(sk.level, 1), 5) }).map((_, i) => (
@@ -335,44 +334,47 @@ function StaffSkillCard({
             );
           })}
           {skills.length > 4 && (
-            <span className="text-2xs text-gray-400 px-2 py-0.5">+{skills.length - 4} khác</span>
+            <span className="tabular-nums text-[11px] text-slate-500 px-2 py-0.5">
+              +{skills.length - 4} khác
+            </span>
           )}
         </div>
       )}
 
-      {/* Expanded Skill List */}
       {expanded && (
-        <div className="border-t border-gray-100 dark:border-gray-800">
+        <div className="border-t border-slate-100 dark:border-slate-800">
           {skills.length === 0 ? (
-            <div className="p-4 text-center text-xs text-gray-400">
+            <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">
               Nhân viên này chưa có kỹ năng nào được gán.
             </div>
           ) : (
-            <div className="divide-y divide-gray-50 dark:divide-gray-800/50">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {skills.map((sk) => {
                 const cfg = getLevelConfig(sk.level);
                 const cat = skillCategories.find((c) => c.id === sk.skillId);
                 return (
                   <div key={sk.id} className="px-4 py-3 flex items-center gap-3">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-gray-800 dark:text-gray-200">{cat?.name}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {cat?.name}
+                        </span>
                         {sk.verifiedAt && (
                           <BadgeCheck className="h-3.5 w-3.5 text-emerald-500" aria-label="Đã xác nhận" />
                         )}
                       </div>
-                      <div className="flex items-center gap-2 mt-0.5">
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
                         <StarRating level={sk.level} />
-                        <span className={cn('text-2xs font-bold px-1.5 py-0.5 rounded-md', cfg.bg, cfg.color)}>
+                        <span className={cn('text-[11px] font-semibold px-1.5 py-0.5 rounded', cfg.bg, cfg.color)}>
                           {cfg.label}
                         </span>
                         {sk.yearsExp && (
-                          <span className="text-2xs text-gray-400 flex items-center gap-0.5">
+                          <span className="tabular-nums text-[11px] text-slate-500 flex items-center gap-0.5">
                             <Clock className="h-3 w-3" /> {sk.yearsExp} năm
                           </span>
                         )}
                         {sk.certificate && (
-                          <span className="text-2xs text-blue-500 truncate max-w-[120px] inline-flex items-center gap-1">
+                          <span className="text-[11px] text-brand-600 dark:text-brand-300 truncate max-w-[130px] inline-flex items-center gap-1">
                             <Award className="h-3 w-3 shrink-0" />
                             <span className="truncate">{sk.certificate}</span>
                           </span>
@@ -382,9 +384,10 @@ function StaffSkillCard({
                     <div className="flex items-center gap-1 shrink-0">
                       {canVerify && !sk.verifiedAt && (
                         <button
+                          type="button"
                           onClick={() => onVerify(sk.id)}
-                          className="p-1 rounded-lg text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-                          title="Xác nhận kỹ năng (Maker-checker: Quản lý/Admin duyệt)"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          title="Xác nhận kỹ năng"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
                         </button>
@@ -392,16 +395,18 @@ function StaffSkillCard({
                       {canEdit && (
                         <>
                           <button
+                            type="button"
                             onClick={() => onEditSkill(Number(staff.id), sk)}
-                            className="p-1 rounded-lg text-gray-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-brand-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                             title="Sửa kỹ năng"
                           >
                             <Edit2 className="h-3.5 w-3.5" />
                           </button>
                           <button
+                            type="button"
                             onClick={() => onRemoveSkill(Number(staff.id), sk.skillId)}
-                            className="p-1 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-gray-800 transition-colors cursor-pointer"
-                            title="Xoá kỹ năng"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
+                            title="Xóa kỹ năng"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -414,13 +419,14 @@ function StaffSkillCard({
             </div>
           )}
           {canEdit && (
-            <div className="p-3 border-t border-gray-100 dark:border-gray-800">
+            <div className="p-3 border-t border-slate-100 dark:border-slate-800">
               <button
+                type="button"
                 onClick={() => onAddSkill(Number(staff.id))}
-                className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-bold text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 rounded-xl transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-brand-600 dark:text-brand-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Thêm kỹ năng cho nhân viên này
+                <span>Thêm kỹ năng cho nhân viên này</span>
               </button>
             </div>
           )}
@@ -430,9 +436,6 @@ function StaffSkillCard({
   );
 }
 
-// ============================================================
-// MAIN PAGE
-// ============================================================
 export default function StaffSkillsPage() {
   const { isAdmin } = useAuth();
   const { success, error } = useToast();
@@ -444,7 +447,6 @@ export default function StaffSkillsPage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Modal state
   const [modalStaffId, setModalStaffId] = useState<number | null>(null);
   const [modalSkill, setModalSkill] = useState<StaffSkill | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -461,7 +463,6 @@ export default function StaffSkillsPage() {
       setSkillCategories(cats);
       setStats(st);
 
-      // Fetch skills for each staff
       const map: Record<string, StaffSkill[]> = {};
       await Promise.all(
         staff.map(async (s: UserProfile) => {
@@ -481,7 +482,7 @@ export default function StaffSkillsPage() {
   }, [error]);
 
   useEffect(() => {
-    fetchAll();
+    void Promise.resolve().then(fetchAll);
   }, [fetchAll]);
 
   const handleAddSkill = (staffId: number) => {
@@ -497,115 +498,109 @@ export default function StaffSkillsPage() {
   };
 
   const handleRemoveSkill = async (staffId: number, skillId: number) => {
-    if (!confirm('Xoá kỹ năng này khỏi hồ sơ nhân viên?')) return;
+    if (!confirm('Xóa kỹ năng này khỏi hồ sơ nhân viên?')) return;
     try {
       await staffSkillsApi.removeSkill(staffId, skillId);
-      success('Đã xoá', 'Kỹ năng đã được xoá khỏi hồ sơ');
-      fetchAll();
+      success('Đã xóa', 'Kỹ năng đã được xóa khỏi hồ sơ');
+      void fetchAll();
     } catch (err: unknown) {
-      error('Lỗi', err instanceof Error ? err.message : 'Không thể xoá kỹ năng');
+      error('Lỗi', err instanceof Error ? err.message : 'Không thể xóa kỹ năng');
     }
   };
 
   const handleVerify = async (entryId: number) => {
     try {
       await staffSkillsApi.verifySkill(entryId);
-      success('Đã xác nhận', 'Kỹ năng đã được xác nhận bởi Admin');
-      fetchAll();
+      success('Đã xác nhận', 'Kỹ năng đã được xác nhận bởi quản trị viên');
+      void fetchAll();
     } catch (err: unknown) {
       error('Lỗi', err instanceof Error ? err.message : 'Không thể xác nhận');
     }
   };
 
-  const filteredStaff = staffList.filter((s) =>
-    s.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    s.email.toLowerCase().includes(searchQuery.toLowerCase()),
+  const filteredStaff = staffList.filter(
+    (s) =>
+      s.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      s.email.toLowerCase().includes(searchQuery.toLowerCase()),
   );
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-gray-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-xs">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-md shadow-amber-500/30">
-            <Brain className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-xl font-black text-gray-900 dark:text-white tracking-tight">
-              Hồ Sơ Năng Lực Nhân Sự
-            </h1>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-              Skill map & thang năng lực 1-5 cho từng nhân viên
-            </p>
-          </div>
-        </div>
-        <button
-          onClick={fetchAll}
-          disabled={loading}
-          className="flex h-10 w-10 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-gray-800 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 transition-colors shadow-xs cursor-pointer"
-          title="Làm mới"
-        >
-          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-        </button>
-      </div>
+    <div className="space-y-6">
+      <Breadcrumb
+        pageTitle="Hồ sơ năng lực nhân sự"
+        description="Bản đồ kỹ năng nghiệp vụ và thang năng lực 1–5 sao của đội ngũ nhân viên vận hành."
+        actions={
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={fetchAll}
+            disabled={loading}
+            leftIcon={<RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />}
+          >
+            Làm mới
+          </Button>
+        }
+      />
 
-      {/* Stats */}
       {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 tabular-nums">
           {[
-            { label: 'Danh mục kỹ năng', value: stats.totalSkillCategories, icon: Award, color: 'amber' },
-            { label: 'NV có hồ sơ', value: stats.staffWithSkills, icon: Users, color: 'blue' },
-            { label: 'Avg Level', value: stats.averageSkillLevel, icon: TrendingUp, color: 'emerald' },
-            { label: 'Kỹ năng hot', value: stats.topSkill ?? '–', icon: Zap, color: 'violet', isText: true },
+            { label: 'Danh mục kỹ năng', value: stats.totalSkillCategories, icon: Award, cls: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400' },
+            { label: 'Nhân sự có hồ sơ', value: stats.staffWithSkills, icon: Users, cls: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400' },
+            { label: 'Cấp độ trung bình', value: stats.averageSkillLevel, icon: TrendingUp, cls: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400' },
+            { label: 'Kỹ năng phổ biến', value: stats.topSkill ?? '—', icon: Zap, cls: 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300', isText: true },
           ].map((item) => (
             <div
               key={item.label}
-              className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 p-4 shadow-xs"
+              className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-2xs"
             >
-              <div className={cn(
-                'flex h-9 w-9 items-center justify-center rounded-xl mb-3',
-                item.color === 'amber' && 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-                item.color === 'blue' && 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-                item.color === 'emerald' && 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-                item.color === 'violet' && 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
-              )}>
-                <item.icon className="h-4.5 w-4.5" />
+              <div className={cn('flex h-9 w-9 items-center justify-center rounded-lg mb-2.5', item.cls)}>
+                <item.icon className="h-4 w-4" />
               </div>
-              <p className={cn(
-                'font-black text-gray-900 dark:text-white',
-                (item as { isText?: boolean }).isText ? 'text-sm leading-snug' : 'text-2xl',
-              )}>
+              <p
+                className={cn(
+                  'font-bold text-slate-900 dark:text-slate-100',
+                  item.isText ? 'text-sm leading-snug' : 'text-2xl',
+                )}
+              >
                 {item.value}
               </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{item.label}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{item.label}</p>
             </div>
           ))}
         </div>
       )}
 
       {/* Search */}
-      <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 p-4 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-2xs">
         <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm nhân viên theo tên hoặc email..."
-            className="w-full pl-9 pr-4 py-2 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700/60 rounded-xl text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-amber-500 transition-all font-medium"
+            placeholder="Tìm nhân viên theo họ tên hoặc email..."
+            className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
           />
         </div>
       </div>
 
       {/* Staff Grid */}
       {loading ? (
-        <div className="flex flex-col items-center justify-center py-20 text-gray-400 gap-3">
-          <div className="h-8 w-8 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm">Đang tải hồ sơ năng lực...</span>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div
+              key={i}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
+            >
+              <div className="h-10 w-full rounded-lg ops-skeleton" />
+              <div className="h-6 w-2/3 rounded ops-skeleton" />
+            </div>
+          ))}
         </div>
       ) : filteredStaff.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 text-gray-400 gap-3">
-          <Users className="h-12 w-12 text-gray-300" />
+        <div className="flex flex-col items-center justify-center py-16 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 gap-2">
+          <Users className="h-10 w-10 text-slate-300 dark:text-slate-600" />
           <p className="text-sm">Không tìm thấy nhân viên nào.</p>
         </div>
       ) : (
@@ -626,13 +621,16 @@ export default function StaffSkillsPage() {
         </div>
       )}
 
-      {/* MODAL */}
       {showModal && modalStaffId !== null && (
         <SkillModal
           skill={modalSkill}
           userId={modalStaffId}
           categories={skillCategories}
-          onClose={() => { setShowModal(false); setModalStaffId(null); setModalSkill(null); }}
+          onClose={() => {
+            setShowModal(false);
+            setModalStaffId(null);
+            setModalSkill(null);
+          }}
           onSaved={fetchAll}
         />
       )}

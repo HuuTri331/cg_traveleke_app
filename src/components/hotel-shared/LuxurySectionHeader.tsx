@@ -15,7 +15,7 @@ export default function LuxurySectionHeader({
   eyebrow,
   title,
   subtitle,
-  align = 'center',
+  align = 'left',
   className = '',
   action,
 }: LuxurySectionHeaderProps) {
@@ -23,26 +23,29 @@ export default function LuxurySectionHeader({
 
   return (
     <div
-      className={`mb-8 md:mb-12 ${
-        isCenter ? 'text-center max-w-3xl mx-auto' : 'flex flex-col md:flex-row md:items-end md:justify-between'
+      className={`mb-8 md:mb-10 ${
+        isCenter
+          ? 'text-center max-w-2xl mx-auto'
+          : 'flex flex-col md:flex-row md:items-end md:justify-between gap-4'
       } ${className}`}
     >
-      <div className={isCenter ? 'space-y-2.5' : 'space-y-2'}>
+      <div className={isCenter ? 'space-y-2.5' : 'space-y-2 max-w-2xl'}>
         {eyebrow && (
-          <p className="text-xs uppercase tracking-[0.2em] font-bold text-[#E8A700] select-none">
-            {eyebrow}
+          <p className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E4752]/75 select-none">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#E8A700]" aria-hidden="true" />
+            <span>{eyebrow}</span>
           </p>
         )}
-        <h2 className="font-display text-2xl sm:text-3xl md:text-4xl font-bold text-[#1E4752] tracking-tight leading-tight">
+        <h2 className="font-display text-3xl sm:text-4xl font-bold text-[#1E4752] tracking-tight leading-[1.12] text-balance">
           {title}
         </h2>
         {subtitle && (
-          <p className="text-sm sm:text-base text-[#1E4752]/70 leading-relaxed font-normal">
+          <p className="text-sm sm:text-base text-[#1E4752]/75 leading-relaxed max-w-[65ch]">
             {subtitle}
           </p>
         )}
       </div>
-      {action && !isCenter && <div className="mt-4 md:mt-0 shrink-0">{action}</div>}
+      {action && !isCenter && <div className="shrink-0">{action}</div>}
     </div>
   );
 }

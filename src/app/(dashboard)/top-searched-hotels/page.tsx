@@ -1,22 +1,19 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
+import { Badge } from '@/components/ui/Badge';
 import {
-  TrendingUp,
   Flame,
-  Calendar,
   Eye,
   Users,
   Tag,
-  Building2,
-  Star,
   MapPin,
   ExternalLink,
-  ChevronRight,
   Filter,
   BarChart3,
-  Sparkles,
+  Lightbulb,
   Trophy,
   Medal,
   Award,
@@ -44,271 +41,299 @@ export default function TopSearchedHotelsPage() {
   }, [selectedMonth, selectedYear]);
 
   useEffect(() => {
-    fetchTrends();
+    void Promise.resolve().then(fetchTrends);
   }, [fetchTrends]);
 
   const months = Array.from({ length: 12 }, (_, i) => i + 1);
   const years = [2025, 2026, 2027];
 
+  const topHotelsList = data?.topHotels;
+  const totalUniqueVisitors = useMemo(() => {
+    if (!topHotelsList || topHotelsList.length === 0) return 0;
+    return topHotelsList.reduce((acc, item) => acc + (Number(item.uniqueVisitors) || 0), 0);
+  }, [topHotelsList]);
+
   return (
-    <div className="space-y-6 p-4 sm:p-6 lg:p-8">
-      {/* Header & Bộ lọc tháng */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-gray-100 pb-5 dark:border-gray-800">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mb-1">
-            <span>Bảng điều khiển</span>
-            <ChevronRight className="h-3 w-3" />
-            <span>Thống kê thị trường</span>
-            <ChevronRight className="h-3 w-3" />
-            <span className="text-brand-500 font-semibold">Khách sạn tìm nhiều nhất</span>
+    <div className="space-y-5">
+      <Breadcrumb
+        pageTitle="Khách Sạn Được Tìm Kiếm Nhiều Nhất"
+        description="Báo cáo nhu cầu tìm kiếm thực tế và phân bổ ngân sách phòng theo từng kỳ thống kê"
+        items={[{ label: 'Thống kê thị trường' }, { label: 'Xu hướng tìm kiếm' }]}
+        actions={
+          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center gap-1.5 px-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <Filter className="h-3.5 w-3.5" />
+              <span>Kỳ:</span>
+            </div>
+
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(Number(e.target.value))}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 tabular-nums"
+            >
+              {months.map((m) => (
+                <option key={m} value={m}>
+                  Tháng {m}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 tabular-nums"
+            >
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  Năm {y}
+                </option>
+              ))}
+            </select>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white flex items-center gap-2">
-            <TrendingUp className="h-6 w-6 text-brand-500" />
-            Khách Sạn Được Tìm Kiếm Nhiều Nhất
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1">
-            Thống kê xu hướng quan tâm và phân khúc khoảng giá của khách hàng trong từng tháng
-          </p>
-        </div>
-
-        {/* Bộ lọc Tháng & Năm */}
-        <div className="flex items-center gap-2.5 rounded-xl border border-gray-200 bg-white p-1.5 shadow-xs dark:border-gray-800 dark:bg-gray-900">
-          <div className="flex items-center gap-1.5 px-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
-            <Filter className="h-3.5 w-3.5" />
-            <span>Thời gian:</span>
-          </div>
-
-          <select
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(Number(e.target.value))}
-            className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-semibold text-gray-900 focus:border-brand-500 focus:outline-hidden dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-          >
-            {months.map((m) => (
-              <option key={m} value={m}>
-                Tháng {m}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(Number(e.target.value))}
-            className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-semibold text-gray-900 focus:border-brand-500 focus:outline-hidden dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-          >
-            {years.map((y) => (
-              <option key={y} value={y}>
-                Năm {y}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+        }
+      />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Tổng lượt tương tác */}
-        <div className="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-xs dark:border-gray-800 dark:bg-gray-900">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Tổng Lượt Tìm & Xem
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Tổng lượt tìm & xem
             </span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-950/40 dark:text-orange-400">
-              <Eye className="h-5 w-5" />
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-950/50 dark:text-brand-300">
+              <Eye className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-3">
-            <span className="text-2xl font-black text-gray-900 dark:text-white">
-              {loading ? '...' : (data?.summary.totalInteractions ?? 0).toLocaleString()}
-            </span>
-            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">+18.5% so với tháng trước</span>
+            {loading ? (
+              <div className="h-7 w-24 rounded ops-skeleton" />
+            ) : (
+              <span className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {(data?.summary.totalInteractions ?? 0).toLocaleString('vi-VN')}
+              </span>
+            )}
           </div>
-          <p className="mt-1 text-xs-plus text-gray-400">Số lần xuất hiện trong tìm kiếm và xem phòng</p>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Ghi nhận trong tháng {selectedMonth}/{selectedYear}
+          </p>
         </div>
 
-        {/* Card 2: Top 1 Khách sạn hot */}
-        <div className="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-xs dark:border-gray-800 dark:bg-gray-900">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Khách Sạn Top #1 Hot Nhất
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Cơ sở dẫn đầu kỳ
             </span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-400">
-              <Flame className="h-5 w-5 fill-current" />
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+              <Flame className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-3">
-            <h4 className="line-clamp-1 text-base font-black text-gray-900 dark:text-white">
-              {loading ? '...' : data?.summary.topHotelName || 'Chưa có'}
-            </h4>
-            <span className="text-xs text-amber-600 font-bold">Dẫn đầu thị hiếu du khách</span>
+            {loading ? (
+              <div className="h-6 w-40 rounded ops-skeleton" />
+            ) : (
+              <h2 className="line-clamp-1 text-sm font-bold text-slate-900 dark:text-slate-100">
+                {data?.summary.topHotelName || 'Chưa có dữ liệu'}
+              </h2>
+            )}
           </div>
-          <p className="mt-1 text-xs-plus text-gray-400">Được quan tâm nhiều nhất trong tháng {selectedMonth}</p>
+          <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+            Lượt quan tâm cao nhất tháng {selectedMonth}
+          </p>
         </div>
 
-        {/* Card 3: Phân khúc giá hot nhất */}
-        <div className="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-xs dark:border-gray-800 dark:bg-gray-900">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Khoảng Giá Tìm Nhiều Nhất
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Khoảng giá tìm nhiều nhất
             </span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-950/40 dark:text-sky-400">
-              <Tag className="h-5 w-5" />
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
+              <Tag className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-3">
-            <h4 className="line-clamp-1 text-base font-black text-brand-500">
-              {loading ? '...' : data?.summary.mostSearchedPriceRange || '1.000.000 - 2.000.000 VNĐ'}
-            </h4>
-            <span className="text-xs text-sky-600 font-semibold">Phân khúc sôi động nhất</span>
+            {loading ? (
+              <div className="h-6 w-36 rounded ops-skeleton" />
+            ) : (
+              <h2 className="line-clamp-1 text-sm font-bold text-brand-700 dark:text-brand-300 tabular-nums">
+                {data?.summary.mostSearchedPriceRange || 'Chưa có dữ liệu'}
+              </h2>
+            )}
           </div>
-          <p className="mt-1 text-xs-plus text-gray-400">Gợi ý chủ khách sạn định giá phòng tối ưu</p>
+          <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+            Căn cứ tối ưu gói giá phòng & khuyến mãi
+          </p>
         </div>
 
-        {/* Card 4: Tỉ lệ chuyển đổi quan tâm */}
-        <div className="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-xs dark:border-gray-800 dark:bg-gray-900">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Khách Truy Cập Riêng Biệt
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Khách truy cập riêng biệt
             </span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400">
-              <Users className="h-5 w-5" />
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+              <Users className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-3">
-            <span className="text-2xl font-black text-gray-900 dark:text-white">
-              {loading ? '...' : Math.round((data?.summary.totalInteractions ?? 100) * 0.65).toLocaleString()}
-            </span>
-            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Khách duy nhất (IP)</span>
+            {loading ? (
+              <div className="h-7 w-20 rounded ops-skeleton" />
+            ) : (
+              <span className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {totalUniqueVisitors.toLocaleString('vi-VN')}
+              </span>
+            )}
           </div>
-          <p className="mt-1 text-xs-plus text-gray-400">Không tính các lượt tải lại trang trùng lặp</p>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Tổng hợp theo phiên truy cập không trùng lặp
+          </p>
         </div>
       </div>
 
-      {/* Biểu đồ phân bổ khoảng giá khách hàng tìm kiếm */}
-      <div className="rounded-2xl border border-gray-200/80 bg-white p-6 shadow-xs dark:border-gray-800 dark:bg-gray-900">
-        <div className="flex items-center justify-between mb-4">
+      {/* Biểu đồ phân bổ khoảng giá */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-4">
           <div className="flex items-center gap-2">
-            <BarChart3 className="h-5 w-5 text-brand-500" />
-            <h3 className="text-base font-bold text-gray-900 dark:text-white">
-              Phân Bổ Khoảng Giá Khách Hàng Thường Xuyên Tìm Kiếm (Tháng {selectedMonth}/{selectedYear})
-            </h3>
+            <BarChart3 className="h-4 w-4 text-brand-600 dark:text-brand-400" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Phân bổ khoảng giá khách hàng tìm kiếm (Tháng {selectedMonth}/{selectedYear})
+            </h2>
           </div>
-          <span className="text-xs text-gray-400">Tổng hợp từ các bộ lọc tìm kiếm & xem phòng</span>
-        </div>
-
-        <div className="space-y-4">
-          {data?.priceDistribution.map((item) => (
-            <div key={item.range} className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-bold">
-                <span className="text-gray-700 dark:text-gray-300">{item.range}</span>
-                <span className="text-gray-900 dark:text-white">
-                  {item.percentage}% ({item.count} lượt tìm)
-                </span>
-              </div>
-              <div className="h-3 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
-                <div
-                  className="h-full rounded-full transition-all duration-700 ease-out"
-                  style={{
-                    width: `${item.percentage}%`,
-                    backgroundColor: item.color,
-                  }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="mt-5 rounded-xl bg-sky-50/70 p-3.5 text-xs text-sky-800 dark:bg-sky-950/40 dark:text-sky-300 flex items-start gap-2.5">
-          <Sparkles className="h-4 w-4 shrink-0 text-sky-600 mt-0.5" />
-          <span>
-            <strong>Gợi ý kinh doanh cho Quản lý & Chủ khách sạn:</strong> Khoảng giá{' '}
-            <strong>{data?.summary.mostSearchedPriceRange}</strong> đang chiếm thị phần tìm kiếm lớn nhất
-            trong tháng. Hãy xem xét tạo các gói ưu đãi kèm dịch vụ (bữa sáng, đưa đón) trong phân khúc này để
-            tăng tối đa tỷ lệ chuyển đổi đặt phòng thành công!
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            Tổng hợp từ bộ lọc tìm kiếm và lượt xem phòng
           </span>
         </div>
+
+        {loading ? (
+          <div className="space-y-3">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div key={idx} className="space-y-1.5">
+                <div className="h-3.5 w-48 rounded ops-skeleton" />
+                <div className="h-2.5 w-full rounded-full ops-skeleton" />
+              </div>
+            ))}
+          </div>
+        ) : data?.priceDistribution && data.priceDistribution.length > 0 ? (
+          <div className="space-y-3.5">
+            {data.priceDistribution.map((item) => (
+              <div key={item.range} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-700 dark:text-slate-300 tabular-nums">{item.range}</span>
+                  <span className="text-slate-900 dark:text-slate-100 font-mono tabular-nums">
+                    {item.percentage}% ({item.count.toLocaleString('vi-VN')} lượt)
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full transition-all duration-500 ease-out"
+                    style={{
+                      width: `${Math.min(100, Math.max(0, item.percentage))}%`,
+                      backgroundColor: item.color || '#1e4752',
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            Chưa có dữ liệu phân bổ khoảng giá cho kỳ đã chọn.
+          </p>
+        )}
+
+        {data?.summary.mostSearchedPriceRange && (
+          <div className="mt-4 rounded-lg border border-brand-200/70 bg-brand-50/60 p-3 text-xs text-slate-700 dark:border-brand-800/50 dark:bg-brand-950/30 dark:text-slate-300 flex items-start gap-2.5">
+            <Lightbulb className="h-4 w-4 shrink-0 text-brand-600 dark:text-brand-400 mt-0.5" />
+            <span>
+              <strong className="text-slate-900 dark:text-slate-100">Gợi ý điều hành giá:</strong> Phân khúc{' '}
+              <strong className="tabular-nums">{data.summary.mostSearchedPriceRange}</strong> đang chiếm tỷ
+              trọng tìm kiếm cao nhất. Có thể kết hợp gói ưu đãi lưu trú kèm bữa sáng hoặc xe đưa đón để nâng
+              tỷ lệ đặt phòng hoàn tất.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Bảng Xếp Hạng Top Khách Sạn */}
-      <div className="rounded-2xl border border-gray-200/80 bg-white overflow-hidden shadow-xs dark:border-gray-800 dark:bg-gray-900">
-        <div className="p-5 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Flame className="h-5 w-5 text-orange-500 fill-current" />
-            <h3 className="text-base font-bold text-gray-900 dark:text-white">
-              Bảng Xếp Hạng Khách Sạn Được Quan Tâm Nhất Tháng {selectedMonth}/{selectedYear}
-            </h3>
+            <Trophy className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Bảng xếp hạng khách sạn được quan tâm nhất tháng {selectedMonth}/{selectedYear}
+            </h2>
           </div>
-          <span className="text-xs text-gray-400">Xếp hạng theo tổng số tương tác</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            Sắp xếp theo tổng lượt tương tác
+          </span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-gray-100 bg-gray-50/70 text-gray-500 uppercase tracking-wider dark:border-gray-800 dark:bg-gray-800/50">
+            <thead className="border-b border-slate-200 bg-slate-50/80 text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300 font-semibold">
               <tr>
-                <th className="py-3.5 px-4 font-bold">Thứ Hạng</th>
-                <th className="py-3.5 px-4 font-bold">Khách Sạn</th>
-                <th className="py-3.5 px-4 font-bold">Tổng Lượt Xem & Tìm</th>
-                <th className="py-3.5 px-4 font-bold">Khách Riêng Biệt (IP)</th>
-                <th className="py-3.5 px-4 font-bold">Khoảng Giá Phổ Biến</th>
-                <th className="py-3.5 px-4 font-bold">Giá Phòng Từ</th>
-                <th className="py-3.5 px-4 font-bold text-right">Xem Thực Tế</th>
+                <th className="py-3 px-4">Hạng</th>
+                <th className="py-3 px-4">Khách sạn</th>
+                <th className="py-3 px-4 text-right">Tổng tương tác</th>
+                <th className="py-3 px-4 text-right">Khách riêng biệt</th>
+                <th className="py-3 px-4">Khoảng giá phổ biến</th>
+                <th className="py-3 px-4 text-right">Giá niêm yết từ</th>
+                <th className="py-3 px-4 text-right">Trang công khai</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-gray-400">
-                    Đang tải bảng xếp hạng...
-                  </td>
-                </tr>
+                Array.from({ length: 5 }).map((_, idx) => (
+                  <tr key={idx}>
+                    {Array.from({ length: 7 }).map((__, colIdx) => (
+                      <td key={colIdx} className="py-3.5 px-4">
+                        <div className="h-4 w-full max-w-[120px] rounded ops-skeleton" />
+                      </td>
+                    ))}
+                  </tr>
+                ))
               ) : data?.topHotels && data.topHotels.length > 0 ? (
                 data.topHotels.map((hotel) => (
                   <tr
                     key={hotel.hotelId}
-                    className="hover:bg-gray-50/80 transition-colors dark:hover:bg-gray-800/40"
+                    className="hover:bg-slate-50/70 transition-colors dark:hover:bg-slate-800/40"
                   >
-                    {/* Rank */}
-                    <td className="py-3.5 px-4 font-black">
-                      {hotel.rank === 1 && (
-                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-100 text-amber-700 font-bold shadow-xs text-xs gap-0.5">
-                          <Trophy className="h-3.5 w-3.5 fill-amber-500 text-amber-600" />
-                          <span>1</span>
+                    <td className="py-3.5 px-4 font-bold tabular-nums">
+                      {hotel.rank === 1 ? (
+                        <span className="inline-flex h-7 px-2 items-center justify-center rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 font-bold text-xs gap-1">
+                          <Trophy className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                          <span>#1</span>
                         </span>
-                      )}
-                      {hotel.rank === 2 && (
-                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-slate-700 font-bold shadow-xs text-xs gap-0.5">
-                          <Medal className="h-3.5 w-3.5 text-slate-600" />
-                          <span>2</span>
+                      ) : hotel.rank === 2 ? (
+                        <span className="inline-flex h-7 px-2 items-center justify-center rounded-md bg-slate-200/80 text-slate-800 dark:bg-slate-800 dark:text-slate-200 font-bold text-xs gap-1">
+                          <Medal className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
+                          <span>#2</span>
                         </span>
-                      )}
-                      {hotel.rank === 3 && (
-                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-50 text-amber-800 font-bold shadow-xs text-xs border border-amber-200 gap-0.5">
-                          <Award className="h-3.5 w-3.5 text-amber-700" />
-                          <span>3</span>
+                      ) : hotel.rank === 3 ? (
+                        <span className="inline-flex h-7 px-2 items-center justify-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300 font-bold text-xs gap-1">
+                          <Award className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400" />
+                          <span>#3</span>
                         </span>
-                      )}
-                      {hotel.rank > 3 && (
-                        <span className="inline-flex h-7 w-7 items-center justify-center text-gray-500 font-bold">
+                      ) : (
+                        <span className="inline-flex h-7 px-2 items-center justify-center text-slate-500 dark:text-slate-400 font-mono">
                           #{hotel.rank}
                         </span>
                       )}
                     </td>
 
-                    {/* Hotel Info */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
                         <img
                           src={getFullImageUrl(hotel.coverImageUrl)}
                           alt={hotel.name}
-                          className="h-10 w-10 rounded-xl object-cover border border-gray-100 dark:border-gray-800 shrink-0"
+                          className="h-10 w-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                           onError={(e) => {
                             (e.target as HTMLImageElement).src = '/images/hotel-placeholder.png';
                           }}
                         />
                         <div>
-                          <span className="font-bold text-gray-900 dark:text-white line-clamp-1">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">
                             {hotel.name}
                           </span>
-                          <span className="flex items-center gap-1 text-xs-plus text-gray-400 line-clamp-1">
+                          <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
                             <MapPin className="h-3 w-3 shrink-0" />
                             {hotel.address || 'Việt Nam'}
                           </span>
@@ -316,43 +341,29 @@ export default function TopSearchedHotelsPage() {
                       </div>
                     </td>
 
-                    {/* Total Interactions */}
-                    <td className="py-3.5 px-4">
-                      <span className="font-black text-gray-900 dark:text-white text-sm">
-                        {hotel.totalInteractions.toLocaleString()}
-                      </span>
-                      <span className="block text-2xs text-gray-400">lượt tương tác</span>
+                    <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {hotel.totalInteractions.toLocaleString('vi-VN')}
                     </td>
 
-                    {/* Unique Visitors */}
-                    <td className="py-3.5 px-4">
-                      <span className="font-bold text-gray-700 dark:text-gray-300">
-                        {hotel.uniqueVisitors.toLocaleString()}
-                      </span>
-                      <span className="block text-2xs text-gray-400">IP khách khác nhau</span>
+                    <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
+                      {hotel.uniqueVisitors.toLocaleString('vi-VN')}
                     </td>
 
-                    {/* Popular Price Range */}
                     <td className="py-3.5 px-4">
-                      <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-xs-plus font-bold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                        <Tag className="h-3 w-3" />
-                        {hotel.popularPriceRange}
-                      </span>
+                      <Badge variant="info">{hotel.popularPriceRange}</Badge>
                     </td>
 
-                    {/* Price */}
-                    <td className="py-3.5 px-4 font-black text-brand-500">
+                    <td className="py-3.5 px-4 text-right font-mono font-bold text-brand-700 dark:text-brand-300 tabular-nums">
                       {formatCurrency(hotel.minPricePerNight)}
                     </td>
 
-                    {/* Actions */}
                     <td className="py-3.5 px-4 text-right">
                       <Link
                         href={`/hotels_home/${hotel.hotelId}`}
                         target="_blank"
-                        className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs-plus font-semibold text-gray-600 hover:border-brand-500 hover:text-brand-500 transition-all dark:border-gray-700 dark:text-gray-300"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-brand-500 hover:text-brand-600 transition-colors dark:border-slate-700 dark:text-slate-300 dark:hover:text-brand-300"
                       >
-                        <span>Xem chi tiết</span>
+                        <span>Mở trang</span>
                         <ExternalLink className="h-3 w-3" />
                       </Link>
                     </td>
@@ -360,8 +371,8 @@ export default function TopSearchedHotelsPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-gray-400">
-                    Chưa có dữ liệu thống kê cho tháng này.
+                  <td colSpan={7} className="py-10 text-center text-slate-500 dark:text-slate-400">
+                    Chưa có dữ liệu thống kê cho tháng {selectedMonth}/{selectedYear}.
                   </td>
                 </tr>
               )}

@@ -27,9 +27,23 @@ export const roomsApi = {
     return res.data;
   },
 
-  // Xóa phòng
-  remove: async (id: string | number): Promise<{ success: boolean; message: string }> => {
-    const res = await apiClient.delete<{ success: boolean; message: string }>(`/rooms/${id}`);
+  // Xóa mềm / Khóa phòng
+  remove: async (
+    id: string | number,
+  ): Promise<{
+    success: boolean;
+    softDeleted?: boolean;
+    locked?: boolean;
+    hadHistoricalUsage?: boolean;
+    message: string;
+  }> => {
+    const res = await apiClient.delete<{
+      success: boolean;
+      softDeleted?: boolean;
+      locked?: boolean;
+      hadHistoricalUsage?: boolean;
+      message: string;
+    }>(`/rooms/${id}`);
     return res.data;
   },
 

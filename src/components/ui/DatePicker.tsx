@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface DatePickerProps {
   value?: string; // YYYY-MM-DD
@@ -42,107 +43,81 @@ export function DatePicker({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Parse initial date or default to current date
-  const selectedDate = value ? new Date(value + 'T00:00:00') : null;
+  const selectedDate = value ? new Date(`${value}T00:00:00`) : null;
+  const fallbackYear = selectedDate && !isNaN(selectedDate.getTime()) ? selectedDate.getFullYear() : 2000;
+  const fallbackMonth = selectedDate && !isNaN(selectedDate.getTime()) ? selectedDate.getMonth() : 0;
 
-  const [viewYear, setViewYear] = useState<number>(
-    selectedDate ? selectedDate.getFullYear() : 2000
-  );
-  const [viewMonth, setViewMonth] = useState<number>(
-    selectedDate ? selectedDate.getMonth() : 0
-  );
+  const [navOverride, setNavOverride] = useState<{ baseValue?: string; year: number; month: number } | null>(null);
+  const viewYear = navOverride && navOverride.baseValue === value ? navOverride.year : fallbackYear;
+  const viewMonth = navOverride && navOverride.baseValue === value ? navOverride.month : fallbackMonth;
 
-  // Sync view when value changes
-  useEffect(() => {
-    if (value) {
-      const d = new Date(value + 'T00:00:00');
-      if (!isNaN(d.getTime())) {
-        setViewYear(d.getFullYear());
-        setViewMonth(d.getMonth());
-      }
-    }
-  }, [value]);
-
-  // Click outside listener
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setIsOpen(false);
       }
     };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleEscape);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
     };
   }, [isOpen]);
 
-  // Generate Year options (1940 to current year)
   const currentYear = new Date().getFullYear();
   const years: number[] = [];
-  for (let y = currentYear; y >= 1940; y--) {
+  for (let y = currentYear + 2; y >= 1940; y--) {
     years.push(y);
   }
 
-  // Days in month calculation
-  const getDaysInMonth = (year: number, month: number) => {
-    return new Date(year, month + 1, 0).getDate();
-  };
-
-  // Day of week for 1st of month (0 = Sun, 1 = Mon... convert to Monday-first: 0 = Mon, 6 = Sun)
-  const getFirstDayOfMonth = (year: number, month: number) => {
-    const day = new Date(year, month, 1).getDay();
-    return day === 0 ? 6 : day - 1;
-  };
-
-  const daysInMonth = getDaysInMonth(viewYear, viewMonth);
-  const firstDay = getFirstDayOfMonth(viewYear, viewMonth);
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const rawFirstDay = new Date(viewYear, viewMonth, 1).getDay();
+  const firstDay = rawFirstDay === 0 ? 6 : rawFirstDay - 1;
 
   const prevMonth = () => {
     if (viewMonth === 0) {
-      setViewMonth(11);
-      setViewYear((prev) => prev - 1);
+      setNavOverride({ baseValue: value, year: viewYear - 1, month: 11 });
     } else {
-      setViewMonth((prev) => prev - 1);
+      setNavOverride({ baseValue: value, year: viewYear, month: viewMonth - 1 });
     }
   };
 
   const nextMonth = () => {
     if (viewMonth === 11) {
-      setViewMonth(0);
-      setViewYear((prev) => prev + 1);
+      setNavOverride({ baseValue: value, year: viewYear + 1, month: 0 });
     } else {
-      setViewMonth((prev) => prev + 1);
+      setNavOverride({ baseValue: value, year: viewYear, month: viewMonth + 1 });
     }
   };
 
   const handleSelectDay = (day: number) => {
     const monthStr = String(viewMonth + 1).padStart(2, '0');
     const dayStr = String(day).padStart(2, '0');
-    const formatted = `${viewYear}-${monthStr}-${dayStr}`;
-    onChange(formatted);
+    onChange(`${viewYear}-${monthStr}-${dayStr}`);
     setIsOpen(false);
   };
 
   const isDayDisabled = (day: number) => {
     const date = new Date(viewYear, viewMonth, day);
     if (maxDate) {
-      const max = new Date(maxDate + 'T23:59:59');
+      const max = new Date(`${maxDate}T23:59:59`);
       if (date > max) return true;
     }
     if (minDate) {
-      const min = new Date(minDate + 'T00:00:00');
+      const min = new Date(`${minDate}T00:00:00`);
       if (date < min) return true;
     }
     return false;
   };
 
   const isDaySelected = (day: number) => {
-    if (!selectedDate) return false;
+    if (!selectedDate || isNaN(selectedDate.getTime())) return false;
     return (
       selectedDate.getFullYear() === viewYear &&
       selectedDate.getMonth() === viewMonth &&
@@ -161,20 +136,27 @@ export function DatePicker({
 
   return (
     <div ref={containerRef} className="relative w-full">
-      {/* Trigger input button */}
       <button
         type="button"
         disabled={disabled}
         onClick={() => !disabled && setIsOpen((prev) => !prev)}
-        className={`w-full flex items-center justify-between rounded-xl border border-gray-200 px-3.5 py-3 text-sm text-left transition focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 ${
+        className={cn(
+          'w-full flex items-center justify-between rounded-xl border border-[#1E4752]/20 dark:border-slate-700 px-3.5 py-2.5 text-sm text-left transition-colors focus:outline-none focus:border-[#1E4752] focus:ring-2 focus:ring-[#E8A700]/25',
           disabled
-            ? 'bg-gray-100 cursor-not-allowed opacity-60 text-gray-400'
-            : 'bg-gray-50 hover:bg-white text-gray-800'
-        } ${className}`}
+            ? 'bg-slate-100 dark:bg-slate-800/60 cursor-not-allowed opacity-60 text-slate-400'
+            : 'bg-white dark:bg-slate-900 hover:border-[#1E4752]/40 dark:hover:border-slate-600 text-[#1E4752] dark:text-slate-100 cursor-pointer',
+          className,
+        )}
       >
-        <div className="flex items-center gap-2.5 truncate">
-          <CalendarIcon className="h-4 w-4 text-blue-600 shrink-0" />
-          <span className={value ? 'font-medium text-gray-900' : 'text-gray-400'}>
+        <div className="flex items-center gap-2.5 truncate tabular-nums">
+          <CalendarIcon className="h-4 w-4 text-[#1E4752] dark:text-[#E8A700] shrink-0" />
+          <span
+            className={
+              value
+                ? 'font-semibold text-[#1E4752] dark:text-slate-100'
+                : 'text-[#1E4752]/50 dark:text-slate-500'
+            }
+          >
             {value ? formatDisplay(value) : placeholder}
           </span>
         </div>
@@ -184,7 +166,7 @@ export function DatePicker({
               e.stopPropagation();
               onChange('');
             }}
-            className="rounded-full p-1 text-gray-400 hover:text-gray-600 hover:bg-gray-200 transition"
+            className="rounded-md p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition"
             title="Xóa ngày"
           >
             <X className="h-3.5 w-3.5" />
@@ -192,15 +174,13 @@ export function DatePicker({
         )}
       </button>
 
-      {/* Floating Popover Calendar */}
       {isOpen && (
-        <div className="absolute left-0 top-full mt-2 z-50 w-80 rounded-2xl border border-blue-100 bg-white p-4 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-          {/* Calendar Header with Month and Year selects */}
+        <div className="absolute left-0 top-full mt-2 z-50 w-80 rounded-2xl border border-[#1E4752]/15 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 shadow-[0_20px_44px_-12px_rgba(30,71,82,0.18)] lux-scale-in">
           <div className="flex items-center justify-between gap-1 mb-3">
             <button
               type="button"
               onClick={prevMonth}
-              className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition"
+              className="rounded-lg p-1.5 text-[#1E4752]/70 dark:text-slate-400 hover:bg-[#1E4752]/8 dark:hover:bg-slate-800 hover:text-[#1E4752] dark:hover:text-white transition cursor-pointer"
               title="Tháng trước"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -209,8 +189,10 @@ export function DatePicker({
             <div className="flex items-center gap-1.5">
               <select
                 value={viewMonth}
-                onChange={(e) => setViewMonth(Number(e.target.value))}
-                className="rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 text-xs font-bold text-gray-800 focus:border-blue-500 focus:outline-none"
+                onChange={(e) =>
+                  setNavOverride({ baseValue: value, year: viewYear, month: Number(e.target.value) })
+                }
+                className="rounded-lg border border-[#1E4752]/20 dark:border-slate-700 bg-[#1E4752]/4 dark:bg-slate-800 px-2 py-1 text-xs font-bold text-[#1E4752] dark:text-slate-100 focus:border-[#1E4752] focus:outline-none cursor-pointer"
               >
                 {MONTH_NAMES.map((name, idx) => (
                   <option key={name} value={idx}>
@@ -221,8 +203,10 @@ export function DatePicker({
 
               <select
                 value={viewYear}
-                onChange={(e) => setViewYear(Number(e.target.value))}
-                className="rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 text-xs font-bold text-gray-800 focus:border-blue-500 focus:outline-none max-h-40"
+                onChange={(e) =>
+                  setNavOverride({ baseValue: value, year: Number(e.target.value), month: viewMonth })
+                }
+                className="rounded-lg border border-[#1E4752]/20 dark:border-slate-700 bg-[#1E4752]/4 dark:bg-slate-800 px-2 py-1 text-xs font-bold tabular-nums text-[#1E4752] dark:text-slate-100 focus:border-[#1E4752] focus:outline-none max-h-40 cursor-pointer"
               >
                 {years.map((y) => (
                   <option key={y} value={y}>
@@ -235,30 +219,29 @@ export function DatePicker({
             <button
               type="button"
               onClick={nextMonth}
-              className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition"
+              className="rounded-lg p-1.5 text-[#1E4752]/70 dark:text-slate-400 hover:bg-[#1E4752]/8 dark:hover:bg-slate-800 hover:text-[#1E4752] dark:hover:text-white transition cursor-pointer"
               title="Tháng sau"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
-          {/* Weekday headers */}
           <div className="grid grid-cols-7 gap-1 text-center mb-1">
             {WEEK_DAYS.map((wd) => (
-              <span key={wd} className="text-xs-plus font-semibold text-gray-400 py-1">
+              <span
+                key={wd}
+                className="text-xs-plus font-bold text-[#1E4752]/55 dark:text-slate-400 py-1"
+              >
                 {wd}
               </span>
             ))}
           </div>
 
-          {/* Days Grid */}
-          <div className="grid grid-cols-7 gap-1 text-center">
-            {/* Empty slots for start of month */}
+          <div className="grid grid-cols-7 gap-1 text-center tabular-nums">
             {Array.from({ length: firstDay }).map((_, idx) => (
-              <div key={`empty-${idx}`} className="h-8 w-8" />
+              <div key={`empty-${idx}`} className="h-8.5 w-8.5" />
             ))}
 
-            {/* Month days */}
             {Array.from({ length: daysInMonth }).map((_, idx) => {
               const day = idx + 1;
               const disabledDay = isDayDisabled(day);
@@ -270,13 +253,14 @@ export function DatePicker({
                   type="button"
                   disabled={disabledDay}
                   onClick={() => handleSelectDay(day)}
-                  className={`h-8 w-8 mx-auto flex items-center justify-center rounded-xl text-xs font-semibold transition ${
+                  className={cn(
+                    'h-8.5 w-8.5 mx-auto flex items-center justify-center rounded-lg text-xs font-semibold transition cursor-pointer',
                     selected
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/30'
+                      ? 'bg-[#1E4752] text-[#E8A700] font-bold shadow-xs dark:bg-[#E8A700] dark:text-[#1E4752]'
                       : disabledDay
-                      ? 'text-gray-300 cursor-not-allowed'
-                      : 'text-gray-700 hover:bg-blue-50 hover:text-blue-600'
-                  }`}
+                        ? 'text-slate-300 dark:text-slate-700 cursor-not-allowed'
+                        : 'text-[#1E4752] dark:text-slate-200 hover:bg-[#E8A700]/18 dark:hover:bg-slate-800',
+                  )}
                 >
                   {day}
                 </button>
@@ -284,8 +268,7 @@ export function DatePicker({
             })}
           </div>
 
-          {/* Footer actions */}
-          <div className="mt-3.5 pt-2.5 border-t border-gray-100 flex items-center justify-between text-xs">
+          <div className="mt-3.5 pt-2.5 border-t border-[#1E4752]/10 dark:border-slate-800 flex items-center justify-between text-xs">
             <button
               type="button"
               onClick={() => {
@@ -296,14 +279,14 @@ export function DatePicker({
                 onChange(`${yr}-${mo}-${dy}`);
                 setIsOpen(false);
               }}
-              className="text-blue-600 font-bold hover:underline"
+              className="text-[#1E4752] dark:text-[#E8A700] font-bold hover:underline cursor-pointer"
             >
               Hôm nay
             </button>
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              className="text-gray-500 font-medium hover:text-gray-800"
+              className="text-[#1E4752]/70 dark:text-slate-400 font-semibold hover:text-[#1E4752] dark:hover:text-white cursor-pointer"
             >
               Đóng
             </button>

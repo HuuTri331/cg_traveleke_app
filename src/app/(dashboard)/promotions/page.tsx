@@ -1,183 +1,819 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Sparkles,
-  Plus,
+  BedDouble,
+  Building2,
   CheckCircle2,
-  PauseCircle,
-  AlertTriangle,
+  Eye,
+  Lock,
+  Pencil,
   Receipt,
   RefreshCw,
+  ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
+import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
 import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
-import { Textarea } from '@/components/ui/Textarea';
+import NotFound from '@/app/not-found';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { hotelsApi } from '@/services/api/hotels.api';
 import { hotelStaffApi } from '@/services/api/hotel-staff.api';
 import {
   promotionsApi,
   PromotionCampaignItem,
+  PromotionProgramKind,
   BookingBenefitFolioResponse,
+  HotelPromotionEligibilityCatalog,
+  HotelPromotionCatalogRoom,
+  HotelPromotionCatalogService,
 } from '@/services/api/promotions.api';
+
+type RoomSelectionMode = 'ALL_ROOMS' | 'SELECTED_ROOMS';
+type ServiceSelectionMode = 'ALL_ROOM_SERVICES' | 'SELECTED_ROOM_SERVICES';
+type StandardDiscountType = 'FIXED_AMOUNT' | 'PERCENT';
+type BenefitKindType = 'ROOM_PRICE_ADJUSTMENT' | 'SERVICE_BENEFIT_CREDIT';
+type KindFilter = 'ALL' | 'ROOM_RENTAL' | 'ROOM_SERVICE';
+
+const MAX_DISCOUNT_PERCENT_EXCLUSIVE = 70;
+const MIN_CAMPAIGN_DURATION_MS = 24 * 60 * 60 * 1000; // Tối thiểu 1 ngày (24 giờ)
+
+function toLocalDateTimeInputValue(dt: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(
+    dt.getHours(),
+  )}:${pad(dt.getMinutes())}`;
+}
+
+function todayLocalDateStr(): string {
+  const dt = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+}
+
+function defaultStartDateTimeLocal(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(8, 0, 0, 0);
+  return toLocalDateTimeInputValue(d);
+}
+
+function defaultEndDateTimeLocal(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 4);
+  d.setHours(22, 0, 0, 0);
+  return toLocalDateTimeInputValue(d);
+}
+
+interface ReconciliationSummary {
+  isDemoMode?: boolean;
+  refundProviderMode?: string;
+  discrepanciesCount: number;
+  financialSummary?: {
+    pendingRefundIntentsCount?: number;
+    totalGranted?: number;
+    totalRedeemed?: number;
+    totalSimulatedRefunded?: number;
+    totalRefunded?: number;
+  };
+}
+
+interface StaffHotelItem {
+  staffUserId?: string | number;
+  hotelId?: string | number;
+  hotelName?: string;
+  staffRole?: string;
+  status?: string;
+}
+
+interface AggregatedRoomService extends HotelPromotionCatalogService {
+  includedInRoomIds: string[];
+  includedInRoomNames: string[];
+}
+
+const BENEFIT_LABELS: Record<string, string> = {
+  ROOM_PRICE_ADJUSTMENT: 'Giảm trực tiếp trên đơn / hoàn tiền',
+  SERVICE_BENEFIT_CREDIT: 'Tặng tín dụng dịch vụ nội bộ',
+  INCLUDED_QUOTA: 'Suất dịch vụ gói',
+};
+
+const TERMINAL_STATUSES = new Set([
+  'ENDED',
+  'EXHAUSTED',
+  'CANCELLED_BEFORE_START',
+  'CANCELLED_WITH_REMEDIATION',
+  'ARCHIVED',
+  'REJECTED',
+]);
+
+function extractErrMsg(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybe = err as { response?: { data?: { message?: string | string[] } }; message?: string };
+    const msg = maybe.response?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (typeof maybe.message === 'string' && maybe.message.trim()) return maybe.message;
+  }
+  return fallback;
+}
+
+function addDaysToIsoDate(dateStr: string, deltaDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function exclusiveToInclusiveDate(exclusiveDateStr: string, fallbackStartDate: string): string {
+  if (!exclusiveDateStr) return fallbackStartDate;
+  const inclusive = addDaysToIsoDate(exclusiveDateStr, -1);
+  return inclusive >= fallbackStartDate ? inclusive : fallbackStartDate;
+}
+
+function defaultTomorrowDate(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function defaultEndDate(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 4);
+  return d.toISOString().slice(0, 10);
+}
+
+function resolveCampaignKind(c: PromotionCampaignItem): PromotionProgramKind {
+  if (c.promotionKind) return c.promotionKind;
+  if (c.packageConfig?.promotionKind) return c.packageConfig.promotionKind;
+  if (
+    c.chargeComponentType === 'SERVICE_ITEM' ||
+    (c.packageConfig?.applyServiceDiscount === true && c.packageConfig?.applyRoomDiscount !== true)
+  ) {
+    return 'ROOM_SERVICE';
+  }
+  return 'ROOM_RENTAL';
+}
+
+function resolveCampaignEditMeta(c: PromotionCampaignItem, canManage: boolean) {
+  const kind = resolveCampaignKind(c);
+  const hasStarted = Boolean(c.hasStarted);
+  const isTerminal = Boolean(c.hasEnded) || TERMINAL_STATUSES.has(c.status);
+  const usedOrdersCount = Math.max(
+    Number(c.usedOrdersCount ?? 0),
+    Number(c.redemptionsCount ?? 0),
+    Number(c.budgetReserved ?? 0) > 0 || Number(c.budgetConsumed ?? 0) > 0 ? 1 : 0,
+  );
+  const hasOrdersUsed = Boolean(c.hasOrdersUsed) || usedOrdersCount > 0;
+  const lockedActiveWithOrders = hasStarted && hasOrdersUsed && !isTerminal;
+  const canEdit =
+    canManage &&
+    (c.canEdit !== undefined ? Boolean(c.canEdit) : !isTerminal && !lockedActiveWithOrders);
+
+  const lockReason =
+    c.editLockReason ||
+    (isTerminal
+      ? 'Chương trình đã kết thúc hoặc bị đóng nên không thể chỉnh sửa.'
+      : lockedActiveWithOrders
+      ? kind === 'ROOM_RENTAL'
+        ? `Chương trình giảm giá thuê phòng đang diễn ra và đã có ${usedOrdersCount} đơn hàng sử dụng ưu đãi. Đã khóa chết biểu mẫu chỉnh sửa (không được sửa mức giảm, không được thêm hoặc bớt loại phòng).`
+        : `Chương trình giảm giá dịch vụ đang diễn ra và đã có ${usedOrdersCount} đơn đặt dịch vụ sử dụng ưu đãi. Đã khóa chết biểu mẫu chỉnh sửa (không được sửa mức giảm, không được thêm hoặc bớt gói dịch vụ).`
+      : null);
+
+  return {
+    kind,
+    hasStarted,
+    isTerminal,
+    usedOrdersCount,
+    hasOrdersUsed,
+    lockedActiveWithOrders,
+    canEdit,
+    lockReason,
+  };
+}
 
 export default function PromotionsManagementPage() {
   const { user, isAdmin } = useAuth();
   const [hotelId, setHotelId] = useState<string>('');
-  const [hotelOptions, setHotelOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [hotelOptions, setHotelOptions] = useState<
+    Array<{ id: string; name: string; staffRole?: string }>
+  >([]);
+  const [catalog, setCatalog] = useState<HotelPromotionEligibilityCatalog | null>(null);
   const [campaigns, setCampaigns] = useState<PromotionCampaignItem[]>([]);
+  const [kindFilter, setKindFilter] = useState<KindFilter>('ALL');
   const [loading, setLoading] = useState(true);
+  const [accessChecked, setAccessChecked] = useState(false);
+  const [blocked404, setBlocked404] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const [createOpen, setCreateOpen] = useState(false);
+  // Modal Tạo mới / Chỉnh sửa (hoặc mở xem biểu mẫu bị khóa chết khi đang chạy & đã có đơn)
+  const [formOpen, setFormOpen] = useState(false);
+  const [formMode, setFormMode] = useState<'create' | 'edit'>('create');
+  const [editingCampaign, setEditingCampaign] = useState<PromotionCampaignItem | null>(null);
+
+  // Modal xem chi tiết nhanh (cho Nhân viên & Quản lý)
+  const [detailCampaign, setDetailCampaign] = useState<PromotionCampaignItem | null>(null);
+
+  // Lựa chọn kiểu chương trình tách biệt: ROOM_RENTAL vs ROOM_SERVICE
+  const [promotionKind, setPromotionKind] = useState<PromotionProgramKind>('ROOM_RENTAL');
+
+  // Thông tin chung & thời gian (hỗ trợ cả ngày giờ chính xác bookableStartAt / bookableEndAt tối thiểu 24h)
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
-  const [chargeComponentType, setChargeComponentType] = useState<'ROOM_NIGHT' | 'SERVICE_ITEM' | 'PACKAGE_COMPONENT'>('ROOM_NIGHT');
-  const [targetScope, setTargetScope] = useState<'ALL_ROOMS' | 'ROOM_IDS' | 'ALL_SERVICES' | 'SERVICE_IDS'>('ALL_ROOMS');
-  const [targetIdsText, setTargetIdsText] = useState('');
-  const [stayStartDate, setStayStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [stayEndDate, setStayEndDate] = useState(() => new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10));
+  const [startDateTimeLocal, setStartDateTimeLocal] = useState(() => defaultStartDateTimeLocal());
+  const [endDateTimeLocal, setEndDateTimeLocal] = useState(() => defaultEndDateTimeLocal());
+  const [minStartDateLocal] = useState(() => `${todayLocalDateStr()}T00:00`);
+
+  // Phạm vi loại phòng của khách sạn
+  const [roomSelectionMode, setRoomSelectionMode] = useState<RoomSelectionMode>('ALL_ROOMS');
+  const [selectedRoomIds, setSelectedRoomIds] = useState<string[]>([]);
+
+  // Phạm vi gói dịch vụ thuộc phòng (Chỉ dùng khi promotionKind === 'ROOM_SERVICE')
+  const [serviceSelectionMode, setServiceSelectionMode] =
+    useState<ServiceSelectionMode>('SELECTED_ROOM_SERVICES');
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [useCustomServiceHours, setUseCustomServiceHours] = useState<boolean>(false);
   const [serviceStartHour, setServiceStartHour] = useState<number>(14);
   const [serviceEndHour, setServiceEndHour] = useState<number>(17);
-  const [discountType, setDiscountType] = useState<'FIXED_AMOUNT' | 'PERCENT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED'>('FIXED_AMOUNT');
-  const [discountValue, setDiscountValue] = useState<number>(120000);
+
+  // Hình thức giảm (chỉ FIXED_AMOUNT hoặc PERCENT) & mức giảm (< 70%, < giá gốc)
+  const [discountType, setDiscountType] = useState<StandardDiscountType>('PERCENT');
+  const [discountValue, setDiscountValue] = useState<number>(15);
   const [floorPrice, setFloorPrice] = useState<number>(0);
+
+  // Điều kiện & ngân sách
   const [minNights, setMinNights] = useState<number>(1);
   const [minRooms, setMinRooms] = useState<number>(1);
-  const [minGuests, setMinGuests] = useState<number>(1);
+  const [minGuests] = useState<number>(1);
   const [budgetTotal, setBudgetTotal] = useState<string>('');
   const [maxDiscountPerBooking, setMaxDiscountPerBooking] = useState<string>('');
-  const [quotaServiceCode, setQuotaServiceCode] = useState('');
-  const [quotaServiceName, setQuotaServiceName] = useState('');
-  const [quotaQuantity, setQuotaQuantity] = useState<number>(0);
-  const [benefitKind, setBenefitKind] = useState<'ROOM_PRICE_ADJUSTMENT' | 'SERVICE_BENEFIT_CREDIT' | 'INCLUDED_QUOTA'>('ROOM_PRICE_ADJUSTMENT');
+  const [benefitKind, setBenefitKind] = useState<BenefitKindType>('ROOM_PRICE_ADJUSTMENT');
   const [existingBookingsEligible, setExistingBookingsEligible] = useState(true);
   const [retroactiveMode, setRetroactiveMode] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [reconciliation, setReconciliation] = useState<any | null>(null);
 
-  // Sổ đối chiếu quyền lợi & cấn trừ theo Booking ID
+  const [submitting, setSubmitting] = useState(false);
+  const [reconciliation, setReconciliation] = useState<ReconciliationSummary | null>(null);
+
   const [inspectBookingId, setInspectBookingId] = useState('');
   const [folio, setFolio] = useState<BookingBenefitFolioResponse | null>(null);
 
   useEffect(() => {
     const loadHotels = async () => {
       try {
+        if (!user || user.role === 'CUSTOMER') {
+          setBlocked404(true);
+          setAccessChecked(true);
+          setLoading(false);
+          return;
+        }
+
         if (isAdmin) {
           const res = await hotelsApi.getAll({ perPage: 100 });
           if (res.data?.length) {
-            const list = res.data.map((h: any) => ({ id: String(h.id), name: h.name }));
-            setHotelOptions(list);
-            setHotelId(list[0].id);
-            return;
-          }
-        }
-        const staffRes = await hotelStaffApi.getAll();
-        if (staffRes.data && Array.isArray(staffRes.data)) {
-          const matched = staffRes.data.filter(
-            (s: any) => String(s.staffUserId) === String(user?.id) && s.status === 'ACTIVE',
-          );
-          if (matched.length > 0) {
-            const list = matched.map((m: any) => ({
-              id: String(m.hotelId),
-              name: m.hotelName || `Khách sạn #${m.hotelId}`,
+            const list = res.data.map((h) => ({
+              id: String(h.id),
+              name: h.name,
+              staffRole: 'ADMIN',
             }));
             setHotelOptions(list);
             setHotelId(list[0].id);
           }
+          setBlocked404(false);
+          setAccessChecked(true);
+          if (!res.data?.length) setLoading(false);
+          return;
         }
+
+        const staffRes = await hotelStaffApi.getAll();
+        if (staffRes.data && Array.isArray(staffRes.data)) {
+          // Chặn toàn bộ nhân viên thường (không phải MANAGER / QUAN_LY) truy cập trực tiếp URL /promotions -> trả về 404 Not Found
+          const matchedManagers = (staffRes.data as StaffHotelItem[]).filter((s) => {
+            const roleUpper = String(s.staffRole || '').toUpperCase();
+            return (
+              String(s.staffUserId) === String(user?.id) &&
+              s.status === 'ACTIVE' &&
+              (roleUpper === 'MANAGER' || roleUpper === 'QUAN_LY')
+            );
+          });
+          if (matchedManagers.length > 0) {
+            const list = matchedManagers.map((m) => ({
+              id: String(m.hotelId),
+              name: m.hotelName || `Khách sạn #${m.hotelId}`,
+              staffRole: m.staffRole,
+            }));
+            setHotelOptions(list);
+            setHotelId(list[0].id);
+            setBlocked404(false);
+            setAccessChecked(true);
+            return;
+          }
+        }
+
+        setBlocked404(true);
       } catch {
-        // Ignore
+        if (!isAdmin) {
+          setBlocked404(true);
+        }
       }
-    };
-    loadHotels();
-  }, [user?.id, isAdmin]);
-
-  useEffect(() => {
-    if (hotelId) {
-      fetchCampaigns();
-    } else {
+      setAccessChecked(true);
       setLoading(false);
-    }
-  }, [hotelId]);
+    };
+    void Promise.resolve().then(loadHotels);
+  }, [user, isAdmin]);
 
-  const fetchCampaigns = async () => {
+  const fetchHotelData = useCallback(async () => {
+    if (!hotelId) return;
     try {
       setLoading(true);
-      const [list, recon] = await Promise.all([
+      const [list, eligCatalog] = await Promise.all([
         promotionsApi.getHotelCampaigns(hotelId),
-        promotionsApi.getReconciliation(hotelId).catch(() => null),
+        promotionsApi.getEligibilityCatalog(hotelId).catch(() => null),
       ]);
       setCampaigns(Array.isArray(list) ? list : []);
-      setReconciliation(recon);
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể tải danh sách chiến dịch' });
+      setCatalog(eligCatalog);
+
+      if (isAdmin || eligCatalog?.canManage) {
+        const recon = await promotionsApi.getReconciliation(hotelId).catch(() => null);
+        setReconciliation(recon as ReconciliationSummary | null);
+      } else {
+        setReconciliation(null);
+      }
+    } catch (err: unknown) {
+      setNotice({ type: 'error', text: extractErrMsg(err, 'Không thể tải danh sách chiến dịch') });
     } finally {
       setLoading(false);
     }
+  }, [hotelId, isAdmin]);
+
+  useEffect(() => {
+    if (hotelId) {
+      void Promise.resolve().then(fetchHotelData);
+    }
+  }, [hotelId, fetchHotelData]);
+
+  // Chỉ ADMIN hoặc Quản lý khách sạn (MANAGER / QUAN_LY) được phép tạo / sửa / kích hoạt
+  const canManage = useMemo(() => {
+    if (isAdmin) return true;
+    if (catalog) return Boolean(catalog.canManage);
+    const activeAssignment = hotelOptions.find((h) => h.id === hotelId);
+    const role = (activeAssignment?.staffRole || '').toUpperCase();
+    return role === 'MANAGER' || role === 'QUAN_LY';
+  }, [isAdmin, catalog, hotelOptions, hotelId]);
+
+  const catalogRooms: HotelPromotionCatalogRoom[] = useMemo(
+    () => catalog?.rooms || [],
+    [catalog],
+  );
+
+  const roomNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of catalogRooms) {
+      map.set(String(r.id), r.name);
+    }
+    return map;
+  }, [catalogRooms]);
+
+  const serviceNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of catalogRooms) {
+      for (const s of r.services || []) {
+        map.set(String(s.id), s.name);
+      }
+    }
+    return map;
+  }, [catalogRooms]);
+
+  // Các loại phòng đang được chọn trong form
+  const activeSelectedRooms = useMemo(() => {
+    if (roomSelectionMode === 'ALL_ROOMS') return catalogRooms;
+    const idSet = new Set(selectedRoomIds.map(String));
+    return catalogRooms.filter((r) => idSet.has(String(r.id)));
+  }, [roomSelectionMode, catalogRooms, selectedRoomIds]);
+
+  // Giá thuê gốc thấp nhất trong các loại phòng đang chọn (để kiểm tra số tiền giảm mặc định < giá gốc phòng)
+  const lowestSelectedRoom = useMemo(() => {
+    if (activeSelectedRooms.length === 0) return null;
+    return [...activeSelectedRooms].sort(
+      (a, b) => Number(a.pricePerNight || 0) - Number(b.pricePerNight || 0),
+    )[0];
+  }, [activeSelectedRooms]);
+
+  // Hợp nhất toàn bộ dịch vụ CÓ THU PHÍ của khách sạn (mọi phòng có dịch vụ này cộng vào đơn sẽ được tính giảm giá)
+  const billableRoomServices: AggregatedRoomService[] = useMemo(() => {
+    const map = new Map<string, AggregatedRoomService>();
+    for (const room of catalogRooms) {
+      for (const svc of room.services || []) {
+        if (svc.isComplimentary || Number(svc.basePrice || 0) <= 0) continue;
+        const sid = String(svc.id);
+        const existing = map.get(sid);
+        if (existing) {
+          if (!existing.includedInRoomIds.includes(String(room.id))) {
+            existing.includedInRoomIds.push(String(room.id));
+            existing.includedInRoomNames.push(room.name);
+          }
+        } else {
+          map.set(sid, {
+            ...svc,
+            id: sid,
+            basePrice: Number(svc.basePrice || 0),
+            includedInRoomIds: [String(room.id)],
+            includedInRoomNames: [room.name],
+          });
+        }
+      }
+    }
+    return [...map.values()];
+  }, [catalogRooms]);
+
+  // Danh sách các gói dịch vụ đang thực sự được áp dụng giảm giá (khi promotionKind === 'ROOM_SERVICE')
+  const activeSelectedServices = useMemo(() => {
+    if (serviceSelectionMode === 'ALL_ROOM_SERVICES') return billableRoomServices;
+    const idSet = new Set(selectedServiceIds.map(String));
+    return billableRoomServices.filter((s) => idSet.has(s.id));
+  }, [serviceSelectionMode, billableRoomServices, selectedServiceIds]);
+
+  // Gói dịch vụ có giá gốc thấp nhất trong danh sách dịch vụ được chọn (để kiểm tra số tiền giảm mặc định < giá gốc dịch vụ)
+  const lowestSelectedService = useMemo(() => {
+    if (activeSelectedServices.length === 0) return null;
+    return [...activeSelectedServices].sort(
+      (a, b) => Number(a.basePrice || 0) - Number(b.basePrice || 0),
+    )[0];
+  }, [activeSelectedServices]);
+
+  const editingMeta = useMemo(
+    () => (editingCampaign ? resolveCampaignEditMeta(editingCampaign, canManage) : null),
+    [editingCampaign, canManage],
+  );
+  const isFormHardLocked = formMode === 'edit' && editingMeta !== null && !editingMeta.canEdit;
+
+  const filteredCampaigns = useMemo(() => {
+    if (kindFilter === 'ALL') return campaigns;
+    return campaigns.filter((c) => resolveCampaignKind(c) === kindFilter);
+  }, [campaigns, kindFilter]);
+
+  const roomCampaignCount = useMemo(
+    () => campaigns.filter((c) => resolveCampaignKind(c) === 'ROOM_RENTAL').length,
+    [campaigns],
+  );
+  const serviceCampaignCount = useMemo(
+    () => campaigns.filter((c) => resolveCampaignKind(c) === 'ROOM_SERVICE').length,
+    [campaigns],
+  );
+
+  const handleToggleRoom = (roomId: string) => {
+    if (isFormHardLocked) return;
+    setSelectedRoomIds((prev) => {
+      const nextRoomIds = prev.includes(roomId)
+        ? prev.filter((id) => id !== roomId)
+        : [...prev, roomId];
+      const nextRoomSet = new Set(nextRoomIds);
+      const validSvcSet = new Set<string>();
+      for (const r of catalogRooms) {
+        if (nextRoomSet.has(String(r.id))) {
+          for (const s of r.services || []) {
+            if (!s.isComplimentary && Number(s.basePrice || 0) > 0) {
+              validSvcSet.add(String(s.id));
+            }
+          }
+        }
+      }
+      setSelectedServiceIds((prevSvcs) => prevSvcs.filter((sid) => validSvcSet.has(sid)));
+      return nextRoomIds;
+    });
   };
 
-  const handleCreateCampaign = async (e: React.FormEvent) => {
+  const handleToggleService = (serviceId: string) => {
+    if (isFormHardLocked) return;
+    setSelectedServiceIds((prev) =>
+      prev.includes(serviceId) ? prev.filter((id) => id !== serviceId) : [...prev, serviceId],
+    );
+  };
+
+  const openCreateModal = (initialKind: PromotionProgramKind) => {
+    if (!canManage) return;
+    setFormMode('create');
+    setEditingCampaign(null);
+    setPromotionKind(initialKind);
+    setCode('');
+    setName('');
+    setStartDateTimeLocal(defaultStartDateTimeLocal());
+    setEndDateTimeLocal(defaultEndDateTimeLocal());
+    setRoomSelectionMode(initialKind === 'ROOM_SERVICE' ? 'ALL_ROOMS' : 'SELECTED_ROOMS');
+    setSelectedRoomIds(catalogRooms.length > 0 ? [String(catalogRooms[0].id)] : []);
+    setServiceSelectionMode('SELECTED_ROOM_SERVICES');
+    setSelectedServiceIds([]);
+    setUseCustomServiceHours(false);
+    setServiceStartHour(14);
+    setServiceEndHour(17);
+    setDiscountType('PERCENT');
+    setDiscountValue(20);
+    setFloorPrice(0);
+    setMinNights(1);
+    setMinRooms(1);
+    setMaxDiscountPerBooking('');
+    setBudgetTotal('');
+    setBenefitKind('ROOM_PRICE_ADJUSTMENT');
+    setExistingBookingsEligible(true);
+    setRetroactiveMode(false);
+    setFormOpen(true);
+  };
+
+  const openEditModal = (c: PromotionCampaignItem) => {
+    if (!canManage) return;
+    const kind = resolveCampaignKind(c);
+    const pkg = c.packageConfig;
+    const resolvedRoomMode: RoomSelectionMode =
+      kind === 'ROOM_SERVICE'
+        ? 'ALL_ROOMS'
+        : pkg?.roomSelectionMode ||
+          (c.targetScope === 'ALL_ROOMS' || c.targetScope === 'ALL_SERVICES'
+            ? 'ALL_ROOMS'
+            : 'SELECTED_ROOMS');
+    const resolvedSvcMode: ServiceSelectionMode =
+      pkg?.serviceSelectionMode === 'ALL_ROOM_SERVICES' || c.targetScope === 'ALL_SERVICES'
+        ? 'ALL_ROOM_SERVICES'
+        : 'SELECTED_ROOM_SERVICES';
+
+    const effectiveDiscType: StandardDiscountType =
+      (kind === 'ROOM_SERVICE' ? pkg?.serviceDiscountType || c.discountType : c.discountType) ===
+      'PERCENT'
+        ? 'PERCENT'
+        : 'FIXED_AMOUNT';
+
+    const effectiveDiscVal =
+      kind === 'ROOM_SERVICE' && pkg?.serviceDiscountValue !== undefined
+        ? Number(pkg.serviceDiscountValue)
+        : Number(c.discountValue || 0);
+
+    const initialStartDt = c.bookableStartAt
+      ? toLocalDateTimeInputValue(new Date(c.bookableStartAt))
+      : `${c.stayStartDate || defaultTomorrowDate()}T00:00`;
+    const fallbackInclusiveEnd = exclusiveToInclusiveDate(
+      c.stayEndExclusiveDate,
+      c.stayStartDate || defaultEndDate(),
+    );
+    const initialEndDt = c.bookableEndAt
+      ? toLocalDateTimeInputValue(new Date(c.bookableEndAt))
+      : `${fallbackInclusiveEnd}T23:59`;
+
+    setFormMode('edit');
+    setEditingCampaign(c);
+    setPromotionKind(kind);
+    setCode(c.code);
+    setName(c.name);
+    setStartDateTimeLocal(initialStartDt);
+    setEndDateTimeLocal(initialEndDt);
+    setRoomSelectionMode(resolvedRoomMode);
+    setSelectedRoomIds(
+      Array.isArray(c.targetRoomIds) && c.targetRoomIds.length > 0
+        ? c.targetRoomIds.map(String)
+        : resolvedRoomMode === 'ALL_ROOMS'
+        ? catalogRooms.map((r) => String(r.id))
+        : [],
+    );
+    setServiceSelectionMode(resolvedSvcMode);
+    setSelectedServiceIds(
+      Array.isArray(c.targetServiceIds) ? c.targetServiceIds.map(String) : [],
+    );
+
+    const hasCustomHours =
+      kind === 'ROOM_SERVICE' &&
+      c.serviceStartHour !== null &&
+      c.serviceStartHour !== undefined &&
+      c.serviceEndHour !== null &&
+      c.serviceEndHour !== undefined &&
+      !(Number(c.serviceStartHour) === 0 && Number(c.serviceEndHour) === 24);
+    setUseCustomServiceHours(hasCustomHours);
+    setServiceStartHour(hasCustomHours ? Number(c.serviceStartHour) : 14);
+    setServiceEndHour(hasCustomHours ? Number(c.serviceEndHour) : 17);
+
+    setDiscountType(effectiveDiscType);
+    setDiscountValue(effectiveDiscVal);
+    setFloorPrice(Number(c.floorPrice || 0));
+    setMinNights(Number(c.minNights || 1));
+    setMinRooms(Number(c.minRooms || 1));
+    setMaxDiscountPerBooking(
+      c.maxDiscountPerBooking !== null && c.maxDiscountPerBooking !== undefined
+        ? String(c.maxDiscountPerBooking)
+        : '',
+    );
+    setBudgetTotal(
+      c.budgetTotal !== null && c.budgetTotal !== undefined ? String(c.budgetTotal) : '',
+    );
+    setBenefitKind(
+      c.benefitKind === 'SERVICE_BENEFIT_CREDIT'
+        ? 'SERVICE_BENEFIT_CREDIT'
+        : 'ROOM_PRICE_ADJUSTMENT',
+    );
+    setExistingBookingsEligible(Boolean(c.existingBookingsEligible));
+    setRetroactiveMode(Boolean(c.retroactiveMode));
+    setFormOpen(true);
+  };
+
+  // Kiểm tra đầy đủ ràng buộc trên giao diện theo đúng loại chương trình đã chọn
+  const formValidationError = useMemo(() => {
+    if (isFormHardLocked) {
+      return editingMeta?.lockReason || 'Biểu mẫu chỉnh sửa đã bị khóa.';
+    }
+    if (!name.trim()) return 'Vui lòng nhập tên chương trình giảm giá.';
+    if (formMode === 'create' && !code.trim()) return 'Vui lòng nhập mã chương trình.';
+    if (!startDateTimeLocal || !endDateTimeLocal) {
+      return 'Vui lòng chọn đầy đủ thời gian bắt đầu và thời gian kết thúc chương trình.';
+    }
+
+    const startDt = new Date(startDateTimeLocal);
+    const endDt = new Date(endDateTimeLocal);
+    if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())) {
+      return 'Định dạng thời gian bắt đầu hoặc kết thúc không hợp lệ.';
+    }
+
+    const startDatePart = startDateTimeLocal.slice(0, 10);
+    const todayStr = todayLocalDateStr();
+    if ((formMode === 'create' || !editingMeta?.hasStarted) && startDatePart < todayStr) {
+      return 'Thời gian bắt đầu chương trình không được chọn trước ngày hiện tại.';
+    }
+    if (endDt.getTime() <= startDt.getTime()) {
+      return 'Thời gian kết thúc chương trình bắt buộc phải sau thời gian bắt đầu.';
+    }
+    if (endDt.getTime() - startDt.getTime() < MIN_CAMPAIGN_DURATION_MS) {
+      return 'Một chương trình giảm giá tối thiểu phải diễn ra trong vòng 1 ngày (tối thiểu đủ 24 giờ).';
+    }
+
+    if (promotionKind === 'ROOM_RENTAL' && activeSelectedRooms.length === 0) {
+      return 'Chương trình giảm giá thuê phòng bắt buộc phải chọn ít nhất 1 loại phòng áp dụng.';
+    }
+
+    if (promotionKind === 'ROOM_SERVICE') {
+      if (billableRoomServices.length === 0) {
+        return 'Khách sạn hiện chưa có gói dịch vụ có thu phí nào (> 0₫) để tạo chương trình giảm giá dịch vụ.';
+      }
+      if (activeSelectedServices.length === 0) {
+        return 'Chương trình giảm giá dịch vụ bắt buộc phải chọn ít nhất 1 loại dịch vụ áp dụng.';
+      }
+      if (useCustomServiceHours && serviceStartHour >= serviceEndHour) {
+        return 'Giờ bắt đầu áp dụng gói dịch vụ phải nhỏ hơn giờ kết thúc.';
+      }
+    }
+
+    if (!Number.isFinite(discountValue) || discountValue <= 0) {
+      return 'Giá trị giảm giá phải lớn hơn 0.';
+    }
+
+    if (discountType === 'PERCENT') {
+      if (discountValue >= MAX_DISCOUNT_PERCENT_EXCLUSIVE) {
+        return `Tỷ lệ phần trăm giảm giá chỉ được phép dưới ${MAX_DISCOUNT_PERCENT_EXCLUSIVE}% (tối đa < ${MAX_DISCOUNT_PERCENT_EXCLUSIVE}%, không được từ ${MAX_DISCOUNT_PERCENT_EXCLUSIVE}% trở lên).`;
+      }
+    } else {
+      // FIXED_AMOUNT: Bắt buộc nhỏ hơn giá tiền gốc của phòng hoặc của gói dịch vụ
+      if (promotionKind === 'ROOM_RENTAL' && lowestSelectedRoom) {
+        const minRoomPrice = Number(lowestSelectedRoom.pricePerNight || 0);
+        if (discountValue >= minRoomPrice) {
+          return `Số tiền giảm mặc định (${discountValue.toLocaleString('vi-VN')} ₫) bắt buộc phải ít hơn giá thuê phòng gốc của "${lowestSelectedRoom.name}" (${minRoomPrice.toLocaleString('vi-VN')} ₫/đêm).`;
+        }
+      }
+      if (promotionKind === 'ROOM_SERVICE' && lowestSelectedService) {
+        const minSvcPrice = Number(lowestSelectedService.basePrice || 0);
+        if (discountValue >= minSvcPrice) {
+          return `Số tiền giảm mặc định (${discountValue.toLocaleString('vi-VN')} ₫) bắt buộc phải ít hơn giá gốc của gói dịch vụ "${lowestSelectedService.name}" (${minSvcPrice.toLocaleString('vi-VN')} ₫/${lowestSelectedService.unit}).`;
+        }
+      }
+    }
+
+    return null;
+  }, [
+    isFormHardLocked,
+    editingMeta,
+    name,
+    formMode,
+    code,
+    startDateTimeLocal,
+    endDateTimeLocal,
+    activeSelectedRooms.length,
+    promotionKind,
+    billableRoomServices.length,
+    activeSelectedServices.length,
+    useCustomServiceHours,
+    serviceStartHour,
+    serviceEndHour,
+    discountValue,
+    discountType,
+    lowestSelectedRoom,
+    lowestSelectedService,
+  ]);
+
+  const handleSubmitCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!hotelId || !code.trim() || !name.trim()) return;
-    const parsedTargetIds = targetIdsText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (!canManage || !hotelId || isFormHardLocked) return;
+    if (formValidationError) {
+      setNotice({ type: 'error', text: formValidationError });
+      return;
+    }
+
+    const isRoomRental = promotionKind === 'ROOM_RENTAL';
+    const effectiveTargetServiceIds = !isRoomRental
+      ? activeSelectedServices.map((s) => s.id)
+      : undefined;
+
+    const startDtIso = new Date(startDateTimeLocal).toISOString();
+    const endDtIso = new Date(endDateTimeLocal).toISOString();
+    const derivedStartDate = startDateTimeLocal.slice(0, 10);
+    const derivedEndDate = endDateTimeLocal.slice(0, 10);
+
+    const payload = {
+      name: name.trim(),
+      promotionKind,
+      roomSelectionMode: isRoomRental ? roomSelectionMode : ('ALL_ROOMS' as const),
+      applyRoomDiscount: isRoomRental,
+      applyServiceDiscount: !isRoomRental,
+      serviceSelectionMode: isRoomRental ? ('NONE' as const) : serviceSelectionMode,
+      serviceDiscountType: isRoomRental ? undefined : discountType,
+      serviceDiscountValue: isRoomRental ? undefined : Number(discountValue),
+      chargeComponentType: isRoomRental ? 'ROOM_NIGHT' : 'SERVICE_ITEM',
+      targetScope: isRoomRental
+        ? roomSelectionMode === 'ALL_ROOMS'
+          ? ('ALL_ROOMS' as const)
+          : ('ROOM_IDS' as const)
+        : ('SERVICE_IDS' as const),
+      targetRoomIds:
+        isRoomRental && roomSelectionMode === 'SELECTED_ROOMS' ? selectedRoomIds : undefined,
+      targetServiceIds: effectiveTargetServiceIds,
+      stayStartDate:
+        formMode === 'edit' && editingMeta?.hasStarted
+          ? editingCampaign?.stayStartDate
+          : derivedStartDate,
+      stayEndDate: derivedEndDate > derivedStartDate ? derivedEndDate : undefined,
+      bookableStartAt:
+        formMode === 'edit' && editingMeta?.hasStarted ? undefined : startDtIso,
+      bookableEndAt: endDtIso,
+      serviceStartHour: !isRoomRental ? (useCustomServiceHours ? Number(serviceStartHour) : 0) : undefined,
+      serviceEndHour: !isRoomRental ? (useCustomServiceHours ? Number(serviceEndHour) : 24) : undefined,
+      discountType,
+      discountValue: Number(discountValue),
+      floorPrice: isRoomRental ? Number(floorPrice || 0) : 0,
+      minNights: Number(minNights || 1),
+      minRooms: Number(minRooms || 1),
+      minGuests: Number(minGuests || 1),
+      maxDiscountPerBooking: maxDiscountPerBooking ? Number(maxDiscountPerBooking) : undefined,
+      budgetTotal: budgetTotal ? Number(budgetTotal) : undefined,
+      benefitKind,
+      existingBookingsEligible,
+      retroactiveMode,
+      packageConfig: {
+        promotionKind,
+        roomSelectionMode: isRoomRental ? roomSelectionMode : ('ALL_ROOMS' as const),
+        applyRoomDiscount: isRoomRental,
+        applyServiceDiscount: !isRoomRental,
+        serviceSelectionMode: isRoomRental ? ('NONE' as const) : serviceSelectionMode,
+        serviceDiscountType: isRoomRental ? undefined : discountType,
+        serviceDiscountValue: isRoomRental ? 0 : Number(discountValue),
+      },
+    };
+
     try {
       setSubmitting(true);
-      const res = await promotionsApi.createCampaign({
-        hotelId,
-        code: code.trim(),
-        name: name.trim(),
-        chargeComponentType,
-        targetScope,
-        targetRoomIds: targetScope === 'ROOM_IDS' ? parsedTargetIds : undefined,
-        targetServiceIds: targetScope === 'SERVICE_IDS' ? parsedTargetIds : undefined,
-        stayStartDate,
-        stayEndDate,
-        serviceStartHour: chargeComponentType === 'SERVICE_ITEM' ? Number(serviceStartHour) : undefined,
-        serviceEndHour: chargeComponentType === 'SERVICE_ITEM' ? Number(serviceEndHour) : undefined,
-        discountType,
-        discountValue: Number(discountValue),
-        floorPrice: Number(floorPrice || 0),
-        minNights: Number(minNights || 1),
-        minRooms: Number(minRooms || 1),
-        minGuests: Number(minGuests || 1),
-        maxDiscountPerBooking: maxDiscountPerBooking ? Number(maxDiscountPerBooking) : undefined,
-        budgetTotal: budgetTotal ? Number(budgetTotal) : undefined,
-        benefitKind,
-        existingBookingsEligible,
-        retroactiveMode,
-        packageConfig:
-          quotaQuantity > 0 && quotaServiceCode.trim()
-            ? {
-                includedQuotas: [
-                  {
-                    serviceCode: quotaServiceCode.trim().toUpperCase(),
-                    serviceName: quotaServiceName.trim() || quotaServiceCode.trim(),
-                    quantity: Number(quotaQuantity),
-                  },
-                ],
-              }
-            : undefined,
-      });
-      setCreateOpen(false);
-      setCode('');
-      setName('');
-      setTargetIdsText('');
-      const warnCount = res.conflictWarnings?.length || 0;
+      if (formMode === 'edit' && editingCampaign) {
+        const res = await promotionsApi.updateCampaign(hotelId, editingCampaign.id, payload);
+        void promotionsApi.revalidateHotelPromotions(hotelId, 'PROMOTION_UPDATED');
+        const warnCount = res.conflictWarnings?.length || 0;
+        setNotice({
+          type: 'success',
+          text:
+            warnCount > 0
+              ? `Đã cập nhật chương trình "${res.campaign.name}" (v${res.campaign.version}) kèm ${warnCount} cảnh báo xung đột cần lưu ý.`
+              : `Đã cập nhật chương trình "${res.campaign.name}" (phiên bản v${res.campaign.version}) thành công.`,
+        });
+      } else {
+        const res = await promotionsApi.createCampaign({
+          ...payload,
+          stayStartDate: derivedStartDate,
+          hotelId,
+          code: code.trim(),
+        });
+        void promotionsApi.revalidateHotelPromotions(hotelId, 'PROMOTION_CREATED');
+        const warnCount = res.conflictWarnings?.length || 0;
+        setNotice({
+          type: 'success',
+          text:
+            warnCount > 0
+              ? `Đã tạo chương trình nháp nhưng phát hiện ${warnCount} cảnh báo trùng phạm vi/ngày. Vui lòng kiểm tra trước khi kích hoạt.`
+              : `Đã tạo chương trình ${
+                  isRoomRental ? 'giảm giá thuê phòng' : 'giảm giá dịch vụ của phòng'
+                } thành công.`,
+        });
+      }
+      setFormOpen(false);
+      await fetchHotelData();
+    } catch (err: unknown) {
       setNotice({
-        type: 'success',
-        text:
-          warnCount > 0
-            ? `Đã lưu bản nháp nhưng phát hiện ${warnCount} cảnh báo trùng phạm vi/ngày. Vui lòng kiểm tra trước khi kích hoạt.`
-            : 'Đã tạo bản nháp chương trình khuyến mãi thành công!',
+        type: 'error',
+        text: extractErrMsg(
+          err,
+          formMode === 'edit'
+            ? 'Không thể cập nhật chương trình giảm giá'
+            : 'Không thể tạo chương trình giảm giá',
+        ),
       });
-      await fetchCampaigns();
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể tạo chương trình' });
     } finally {
       setSubmitting(false);
     }
@@ -187,35 +823,47 @@ export default function PromotionsManagementPage() {
     try {
       const res = await promotionsApi.previewCampaign(id);
       if (res.canPublish) {
-        setNotice({ type: 'success', text: `Chiến dịch #${id} hợp lệ, không có xung đột giảm chồng và sẵn sàng kích hoạt!` });
+        setNotice({
+          type: 'success',
+          text: `Chiến dịch #${id} hợp lệ, không có xung đột giảm chồng và sẵn sàng kích hoạt.`,
+        });
       } else {
         setNotice({
           type: 'error',
           text: `Phát hiện xung đột giảm chồng: ${res.conflicts.map((c) => c.reason).join('; ')}`,
         });
       }
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể kiểm tra chiến dịch' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', text: extractErrMsg(err, 'Không thể kiểm tra chiến dịch') });
     }
   };
 
   const handleActivate = async (id: string) => {
     try {
       await promotionsApi.activateCampaign(id);
-      setNotice({ type: 'success', text: `Đã kích hoạt chiến dịch #${id} và quét quyền lợi các đơn hợp lệ!` });
-      await fetchCampaigns();
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Chặn kích hoạt do xung đột chồng chương trình' });
+      setNotice({
+        type: 'success',
+        text: `Đã kích hoạt chiến dịch #${id} và đồng bộ quyền lợi các đơn hợp lệ.`,
+      });
+      await fetchHotelData();
+    } catch (err: unknown) {
+      setNotice({
+        type: 'error',
+        text: extractErrMsg(err, 'Chặn kích hoạt do xung đột chồng chương trình'),
+      });
     }
   };
 
   const handlePause = async (id: string) => {
     try {
       await promotionsApi.pauseCampaign(id, 'Tạm dừng cấp mới từ Dashboard');
-      setNotice({ type: 'success', text: `Đã tạm dừng chiến dịch #${id} (giữ nguyên các quyền lợi đã cấp).` });
-      await fetchCampaigns();
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể tạm dừng chiến dịch' });
+      setNotice({
+        type: 'success',
+        text: `Đã tạm dừng chiến dịch #${id} (giữ nguyên các quyền lợi đã cấp).`,
+      });
+      await fetchHotelData();
+    } catch (err: unknown) {
+      setNotice({ type: 'error', text: extractErrMsg(err, 'Không thể tạm dừng chiến dịch') });
     }
   };
 
@@ -224,202 +872,465 @@ export default function PromotionsManagementPage() {
     try {
       const data = await promotionsApi.getBookingFolio(inspectBookingId.trim());
       setFolio(data);
-    } catch (err: any) {
-      setNotice({ type: 'error', text: err?.response?.data?.message || 'Không thể tra cứu sổ quyền lợi booking' });
+    } catch (err: unknown) {
+      setNotice({
+        type: 'error',
+        text: extractErrMsg(err, 'Không thể tra cứu sổ quyền lợi đơn đặt phòng'),
+      });
     }
   };
 
-  return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <Sparkles className="w-7 h-7 text-indigo-600" />
-            Quản Lý Khuyến Mãi, Giá Đêm & Sổ Quyền Lợi Khách Hàng
-          </h1>
-          <p className="text-xs text-gray-500 mt-1">
-            Ngăn giảm chồng cùng dòng tiền phòng/dịch vụ, tính giá theo từng đêm [checkIn, checkOut), bảo toàn số tiền VNPay đã thu và hạch toán cấn trừ/hoàn tiền minh bạch.
-          </p>
-        </div>
+  const getCampaignStatusBadge = (status: string) => {
+    if (status === 'ACTIVE') return <Badge variant="success" size="sm" dot>Đang chạy</Badge>;
+    if (status === 'PAUSED') return <Badge variant="warning" size="sm">Tạm dừng</Badge>;
+    if (status === 'DRAFT') return <Badge variant="default" size="sm">Bản nháp</Badge>;
+    return <Badge variant="info" size="sm">{status}</Badge>;
+  };
 
-        <div className="flex items-center gap-2">
-          {hotelOptions.length > 0 && (
-            <select
-              value={hotelId}
-              onChange={(e) => setHotelId(e.target.value)}
-              className="px-3 py-2 border border-gray-300 rounded-lg text-xs font-medium bg-white"
-            >
-              {hotelOptions.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name} (#{h.id})
-                </option>
-              ))}
-            </select>
-          )}
-          <Button size="sm" onClick={() => setCreateOpen(true)} className="flex items-center gap-1.5">
-            <Plus className="w-4 h-4" />
-            Tạo Chương Trình Mới
-          </Button>
-          <Button size="sm" variant="outline" onClick={fetchCampaigns}>
-            <RefreshCw className="w-4 h-4" />
-          </Button>
-        </div>
+  const renderCampaignSummary = (c: PromotionCampaignItem) => {
+    const meta = resolveCampaignEditMeta(c, canManage);
+    const pkg = c.packageConfig;
+    const isRoomModeAll =
+      pkg?.roomSelectionMode === 'ALL_ROOMS' ||
+      c.targetScope === 'ALL_ROOMS' ||
+      c.targetScope === 'ALL_SERVICES';
+
+    const roomSummary = isRoomModeAll
+      ? `Tất cả loại phòng (${catalogRooms.length || 'toàn khách sạn'})`
+      : `${(c.targetRoomIds || []).length} loại phòng: ${(c.targetRoomIds || [])
+          .map((id) => roomNameMap.get(String(id)) || `#${id}`)
+          .slice(0, 3)
+          .join(', ')}${(c.targetRoomIds || []).length > 3 ? '…' : ''}`;
+
+    const serviceSummary =
+      meta.kind === 'ROOM_SERVICE'
+        ? pkg?.serviceSelectionMode === 'ALL_ROOM_SERVICES' || c.targetScope === 'ALL_SERVICES'
+          ? 'Tất cả dịch vụ thu phí thuộc phòng đã chọn'
+          : `${(c.targetServiceIds || []).length} gói dịch vụ: ${(c.targetServiceIds || [])
+              .map((id) => serviceNameMap.get(String(id)) || `#${id}`)
+              .slice(0, 3)
+              .join(', ')}${(c.targetServiceIds || []).length > 3 ? '…' : ''}`
+        : null;
+
+    const effectiveDiscType =
+      meta.kind === 'ROOM_SERVICE' ? pkg?.serviceDiscountType || c.discountType : c.discountType;
+    const effectiveDiscVal =
+      meta.kind === 'ROOM_SERVICE' && pkg?.serviceDiscountValue !== undefined
+        ? Number(pkg.serviceDiscountValue)
+        : Number(c.discountValue || 0);
+
+    return { meta, roomSummary, serviceSummary, effectiveDiscType, effectiveDiscVal };
+  };
+
+  const fieldCls =
+    'w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/25 disabled:opacity-60 disabled:cursor-not-allowed';
+
+  if (!accessChecked) {
+    return (
+      <div className="space-y-4">
+        <div className="h-10 w-72 rounded-xl ops-skeleton" />
+        <div className="h-64 w-full rounded-2xl ops-skeleton" />
       </div>
+    );
+  }
+
+  if (blocked404 || (!isAdmin && !canManage)) {
+    return <NotFound />;
+  }
+
+  return (
+    <div className="space-y-6">
+      <Breadcrumb
+        pageTitle="Quản lý chương trình giảm giá & sổ quyền lợi"
+        description="Tách biệt rõ 2 loại chương trình: (1) Giảm giá thuê phòng khách sạn và (2) Giảm giá gói dịch vụ của phòng. Trần giảm dưới 70%, nhỏ hơn giá gốc, tự khóa sửa khi đang diễn ra & đã có đơn sử dụng."
+        actions={
+          <>
+            {hotelOptions.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 h-9 text-xs">
+                <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                <select
+                  value={hotelId}
+                  onChange={(e) => setHotelId(e.target.value)}
+                  className="outline-none font-medium text-slate-800 dark:text-slate-100 bg-transparent"
+                >
+                  {hotelOptions.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name} (#{h.id})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {canManage && (
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => openCreateModal('ROOM_RENTAL')}
+                  leftIcon={<BedDouble className="w-4 h-4" />}
+                >
+                  + Giảm giá thuê phòng
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openCreateModal('ROOM_SERVICE')}
+                  leftIcon={<Sparkles className="w-4 h-4 text-sky-600 dark:text-sky-400" />}
+                >
+                  + Giảm giá dịch vụ phòng
+                </Button>
+              </>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={fetchHotelData}
+              disabled={loading}
+              aria-label="Làm mới danh sách khuyến mãi"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </Button>
+          </>
+        }
+      />
+
+      {!loading && !canManage && (
+        <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 flex items-start gap-2.5">
+          <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              Chế độ Chỉ Xem dành cho Nhân viên:
+            </span>{' '}
+            Nhân viên chỉ được xem danh sách chương trình giảm giá và tra cứu sổ quyền lợi. Quyền tạo mới và chỉnh sửa chỉ dành cho{' '}
+            <strong>Quản lý khách sạn</strong> hoặc <strong>Quản trị viên</strong>.
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div
-          className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between ${
+          className={`p-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between ${
             notice.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-red-50 border-red-200 text-red-800'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200'
+              : 'bg-red-50 border-red-200 text-red-800 dark:bg-red-950/40 dark:border-red-800 dark:text-red-200'
           }`}
         >
           <span>{notice.text}</span>
-          <button onClick={() => setNotice(null)} className="underline ml-3">
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="underline ml-3 cursor-pointer"
+          >
             Đóng
           </button>
         </div>
       )}
 
-      {reconciliation && (
-        <div className="space-y-2.5">
+      {canManage && reconciliation && (
+        <div className="space-y-3 tabular-nums">
           {reconciliation.isDemoMode !== false && (
-            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold flex items-center justify-between">
+            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 font-medium flex flex-wrap items-center justify-between gap-2">
               <span>
-                Môi trường demo — không có chuyển tiền thật (Chế độ hoàn tiền: {reconciliation.refundProviderMode || 'MOCK'})
+                Chế độ đối soát hoàn tiền:{' '}
+                <strong>{reconciliation.refundProviderMode || 'MOCK'}</strong>
               </span>
               <span>
-                Đang chờ xử lý/đối soát: {Number(reconciliation.financialSummary?.pendingRefundIntentsCount || 0)} lệnh
+                Đang chờ xử lý / đối soát:{' '}
+                <strong>
+                  {Number(reconciliation.financialSummary?.pendingRefundIntentsCount || 0)} lệnh
+                </strong>
               </span>
             </div>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 text-xs">
-              <span className="text-gray-500 block">Tổng quyền lợi đã cấp (Granted):</span>
-              <span className="text-base font-extrabold text-indigo-700">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 text-xs">
+              <span className="text-slate-500 dark:text-slate-400 block">Tổng quyền lợi đã cấp</span>
+              <span className="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5 block">
                 {Number(reconciliation.financialSummary?.totalGranted || 0).toLocaleString('vi-VN')} ₫
               </span>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 text-xs">
-              <span className="text-gray-500 block">Đã cấn trừ Dịch Vụ (Redeemed):</span>
-              <span className="text-base font-extrabold text-emerald-700">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 text-xs">
+              <span className="text-slate-500 dark:text-slate-400 block">Đã cấn trừ dịch vụ</span>
+              <span className="text-base font-bold text-emerald-700 dark:text-emerald-400 mt-0.5 block">
                 {Number(reconciliation.financialSummary?.totalRedeemed || 0).toLocaleString('vi-VN')} ₫
               </span>
             </div>
-            <div className="bg-white border border-amber-200 rounded-xl p-3.5 text-xs">
-              <span className="text-gray-500 block">Đã mô phỏng hoàn (Chưa thực chi):</span>
-              <span className="text-base font-extrabold text-amber-700">
-                {Number(reconciliation.financialSummary?.totalSimulatedRefunded || 0).toLocaleString('vi-VN')} ₫
+            <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/60 rounded-xl p-3.5 text-xs">
+              <span className="text-slate-500 dark:text-slate-400 block">Đã mô phỏng hoàn</span>
+              <span className="text-base font-bold text-amber-700 dark:text-amber-300 mt-0.5 block">
+                {Number(
+                  reconciliation.financialSummary?.totalSimulatedRefunded || 0,
+                ).toLocaleString('vi-VN')}{' '}
+                ₫
               </span>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 text-xs">
-              <span className="text-gray-500 block">Đã xác nhận hoàn (Sandbox/Settled):</span>
-              <span className="text-base font-extrabold text-blue-700">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 text-xs">
+              <span className="text-slate-500 dark:text-slate-400 block">Đã xác nhận hoàn</span>
+              <span className="text-base font-bold text-sky-700 dark:text-sky-400 mt-0.5 block">
                 {Number(reconciliation.financialSummary?.totalRefunded || 0).toLocaleString('vi-VN')} ₫
               </span>
             </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 text-xs">
-              <span className="text-gray-500 block">Đối soát Sổ cái ↔ Tài khoản:</span>
-              <span className={`text-base font-extrabold ${reconciliation.discrepanciesCount > 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 text-xs">
+              <span className="text-slate-500 dark:text-slate-400 block">Đối soát sổ cái</span>
+              <span
+                className={`text-base font-bold mt-0.5 block ${
+                  reconciliation.discrepanciesCount > 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
                 {reconciliation.discrepanciesCount === 0
-                  ? 'Khớp 100% (0 lệch)'
-                  : `Phát hiện ${reconciliation.discrepanciesCount} lệch`}
+                  ? 'Khớp 100%'
+                  : `Lệch ${reconciliation.discrepanciesCount}`}
               </span>
             </div>
           </div>
         </div>
       )}
 
-      <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
-          <h2 className="text-sm font-bold text-gray-900">Danh Sách Chương Trình Khuyến Mãi</h2>
-          <span className="text-xs text-gray-500">Chính sách: EXCLUSIVE (Chống giảm chồng)</span>
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xs overflow-hidden">
+        <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap justify-between items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Danh sách chương trình giảm giá
+            </h2>
+            <Badge variant={canManage ? 'brand' : 'default'} size="sm">
+              {canManage ? 'Quản lý / Admin' : 'Nhân viên · Chỉ xem'}
+            </Badge>
+          </div>
+
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 text-xs tabular-nums">
+            <button
+              type="button"
+              onClick={() => setKindFilter('ALL')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                kindFilter === 'ALL'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              Tất cả ({campaigns.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setKindFilter('ROOM_RENTAL')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                kindFilter === 'ROOM_RENTAL'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              Giảm thuê phòng ({roomCampaignCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setKindFilter('ROOM_SERVICE')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                kindFilter === 'ROOM_SERVICE'
+                  ? 'bg-sky-700 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              Giảm dịch vụ phòng ({serviceCampaignCount})
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-gray-50 text-gray-500 uppercase border-b border-gray-200">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="px-4 py-3">Mã & Tên Chương Trình</th>
-                <th className="px-3 py-3">Đêm áp dụng [start, end)</th>
+                <th className="px-4 py-3">Chương trình & Loại</th>
+                <th className="px-3 py-3">Thời gian & Lượt đơn</th>
+                <th className="px-3 py-3">Phạm vi áp dụng</th>
                 <th className="px-3 py-3">Mức giảm</th>
-                <th className="px-3 py-3">Bản chất quyền lợi</th>
                 <th className="px-3 py-3 text-center">Trạng thái</th>
                 <th className="px-4 py-3 text-right">Thao tác</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
               {loading ? (
-                <tr>
-                  <td colSpan={6} className="py-10 text-center text-gray-400">
-                    Đang tải chương trình khuyến mãi...
-                  </td>
-                </tr>
-              ) : campaigns.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-10 text-center text-gray-500">
-                    Chưa có chương trình khuyến mãi nào tại cơ sở này.
-                  </td>
-                </tr>
-              ) : (
-                campaigns.map((c) => (
-                  <tr key={c.id} className="hover:bg-gray-50/50">
-                    <td className="px-4 py-3">
-                      <div className="font-bold text-gray-900">{c.name}</div>
-                      <div className="text-[11px] font-mono text-indigo-600">{c.code}</div>
-                    </td>
-                    <td className="px-3 py-3 font-mono text-gray-700">
-                      [{c.stayStartDate}, {c.stayEndExclusiveDate})
-                    </td>
-                    <td className="px-3 py-3 font-bold text-emerald-700">
-                      {c.discountType === 'PERCENT'
-                        ? `${c.discountValue}% / đêm`
-                        : `${Number(c.discountValue).toLocaleString('vi-VN')}đ / đêm`}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-medium">
-                        {c.benefitKind}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-center">
-                      <span className="px-2.5 py-0.5 rounded-full font-bold bg-gray-100 text-gray-700">
-                        {c.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right space-x-2">
-                      {c.status === 'DRAFT' && (
-                        <>
-                          <Button size="sm" variant="outline" onClick={() => handlePreview(c.id)}>
-                            Kiểm Tra Xung Đột
-                          </Button>
-                          <Button size="sm" onClick={() => handleActivate(c.id)}>
-                            Duyệt & Kích Hoạt
-                          </Button>
-                        </>
-                      )}
-                      {c.status === 'ACTIVE' && (
-                        <Button size="sm" variant="outline" onClick={() => handlePause(c.id)}>
-                          Tạm dừng cấp mới
-                        </Button>
-                      )}
+                [0, 1, 2].map((i) => (
+                  <tr key={i}>
+                    <td colSpan={6} className="p-3">
+                      <div className="h-10 w-full rounded-lg ops-skeleton" />
                     </td>
                   </tr>
                 ))
+              ) : filteredCampaigns.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="py-12 text-center text-slate-500 dark:text-slate-400 text-xs sm:text-sm"
+                  >
+                    Chưa có chương trình giảm giá nào trong phân loại này.
+                  </td>
+                </tr>
+              ) : (
+                filteredCampaigns.map((c) => {
+                  const {
+                    meta,
+                    roomSummary,
+                    serviceSummary,
+                    effectiveDiscType,
+                    effectiveDiscVal,
+                  } = renderCampaignSummary(c);
+
+                  return (
+                    <tr
+                      key={c.id}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {c.name}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-mono text-brand-600 dark:text-brand-300">
+                            {c.code} · v{c.version}
+                          </span>
+                          {meta.kind === 'ROOM_RENTAL' ? (
+                            <Badge variant="success" size="sm">
+                              Giảm thuê phòng
+                            </Badge>
+                          ) : (
+                            <Badge variant="info" size="sm">
+                              Giảm dịch vụ phòng
+                            </Badge>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-3 py-3.5 text-xs text-slate-700 dark:text-slate-300">
+                        <div className="font-mono">
+                          [{c.stayStartDate}, {c.stayEndExclusiveDate})
+                        </div>
+                        <div className="mt-1 text-[11px]">
+                          {meta.lockedActiveWithOrders ? (
+                            <span className="text-red-600 dark:text-red-400 font-semibold">
+                              Đang diễn ra · {meta.usedOrdersCount} đơn đã dùng (Khóa sửa)
+                            </span>
+                          ) : meta.hasStarted ? (
+                            <span className="text-amber-700 dark:text-amber-400 font-medium">
+                              Đang diễn ra · Chưa có đơn dùng
+                            </span>
+                          ) : (
+                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                              Chưa bắt đầu · Cho phép sửa
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-3 py-3.5 text-xs text-slate-700 dark:text-slate-300 max-w-xs">
+                        <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                          Phòng: {roomSummary}
+                        </div>
+                        {serviceSummary && (
+                          <div className="text-[11px] text-sky-700 dark:text-sky-300 truncate mt-0.5">
+                            Dịch vụ: {serviceSummary}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="px-3 py-3.5 text-xs">
+                        <div
+                          className={`font-bold ${
+                            meta.kind === 'ROOM_RENTAL'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-sky-700 dark:text-sky-400'
+                          }`}
+                        >
+                          {effectiveDiscType === 'PERCENT'
+                            ? `-${effectiveDiscVal}%`
+                            : `-${effectiveDiscVal.toLocaleString('vi-VN')} ₫`}
+                          {meta.kind === 'ROOM_RENTAL' ? ' / đêm' : ' / gói DV'}
+                        </div>
+                      </td>
+
+                      <td className="px-3 py-3.5 text-center">{getCampaignStatusBadge(c.status)}</td>
+
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setDetailCampaign(c)}
+                            leftIcon={<Eye className="w-3.5 h-3.5" />}
+                          >
+                            Xem
+                          </Button>
+
+                          {canManage && meta.canEdit && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditModal(c)}
+                              leftIcon={<Pencil className="w-3.5 h-3.5" />}
+                            >
+                              Sửa
+                            </Button>
+                          )}
+
+                          {canManage && !meta.canEdit && meta.lockedActiveWithOrders && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditModal(c)}
+                              leftIcon={<Lock className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />}
+                              title={meta.lockReason || 'Đã khóa chỉnh sửa'}
+                            >
+                              Đã khóa sửa ({meta.usedOrdersCount} đơn)
+                            </Button>
+                          )}
+
+                          {canManage && (c.status === 'DRAFT' || c.status === 'PAUSED') && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handlePreview(c.id)}
+                              >
+                                Kiểm tra xung đột
+                              </Button>
+                              {c.status === 'DRAFT' && (
+                                <Button size="sm" onClick={() => handleActivate(c.id)}>
+                                  Duyệt & kích hoạt
+                                </Button>
+                              )}
+                            </>
+                          )}
+
+                          {canManage && c.status === 'ACTIVE' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handlePause(c.id)}
+                            >
+                              Tạm dừng
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm space-y-4">
+      {/* Tra cứu sổ quyền lợi theo Booking ID */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-2xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-              <Receipt className="w-4 h-4 text-indigo-600" />
-              Tra Cứu Sổ Quyền Lợi Hậu Thanh Toán & Lịch Sử Cấn Trừ Dịch Vụ (INV-P03 / INV-P14)
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-brand-600 dark:text-brand-400" />
+              <span>Tra cứu sổ quyền lợi hậu thanh toán & lịch sử cấn trừ dịch vụ</span>
             </h3>
-            <p className="text-xs text-gray-500">
-              Kiểm tra khoản giảm giá phát sinh sau VNPay PAID (không sửa số tiền giao dịch gốc) và lịch sử cấn trừ dịch vụ giặt ủi/spa.
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Kiểm tra khoản giảm giá phát sinh sau thanh toán VNPay và số dư cấn trừ dịch vụ đi kèm.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -427,324 +1338,715 @@ export default function PromotionsManagementPage() {
               type="text"
               value={inspectBookingId}
               onChange={(e) => setInspectBookingId(e.target.value)}
-              placeholder="Nhập ID Booking..."
-              className="px-3 py-1.5 border border-gray-300 rounded-lg text-xs"
+              placeholder="Nhập mã ID đơn đặt phòng..."
+              className="tabular-nums h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/25"
             />
             <Button size="sm" onClick={handleInspectBooking}>
-              Xem Sổ Quyền Lợi
+              Xem sổ quyền lợi
             </Button>
           </div>
         </div>
 
         {folio && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-gray-100 text-xs">
-            <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
-              <span className="text-gray-500">Tiền phòng gốc (Không đổi trên VNPay):</span>
-              <div className="text-lg font-black text-gray-900 mt-1">
+          <div className="tabular-nums grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+              <span className="text-slate-500 dark:text-slate-400">Tiền đơn gốc trên VNPay</span>
+              <div className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-1">
                 {folio.originalEstimatedTotal.toLocaleString('vi-VN')} ₫
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-              <span className="text-amber-800">Tiền giảm giá phòng phải hoàn (Không tự hết hạn):</span>
-              <div className="text-lg font-black text-amber-700 mt-1">
+            <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70">
+              <span className="text-amber-800 dark:text-amber-300">
+                Tiền giảm giá phòng phải hoàn
+              </span>
+              <div className="text-lg font-bold text-amber-700 dark:text-amber-300 mt-1">
                 {folio.refundReceivableAmount.toLocaleString('vi-VN')} ₫
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-              <span className="text-emerald-800">Số dư khả dụng cấn trừ dịch vụ:</span>
-              <div className="text-lg font-black text-emerald-700 mt-1">
+            <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70">
+              <span className="text-emerald-800 dark:text-emerald-300">
+                Số dư khả dụng cấn trừ dịch vụ
+              </span>
+              <div className="text-lg font-bold text-emerald-700 dark:text-emerald-300 mt-1">
                 {folio.availableServiceCredit.toLocaleString('vi-VN')} ₫
               </div>
             </div>
           </div>
         )}
       </div>
-      <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title="Tạo Chương Trình Khuyến Mãi Khách Sạn">
-        <form onSubmit={handleCreateCampaign} className="space-y-3 text-xs">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Mã chương trình *</label>
-              <input
-                type="text"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="VD: NOV_05_07"
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Tên chương trình *</label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="VD: Ưu đãi đêm 05–07/11"
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-            </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Từ đêm (Inclusive) *</label>
-              <input
-                type="date"
-                required
-                value={stayStartDate}
-                onChange={(e) => setStayStartDate(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Đến đêm cuối (Inclusive) *</label>
-              <input
-                type="date"
-                required
-                value={stayEndDate}
-                onChange={(e) => setStayEndDate(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Dòng chi phí áp dụng</label>
-              <select
-                value={chargeComponentType}
-                onChange={(e) => {
-                  const val = e.target.value as any;
-                  setChargeComponentType(val);
-                  if (val === 'SERVICE_ITEM') setTargetScope('SERVICE_IDS');
-                  else setTargetScope('ALL_ROOMS');
-                }}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              >
-                <option value="ROOM_NIGHT">Tiền phòng theo đêm (ROOM_NIGHT)</option>
-                <option value="SERVICE_ITEM">Dịch vụ theo khung giờ (SERVICE_ITEM)</option>
-                <option value="PACKAGE_COMPONENT">Gói gia đình / Nhóm (PACKAGE_COMPONENT)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Phạm vi áp dụng (Target Scope)</label>
-              <select
-                value={targetScope}
-                onChange={(e) => setTargetScope(e.target.value as any)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              >
-                <option value="ALL_ROOMS">Tất cả hạng phòng (ALL_ROOMS)</option>
-                <option value="ROOM_IDS">Chọn hạng phòng cụ thể (ROOM_IDS)</option>
-                <option value="ALL_SERVICES">Tất cả dịch vụ (ALL_SERVICES)</option>
-                <option value="SERVICE_IDS">Chọn dịch vụ cụ thể (SERVICE_IDS)</option>
-              </select>
-            </div>
-          </div>
-
-          {(targetScope === 'ROOM_IDS' || targetScope === 'SERVICE_IDS') && (
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">
-                Danh sách ID {targetScope === 'ROOM_IDS' ? 'Hạng phòng (VD: 1, 2)' : 'Dịch vụ (VD: 10, 12)'} *
-              </label>
-              <input
-                type="text"
-                required
-                value={targetIdsText}
-                onChange={(e) => setTargetIdsText(e.target.value)}
-                placeholder={targetScope === 'ROOM_IDS' ? 'VD: 1, 2 (Deluxe, Standard)' : 'VD: 5 (Spa)'}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-            </div>
-          )}
-
-          {chargeComponentType === 'SERVICE_ITEM' && (
-            <div className="grid grid-cols-2 gap-3 bg-indigo-50/60 p-2.5 rounded-lg border border-indigo-100">
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Từ giờ [startHour)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={23}
-                  value={serviceStartHour}
-                  onChange={(e) => setServiceStartHour(Number(e.target.value))}
-                  className="w-full px-3 py-1.5 border border-gray-300 rounded-lg bg-white"
-                />
+      {/* Modal Xem Chi Tiết Chương Trình (Read-only) */}
+      <Modal
+        isOpen={Boolean(detailCampaign)}
+        onClose={() => setDetailCampaign(null)}
+        title={
+          detailCampaign
+            ? `Chi tiết chương trình: ${detailCampaign.name} (${detailCampaign.code})`
+            : 'Chi tiết chương trình'
+        }
+        maxWidth="xl"
+      >
+        {detailCampaign && (() => {
+          const {
+            meta,
+            roomSummary,
+            serviceSummary,
+            effectiveDiscType,
+            effectiveDiscVal,
+          } = renderCampaignSummary(detailCampaign);
+          return (
+            <div className="space-y-4 text-xs tabular-nums">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 dark:text-slate-400 block">Loại chương trình</span>
+                  <div className="font-bold text-slate-900 dark:text-slate-100 mt-1">
+                    {meta.kind === 'ROOM_RENTAL'
+                      ? 'Giảm giá thuê phòng khách sạn'
+                      : 'Giảm giá dịch vụ của phòng'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 dark:text-slate-400 block">
+                    Khoảng đêm áp dụng
+                  </span>
+                  <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-1">
+                    [{detailCampaign.stayStartDate}, {detailCampaign.stayEndExclusiveDate})
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 dark:text-slate-400 block">
+                    Đơn hàng đã sử dụng
+                  </span>
+                  <div className="font-bold text-slate-900 dark:text-slate-100 mt-1">
+                    {meta.usedOrdersCount} đơn
+                  </div>
+                </div>
               </div>
+
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                  Phạm vi & Mức giảm ưu đãi
+                </div>
+                <div className="text-slate-700 dark:text-slate-300">
+                  <strong>Loại phòng:</strong> {roomSummary}
+                </div>
+                {serviceSummary && (
+                  <div className="text-slate-700 dark:text-slate-300">
+                    <strong>Gói dịch vụ áp dụng:</strong> {serviceSummary}
+                  </div>
+                )}
+                <div className="font-bold text-emerald-700 dark:text-emerald-400">
+                  {effectiveDiscType === 'PERCENT'
+                    ? `Giảm ${effectiveDiscVal}% (trần cho phép < 70%)`
+                    : `Giảm cố định ${effectiveDiscVal.toLocaleString('vi-VN')} ₫`}
+                </div>
+                <div className="text-slate-500 dark:text-slate-400">
+                  {BENEFIT_LABELS[detailCampaign.benefitKind] || detailCampaign.benefitKind}
+                </div>
+              </div>
+
+              {meta.lockReason && (
+                <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-200 flex items-start gap-2">
+                  <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{meta.lockReason}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2">
+                <Button variant="outline" size="sm" onClick={() => setDetailCampaign(null)}>
+                  Đóng
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* Modal Tạo Mới / Chỉnh Sửa 2 Kiểu Chương Trình Tách Biệt */}
+      <Modal
+        isOpen={formOpen && canManage}
+        onClose={() => setFormOpen(false)}
+        title={
+          formMode === 'edit'
+            ? isFormHardLocked
+              ? `Biểu mẫu đã khóa chỉnh sửa (${editingCampaign?.code || ''})`
+              : `Chỉnh sửa chương trình ${
+                  promotionKind === 'ROOM_RENTAL'
+                    ? 'giảm giá thuê phòng'
+                    : 'giảm giá dịch vụ phòng'
+                } (${editingCampaign?.code || ''})`
+            : 'Tạo mới chương trình giảm giá khách sạn'
+        }
+        maxWidth="2xl"
+      >
+        <form onSubmit={handleSubmitCampaign} className="space-y-4 text-xs">
+          {isFormHardLocked && editingMeta?.lockReason && (
+            <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-red-900 dark:text-red-200 flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">Đến giờ (endHour Exclusive)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={24}
-                  value={serviceEndHour}
-                  onChange={(e) => setServiceEndHour(Number(e.target.value))}
-                  className="w-full px-3 py-1.5 border border-gray-300 rounded-lg bg-white"
-                />
+                <div className="font-bold">Đã khóa chết biểu mẫu điều chỉnh</div>
+                <div className="mt-0.5">{editingMeta.lockReason}</div>
               </div>
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-2">
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Hình thức giảm</label>
-              <select
-                value={discountType}
-                onChange={(e) => setDiscountType(e.target.value as any)}
-                className="w-full px-2.5 py-2 border border-gray-300 rounded-lg"
-              >
-                <option value="FIXED_AMOUNT">Số tiền cố định (VND)</option>
-                <option value="PERCENT">Theo phần trăm (%)</option>
-                <option value="SERVICE_CREDIT">Tín dụng dịch vụ</option>
-                <option value="PACKAGE_FIXED">Gói combo</option>
-              </select>
+          {!isFormHardLocked && formMode === 'edit' && editingMeta?.hasStarted && editingMeta.usedOrdersCount === 0 && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">
+                  Đang diễn ra nhưng chưa phát sinh đơn hàng sử dụng (0 đơn)
+                </div>
+                <div className="mt-0.5">
+                  Quản lý / Admin vẫn được phép điều chỉnh mức giảm (dưới 70%, nhỏ hơn giá gốc) và cập nhật danh sách{' '}
+                  {promotionKind === 'ROOM_RENTAL'
+                    ? 'loại phòng áp dụng'
+                    : 'gói dịch vụ áp dụng'}
+                  .
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Giá trị giảm *</label>
-              <input
-                type="number"
-                required
-                min={0}
-                max={discountType === 'PERCENT' ? 100 : undefined}
-                value={discountValue}
-                onChange={(e) => setDiscountValue(Number(e.target.value))}
-                className="w-full px-2.5 py-2 border border-gray-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Giá sàn tối thiểu</label>
-              <input
-                type="number"
-                min={0}
-                value={floorPrice}
-                onChange={(e) => setFloorPrice(Number(e.target.value))}
-                className="w-full px-2.5 py-2 border border-gray-300 rounded-lg"
-              />
-            </div>
-          </div>
+          )}
 
-          <div className="grid grid-cols-4 gap-2">
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Số đêm tối thiểu</label>
-              <input
-                type="number"
-                min={1}
-                value={minNights}
-                onChange={(e) => setMinNights(Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Số phòng tối thiểu</label>
-              <input
-                type="number"
-                min={1}
-                value={minRooms}
-                onChange={(e) => setMinRooms(Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Trần giảm/booking</label>
-              <input
-                type="number"
-                min={0}
-                value={maxDiscountPerBooking}
-                onChange={(e) => setMaxDiscountPerBooking(e.target.value)}
-                placeholder="Không giới hạn"
-                className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Tổng ngân sách</label>
-              <input
-                type="number"
-                min={0}
-                value={budgetTotal}
-                onChange={(e) => setBudgetTotal(e.target.value)}
-                placeholder="Không giới hạn"
-                className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg"
-              />
-            </div>
-          </div>
+          <fieldset disabled={isFormHardLocked} className="space-y-4">
+            {/* Bước 1: Chọn đúng 1 trong 2 loại chương trình giảm giá tách biệt */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="font-bold text-slate-900 dark:text-slate-100">
+                1. Chọn loại chương trình giảm giá (2 loại độc lập) *
+              </div>
 
-          <div className="grid grid-cols-3 gap-2 bg-amber-50/50 p-2.5 rounded-lg border border-amber-100">
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Mã suất DV gói</label>
-              <input
-                type="text"
-                value={quotaServiceCode}
-                onChange={(e) => setQuotaServiceCode(e.target.value)}
-                placeholder="VD: BREAKFAST"
-                className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Tên suất DV</label>
-              <input
-                type="text"
-                value={quotaServiceName}
-                onChange={(e) => setQuotaServiceName(e.target.value)}
-                placeholder="VD: Buffet Sáng"
-                className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Số suất tặng</label>
-              <input
-                type="number"
-                min={0}
-                value={quotaQuantity}
-                onChange={(e) => setQuotaQuantity(Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white"
-              />
-            </div>
-          </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={formMode === 'edit' || isFormHardLocked}
+                  onClick={() => setPromotionKind('ROOM_RENTAL')}
+                  className={`p-3 rounded-xl border text-left transition-colors ${
+                    promotionKind === 'ROOM_RENTAL'
+                      ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30 text-slate-900 dark:text-slate-100'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  } ${
+                    formMode === 'edit' || isFormHardLocked
+                      ? 'opacity-75 cursor-not-allowed'
+                      : 'cursor-pointer hover:border-emerald-500'
+                  }`}
+                >
+                  <div className="font-bold flex items-center gap-1.5">
+                    <BedDouble className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>Loại 1: Giảm giá thuê phòng khách sạn</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Áp dụng giảm tiền thuê theo đêm cho ít nhất 1 loại phòng của khách sạn.
+                  </div>
+                </button>
 
-          <div>
-            <label className="block font-semibold text-gray-700 mb-1">Bản chất quyền lợi khi đơn đã PAID</label>
-            <select
-              value={benefitKind}
-              onChange={(e) => setBenefitKind(e.target.value as any)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                <button
+                  type="button"
+                  disabled={formMode === 'edit' || isFormHardLocked}
+                  onClick={() => setPromotionKind('ROOM_SERVICE')}
+                  className={`p-3 rounded-xl border text-left transition-colors ${
+                    promotionKind === 'ROOM_SERVICE'
+                      ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/30 text-slate-900 dark:text-slate-100'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  } ${
+                    formMode === 'edit' || isFormHardLocked
+                      ? 'opacity-75 cursor-not-allowed'
+                      : 'cursor-pointer hover:border-sky-500'
+                  }`}
+                >
+                  <div className="font-bold flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                    <span>Loại 2: Giảm giá gói dịch vụ của từng phòng</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Áp dụng cho ít nhất 1 gói dịch vụ khi khách lưu trú tại loại phòng có dịch vụ đó.
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Bước 2: Mã, tên & thời gian */}
+            <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="font-bold text-slate-900 dark:text-slate-100">
+                2. Thông tin định danh & Thời gian diễn ra
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Mã chương trình *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={formMode === 'edit'}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    placeholder={
+                      promotionKind === 'ROOM_RENTAL'
+                        ? 'VD: ROOM_DELUXE_25'
+                        : 'VD: SVC_SPA_DELUXE_20'
+                    }
+                    className={`font-mono ${fieldCls}`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tên chương trình *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={
+                      promotionKind === 'ROOM_RENTAL'
+                        ? 'VD: Ưu đãi thuê phòng Deluxe mùa hè'
+                        : 'VD: Ưu đãi gói Spa & Ăn sáng cho khách lưu trú'
+                    }
+                    className={fieldCls}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Thời gian bắt đầu (Không chọn trước ngày hiện tại) *
+                  </label>
+                  <input
+                    type="datetime-local"
+                    required
+                    min={formMode === 'create' ? minStartDateLocal : undefined}
+                    disabled={formMode === 'edit' && Boolean(editingMeta?.hasStarted)}
+                    value={startDateTimeLocal}
+                    onChange={(e) => setStartDateTimeLocal(e.target.value)}
+                    className={`tabular-nums ${fieldCls}`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Thời gian kết thúc (Sau bắt đầu ≥ 1 ngày / 24h) *
+                  </label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={endDateTimeLocal}
+                    onChange={(e) => setEndDateTimeLocal(e.target.value)}
+                    className={`tabular-nums ${fieldCls}`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Bước 3: Tách biệt đối tượng áp dụng theo đúng Loại 1 (Loại phòng) vs Loại 2 (Gói dịch vụ áp cho mọi phòng có cộng thêm) */}
+            <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3">
+              {promotionKind === 'ROOM_RENTAL' ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-slate-900 dark:text-slate-100">
+                      3. Chọn các loại phòng áp dụng giảm giá thuê phòng (Ít nhất 1 loại phòng) *
+                    </div>
+                    <Badge variant="brand" size="sm">
+                      {activeSelectedRooms.length}/{catalogRooms.length} loại phòng
+                    </Badge>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setRoomSelectionMode('ALL_ROOMS')}
+                      className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                        roomSelectionMode === 'ALL_ROOMS'
+                          ? 'border-brand-600 bg-brand-50/60 dark:bg-brand-950/30 text-slate-900 dark:text-slate-100'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <div className="font-semibold">
+                        Tất cả loại phòng của khách sạn ({catalogRooms.length})
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRoomSelectionMode('SELECTED_ROOMS')}
+                      className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                        roomSelectionMode === 'SELECTED_ROOMS'
+                          ? 'border-brand-600 bg-brand-50/60 dark:bg-brand-950/30 text-slate-900 dark:text-slate-100'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <div className="font-semibold">
+                        Chọn từng loại phòng cụ thể (≥ 1 loại phòng)
+                      </div>
+                    </button>
+                  </div>
+
+                  {roomSelectionMode === 'SELECTED_ROOMS' && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500 dark:text-slate-400">
+                          Chọn ít nhất 1 loại phòng của khách sạn:
+                        </span>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedRoomIds(catalogRooms.map((r) => String(r.id)))
+                            }
+                            className="text-brand-600 dark:text-brand-400 font-semibold hover:underline cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            Chọn hết ({catalogRooms.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRoomIds([])}
+                            className="text-slate-500 hover:underline cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            Bỏ chọn
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                        {catalogRooms.map((room) => {
+                          const checked = selectedRoomIds.includes(String(room.id));
+                          return (
+                            <label
+                              key={room.id}
+                              className={`flex items-start gap-2.5 p-2.5 rounded-lg border transition-colors tabular-nums ${
+                                isFormHardLocked ? 'cursor-not-allowed' : 'cursor-pointer'
+                              } ${
+                                checked
+                                  ? 'border-brand-500 bg-brand-50/40 dark:bg-brand-950/25'
+                                  : 'border-slate-200 dark:border-slate-800'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleRoom(String(room.id))}
+                                className="mt-0.5 rounded border-slate-300 dark:border-slate-700"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {room.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                  Giá gốc: {room.pricePerNight.toLocaleString('vi-VN')} ₫/đêm
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-slate-900 dark:text-slate-100">
+                      3. Chọn các loại dịch vụ được giảm giá (Ít nhất 1 gói dịch vụ) *
+                    </div>
+                    <Badge variant="info" size="sm">
+                      {activeSelectedServices.length}/{billableRoomServices.length} gói dịch vụ
+                    </Badge>
+                  </div>
+
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Bất kỳ loại dịch vụ nào được chọn giảm giá bên dưới thì <strong>mọi phòng trong khách sạn có dịch vụ này cộng vào đơn</strong> đều được tự động tính giảm giá theo tỷ lệ hoặc số tiền mặc định.
+                  </p>
+
+                  {billableRoomServices.length === 0 ? (
+                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
+                      Khách sạn hiện chưa có gói dịch vụ có thu phí nào (&gt; 0 ₫).
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setServiceSelectionMode('ALL_ROOM_SERVICES')}
+                          className={`p-2 rounded-lg border text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                            serviceSelectionMode === 'ALL_ROOM_SERVICES'
+                              ? 'border-sky-600 bg-sky-50/60 dark:bg-sky-950/30 text-slate-900 dark:text-slate-100'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <div className="font-semibold">
+                            Tất cả dịch vụ thu phí của khách sạn ({billableRoomServices.length})
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setServiceSelectionMode('SELECTED_ROOM_SERVICES')}
+                          className={`p-2 rounded-lg border text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                            serviceSelectionMode === 'SELECTED_ROOM_SERVICES'
+                              ? 'border-sky-600 bg-sky-50/60 dark:bg-sky-950/30 text-slate-900 dark:text-slate-100'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <div className="font-semibold">
+                            Chọn từng loại dịch vụ cụ thể (≥ 1 dịch vụ)
+                          </div>
+                        </button>
+                      </div>
+
+                      {serviceSelectionMode === 'SELECTED_ROOM_SERVICES' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
+                          {billableRoomServices.map((svc) => {
+                            const checked = selectedServiceIds.includes(svc.id);
+                            return (
+                              <label
+                                key={svc.id}
+                                className={`flex items-start gap-2.5 p-2.5 rounded-lg border transition-colors tabular-nums ${
+                                  isFormHardLocked ? 'cursor-not-allowed' : 'cursor-pointer'
+                                } ${
+                                  checked
+                                    ? 'border-sky-500 bg-sky-50/40 dark:bg-sky-950/25'
+                                    : 'border-slate-200 dark:border-slate-800'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => handleToggleService(svc.id)}
+                                  className="mt-0.5 rounded border-slate-300 dark:border-slate-700"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    {svc.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                    Giá gốc: {svc.basePrice.toLocaleString('vi-VN')} ₫ / {svc.unit}
+                                  </div>
+                                  <div className="text-[10px] text-sky-700 dark:text-sky-300 truncate mt-0.5">
+                                    Áp dụng cho mọi phòng cộng thêm ({svc.includedInRoomNames.join(', ')})
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="pt-1 space-y-2">
+                        <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={useCustomServiceHours}
+                            onChange={(e) => setUseCustomServiceHours(e.target.checked)}
+                            className="rounded border-slate-300 dark:border-slate-700"
+                          />
+                          <span>Giới hạn khung giờ sử dụng dịch vụ trong ngày (mặc định 00:00–24:00)</span>
+                        </label>
+                        {useCustomServiceHours && (
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                                Từ giờ (0–23)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={23}
+                                value={serviceStartHour}
+                                onChange={(e) => setServiceStartHour(Number(e.target.value))}
+                                className={`tabular-nums ${fieldCls}`}
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                                Đến giờ (1–24)
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={serviceEndHour}
+                                onChange={(e) => setServiceEndHour(Number(e.target.value))}
+                                className={`tabular-nums ${fieldCls}`}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Bước 4: Hình thức giảm giá & Ràng buộc trần (< 70%, < Giá gốc) */}
+            <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="font-bold text-slate-900 dark:text-slate-100">
+                4. Thiết lập kiểu giảm giá & Kiểm soát mức trần *
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Kiểu giảm giá *
+                  </label>
+                  <select
+                    value={discountType}
+                    onChange={(e) => setDiscountType(e.target.value as StandardDiscountType)}
+                    className={fieldCls}
+                  >
+                    <option value="PERCENT">Giảm theo tỷ lệ phần trăm (%)</option>
+                    <option value="FIXED_AMOUNT">Giảm số tiền mặc định cố định (₫)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {discountType === 'PERCENT'
+                      ? 'Tỷ lệ giảm (%) — Dưới 70% *'
+                      : 'Số tiền giảm mặc định (₫) *'}
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={discountType === 'PERCENT' ? 69.99 : undefined}
+                    step={discountType === 'PERCENT' ? 'any' : 1000}
+                    value={discountValue}
+                    onChange={(e) => setDiscountValue(Number(e.target.value))}
+                    className={`tabular-nums ${fieldCls}`}
+                  />
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                    {discountType === 'PERCENT'
+                      ? 'Quy định: Chỉ cho phép dưới 70% (< 70%).'
+                      : promotionKind === 'ROOM_RENTAL' && lowestSelectedRoom
+                      ? `Phải < ${lowestSelectedRoom.pricePerNight.toLocaleString('vi-VN')} ₫ (giá gốc ${lowestSelectedRoom.name}).`
+                      : promotionKind === 'ROOM_SERVICE' && lowestSelectedService
+                      ? `Phải < ${lowestSelectedService.basePrice.toLocaleString('vi-VN')} ₫ (giá gốc ${lowestSelectedService.name}).`
+                      : 'Phải nhỏ hơn giá tiền gốc.'}
+                  </div>
+                </div>
+
+                {promotionKind === 'ROOM_RENTAL' ? (
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Giá sàn phòng tối thiểu (₫)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={floorPrice}
+                      onChange={(e) => setFloorPrice(Number(e.target.value))}
+                      className={`tabular-nums ${fieldCls}`}
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Trần giảm tối đa / đơn (₫)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={maxDiscountPerBooking}
+                      onChange={(e) => setMaxDiscountPerBooking(e.target.value)}
+                      placeholder="Không giới hạn"
+                      className={`tabular-nums ${fieldCls}`}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Số đêm tối thiểu
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={minNights}
+                    onChange={(e) => setMinNights(Number(e.target.value))}
+                    className={`tabular-nums ${fieldCls}`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Số phòng tối thiểu
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={minRooms}
+                    onChange={(e) => setMinRooms(Number(e.target.value))}
+                    className={`tabular-nums ${fieldCls}`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tổng ngân sách (₫)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={budgetTotal}
+                    onChange={(e) => setBudgetTotal(e.target.value)}
+                    placeholder="Không giới hạn"
+                    className={`tabular-nums ${fieldCls}`}
+                  />
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          {/* Trạng thái hợp lệ trước khi lưu */}
+          {!isFormHardLocked && (
+            <div
+              className={`p-3 rounded-lg border flex items-start gap-2 tabular-nums ${
+                formValidationError
+                  ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                  : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+              }`}
             >
-              <option value="ROOM_PRICE_ADJUSTMENT">Giảm giá phòng thật (Hoàn tiền hoặc cấn trừ khi khách đồng ý)</option>
-              <option value="SERVICE_BENEFIT_CREDIT">Tặng tín dụng dịch vụ (Voucher chi tiêu dịch vụ nội bộ)</option>
-              <option value="INCLUDED_QUOTA">Tặng suất dịch vụ theo gói (INCLUDED_QUOTA)</option>
-            </select>
-          </div>
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                {formValidationError ? (
+                  <span>{formValidationError}</span>
+                ) : promotionKind === 'ROOM_RENTAL' ? (
+                  <span>
+                    Hợp lệ (Loại 1 — Giảm giá thuê phòng): Áp dụng cho{' '}
+                    <strong>{activeSelectedRooms.length} loại phòng</strong>, mức giảm{' '}
+                    <strong>
+                      {discountType === 'PERCENT'
+                        ? `${discountValue}% (< 70%)`
+                        : `${discountValue.toLocaleString('vi-VN')} ₫ (< giá gốc phòng)`}
+                    </strong>
+                    .
+                  </span>
+                ) : (
+                  <span>
+                    Hợp lệ (Loại 2 — Giảm giá dịch vụ cho các phòng): Áp dụng cho{' '}
+                    <strong>{activeSelectedServices.length} gói dịch vụ</strong> (tự động giảm cho mọi loại phòng có cộng thêm dịch vụ này), mức giảm{' '}
+                    <strong>
+                      {discountType === 'PERCENT'
+                        ? `${discountValue}% (< 70%)`
+                        : `${discountValue.toLocaleString('vi-VN')} ₫ (< giá gốc dịch vụ)`}
+                    </strong>
+                    .
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
-          <div className="flex items-center gap-4 pt-1">
-            <label className="inline-flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={existingBookingsEligible}
-                onChange={(e) => setExistingBookingsEligible(e.target.checked)}
-              />
-              <span>Áp dụng cho cả booking đã đặt trước</span>
-            </label>
-            <label className="inline-flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={retroactiveMode}
-                onChange={(e) => setRetroactiveMode(e.target.checked)}
-              />
-              <span>Cho phép hồi tố đêm đã qua</span>
-            </label>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
-              Hủy
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
+              {isFormHardLocked ? 'Đóng' : 'Hủy'}
             </Button>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? 'Đang lưu...' : 'Lưu Bản Nháp'}
-            </Button>
+            {!isFormHardLocked && (
+              <Button type="submit" isLoading={submitting} disabled={Boolean(formValidationError)}>
+                {formMode === 'edit' ? 'Lưu cập nhật chương trình' : 'Tạo chương trình mới'}
+              </Button>
+            )}
           </div>
         </form>
       </Modal>
     </div>
   );
 }
-
-

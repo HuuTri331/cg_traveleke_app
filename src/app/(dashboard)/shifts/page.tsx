@@ -8,6 +8,8 @@ import { Modal } from '@/components/ui/Modal';
 import { shiftsApi, StaffShiftItem, ShiftHandoverItem } from '@/services/api/shifts.api';
 import { hotelsApi } from '@/services/api/hotels.api';
 import { usersApi } from '@/services/api/users.api';
+import { Hotel } from '@/types/hotel';
+import { UserProfile } from '@/types/auth';
 import { formatCurrency } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import {
@@ -18,16 +20,14 @@ import {
   Play,
   Square,
   ArrowRight,
-  DollarSign,
-  UserCheck,
-  Building2,
   FileText,
-  Calendar,
-  AlertTriangle,
   History,
+  RefreshCw,
 } from 'lucide-react';
 
-const SHIFT_TYPE_MAP: Record<string, string> = {
+type ShiftTypeKey = 'MORNING' | 'AFTERNOON' | 'NIGHT' | 'CUSTOM';
+
+const SHIFT_TYPE_MAP: Record<ShiftTypeKey, string> = {
   MORNING: 'Ca Sáng (06:00 - 14:00)',
   AFTERNOON: 'Ca Chiều (14:00 - 22:00)',
   NIGHT: 'Ca Đêm (22:00 - 06:00)',
@@ -38,32 +38,54 @@ const SHIFT_STATUS_MAP: Record<
   string,
   { label: string; variant: 'brand' | 'success' | 'warning' | 'danger' | 'info' | 'neutral' }
 > = {
-  SCHEDULED: { label: 'Đã Lên Lịch', variant: 'info' },
-  ACTIVE: { label: 'Đang Trực Ca', variant: 'brand' },
-  COMPLETED: { label: 'Đã Hoàn Thành Ca', variant: 'success' },
-  CANCELLED: { label: 'Đã Hủy Ca', variant: 'danger' },
-  OPEN: { label: 'Đang Trực Ca', variant: 'brand' },
-  HANDOVER_PENDING: { label: 'Chờ Tiếp Nhận Giao Ca', variant: 'warning' },
-  CLOSED: { label: 'Đã Đóng Ca', variant: 'success' },
+  SCHEDULED: { label: 'Đã lên lịch', variant: 'info' },
+  ACTIVE: { label: 'Đang trực ca', variant: 'brand' },
+  COMPLETED: { label: 'Đã hoàn thành', variant: 'success' },
+  CANCELLED: { label: 'Đã hủy ca', variant: 'danger' },
+  OPEN: { label: 'Đang trực ca', variant: 'brand' },
+  HANDOVER_PENDING: { label: 'Chờ tiếp nhận giao ca', variant: 'warning' },
+  CLOSED: { label: 'Đã đóng ca', variant: 'success' },
 };
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybeAxios = err as { response?: { data?: { message?: string } }; message?: string };
+    if (typeof maybeAxios.response?.data?.message === 'string' && maybeAxios.response.data.message.trim()) {
+      return maybeAxios.response.data.message;
+    }
+    if (typeof maybeAxios.message === 'string' && maybeAxios.message.trim()) {
+      return maybeAxios.message;
+    }
+  }
+  return fallback;
+}
+
 export default function ShiftsPage() {
-  const { user, isAdmin } = useAuth();
+  const { user } = useAuth();
 
   const [activeShift, setActiveShift] = useState<StaffShiftItem | null>(null);
   const [myShifts, setMyShifts] = useState<StaffShiftItem[]>([]);
   const [handovers, setHandovers] = useState<ShiftHandoverItem[]>([]);
-  const [hotels, setHotels] = useState<any[]>([]);
-  const [staffUsers, setStaffUsers] = useState<any[]>([]);
+  const [hotels, setHotels] = useState<Hotel[]>([]);
+  const [staffUsers, setStaffUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Modals
   const [isStartModalOpen, setIsStartModalOpen] = useState(false);
-  const [startForm, setStartForm] = useState({
+  const [startForm, setStartForm] = useState<{
+    hotelId: string;
+    staffUserId: string;
+    shiftType: ShiftTypeKey;
+    shiftDate: string;
+    plannedStartTime: string;
+    plannedEndTime: string;
+    openingCashFloat: number;
+    notes: string;
+  }>({
     hotelId: '',
     staffUserId: '',
-    shiftType: 'MORNING' as 'MORNING' | 'AFTERNOON' | 'NIGHT' | 'CUSTOM',
+    shiftType: 'MORNING',
     shiftDate: new Date().toISOString().split('T')[0],
     plannedStartTime: '06:00',
     plannedEndTime: '14:00',
@@ -114,7 +136,7 @@ export default function ShiftsPage() {
           .then((res) => setHandovers(res.data || []))
           .catch(() => setHandovers([]));
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Lỗi tải dữ liệu ca trực:', err);
     } finally {
       setLoading(false);
@@ -122,7 +144,7 @@ export default function ShiftsPage() {
   }, [startForm.hotelId]);
 
   useEffect(() => {
-    fetchData();
+    void Promise.resolve().then(fetchData);
   }, [fetchData]);
 
   // Xếp ca mới (POST /shifts) hoặc mở ca SCHEDULED đã có (POST /shifts/:id/start)
@@ -134,7 +156,6 @@ export default function ShiftsPage() {
       const startDateObj = new Date(`${shiftDate}T${startForm.plannedStartTime}:00`);
       let endDateObj = new Date(`${shiftDate}T${startForm.plannedEndTime}:00`);
       if (endDateObj <= startDateObj) {
-        // Ca qua nửa đêm (22:00 -> 06:00 hôm sau)
         endDateObj = new Date(endDateObj.getTime() + 24 * 3600 * 1000);
       }
 
@@ -143,7 +164,7 @@ export default function ShiftsPage() {
         await shiftsApi.startShift(scheduledCandidate.id, {
           openingCashFloat: Number(startForm.openingCashFloat),
         });
-        setNotice({ type: 'success', message: 'Điểm danh mở ca trực đã xếp thành công!' });
+        setNotice({ type: 'success', message: 'Điểm danh mở ca trực đã xếp thành công.' });
       } else {
         const created = await shiftsApi.createShift({
           hotelId: startForm.hotelId,
@@ -158,15 +179,15 @@ export default function ShiftsPage() {
           await shiftsApi.startShift(created.data.id, {
             openingCashFloat: Number(startForm.openingCashFloat),
           });
-          setNotice({ type: 'success', message: 'Đã tạo lịch ca và bắt đầu ca trực thành công!' });
+          setNotice({ type: 'success', message: 'Đã tạo lịch ca và bắt đầu ca trực thành công.' });
         } else {
-          setNotice({ type: 'success', message: 'Đã xếp ca làm việc mới cho nhân sự thành công!' });
+          setNotice({ type: 'success', message: 'Đã xếp ca làm việc mới cho nhân sự thành công.' });
         }
       }
       setIsStartModalOpen(false);
       fetchData();
-    } catch (err: any) {
-      setNotice({ type: 'error', message: err?.response?.data?.message || err.message || 'Không thể xử lý ca trực.' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', message: extractErrorMessage(err, 'Không thể xử lý ca trực.') });
     } finally {
       setSubmitting(false);
     }
@@ -178,10 +199,10 @@ export default function ShiftsPage() {
       await shiftsApi.startShift(shift.id, {
         openingCashFloat: Number(shift.openingCashFloat || 0),
       });
-      setNotice({ type: 'success', message: `Đã mở ca trực #${shift.id} thành công!` });
+      setNotice({ type: 'success', message: `Đã mở ca trực #${shift.id} thành công.` });
       fetchData();
-    } catch (err: any) {
-      setNotice({ type: 'error', message: err?.response?.data?.message || err.message || 'Không thể mở ca trực.' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', message: extractErrorMessage(err, 'Không thể mở ca trực.') });
     } finally {
       setSubmitting(false);
     }
@@ -193,11 +214,12 @@ export default function ShiftsPage() {
       await shiftsApi.acceptHandover(handoverId);
       setNotice({
         type: 'success',
-        message: 'Đã ký xác nhận biên bản bàn giao ca! Lưu ý: Các đơn đặt phòng ủy quyền cần ký nhận riêng tại màn hình Booking.',
+        message:
+          'Đã ký xác nhận biên bản bàn giao ca. Các đơn đặt phòng ủy quyền cần nhận riêng tại màn hình Đặt phòng.',
       });
       fetchData();
-    } catch (err: any) {
-      setNotice({ type: 'error', message: err?.response?.data?.message || err.message || 'Không thể nhận bàn giao ca.' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', message: extractErrorMessage(err, 'Không thể nhận bàn giao ca.') });
     } finally {
       setSubmitting(false);
     }
@@ -216,11 +238,11 @@ export default function ShiftsPage() {
         notes: endForm.notes || undefined,
       });
 
-      setNotice({ type: 'success', message: 'Đóng ca trực thành công!' });
+      setNotice({ type: 'success', message: 'Đóng ca trực và chốt sổ quỹ thành công.' });
       setIsEndModalOpen(false);
       fetchData();
-    } catch (err: any) {
-      setNotice({ type: 'error', message: err?.response?.data?.message || err.message || 'Không thể đóng ca trực.' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', message: extractErrorMessage(err, 'Không thể đóng ca trực.') });
     } finally {
       setSubmitting(false);
     }
@@ -240,22 +262,35 @@ export default function ShiftsPage() {
         pendingTasks: handoverForm.pendingItems || undefined,
       });
 
-      setNotice({ type: 'success', message: 'Đã gửi biên bản bàn giao ca cho nhân viên tiếp nhận!' });
+      setNotice({ type: 'success', message: 'Đã gửi biên bản bàn giao ca cho nhân viên tiếp nhận.' });
       setIsHandoverModalOpen(false);
       fetchData();
-    } catch (err: any) {
-      setNotice({ type: 'error', message: err.message || 'Không thể tạo biên bản bàn giao ca.' });
+    } catch (err: unknown) {
+      setNotice({ type: 'error', message: extractErrorMessage(err, 'Không thể tạo biên bản bàn giao ca.') });
     } finally {
       setSubmitting(false);
     }
   };
 
+  const controlClass =
+    'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
+
   return (
-    <div className="space-y-6">
-      {/* Breadcrumb */}
+    <div className="space-y-5">
       <Breadcrumb
-        pageTitle="Quản Lý Ca Làm Việc & Bàn Giao Quỹ"
-        items={[{ label: 'Vận Hành Lễ Tân' }, { label: 'Ca Trực & Bàn Giao' }]}
+        pageTitle="Ca Làm Việc & Bàn Giao Quỹ"
+        description="Điểm danh mở ca, đối soát tiền mặt két lễ tân và ký nhận biên bản bàn giao giữa các ca trực"
+        items={[{ label: 'Vận hành lễ tân' }, { label: 'Ca trực & bàn giao' }]}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
+            onClick={fetchData}
+          >
+            Làm mới
+          </Button>
+        }
       />
 
       {/* Notice */}
@@ -263,46 +298,60 @@ export default function ShiftsPage() {
         <div
           className={`flex items-center justify-between rounded-xl px-4 py-3 text-xs font-medium border ${
             notice.type === 'success'
-              ? 'bg-green-50 border-green-200 text-green-800 dark:bg-green-950/40 dark:border-green-800 dark:text-green-300'
-              : 'bg-red-50 border-red-200 text-red-800 dark:bg-red-950/40 dark:border-red-800 dark:text-red-300'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800/60 dark:text-emerald-300'
+              : 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-800/60 dark:text-rose-300'
           }`}
         >
           <div className="flex items-center gap-2">
             {notice.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             ) : (
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
             )}
             <span>{notice.message}</span>
           </div>
-          <button onClick={() => setNotice(null)} className="text-xs underline hover:opacity-80">
+          <button
+            onClick={() => setNotice(null)}
+            className="text-xs font-semibold underline hover:opacity-80 cursor-pointer ml-3"
+          >
             Đóng
           </button>
         </div>
       )}
 
       {/* Active Shift Banner */}
-      <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-xs dark:border-gray-800 dark:bg-white/[0.03]">
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${activeShift ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15' : 'bg-gray-100 text-gray-500 dark:bg-gray-800'}`}>
-              <Clock className="h-6 w-6" />
+          <div className="flex items-center gap-3.5">
+            <div
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
+                activeShift
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+              }`}
+            >
+              <Clock className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                  {activeShift ? 'Ca Trực Hiện Tại Của Bạn' : 'Chưa Có Ca Trực Đang Mở'}
-                </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {activeShift ? 'Ca trực hiện tại của bạn' : 'Chưa có ca trực đang mở'}
+                </h2>
                 {activeShift && (
-                  <Badge variant={SHIFT_STATUS_MAP[activeShift.status]?.variant || 'neutral'}>
+                  <Badge variant={SHIFT_STATUS_MAP[activeShift.status]?.variant || 'neutral'} dot>
                     {SHIFT_STATUS_MAP[activeShift.status]?.label || activeShift.status}
                   </Badge>
                 )}
               </div>
-              <p className="text-xs text-gray-500 dark:text-gray-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {activeShift
-                  ? `Khách sạn: ${activeShift.hotelName || `#${activeShift.hotelId}`} | ${activeShift.shiftName || SHIFT_TYPE_MAP[activeShift.shiftType || ''] || activeShift.shiftType || 'Ca Trực'}`
-                  : 'Bắt đầu ca trực để ghi nhận điểm danh, mở quỹ tiền mặt và phục vụ khách hàng.'}
+                  ? `Cơ sở: ${activeShift.hotelName || `#${activeShift.hotelId}`} · ${
+                      activeShift.shiftName ||
+                      (activeShift.shiftType && SHIFT_TYPE_MAP[activeShift.shiftType as ShiftTypeKey]) ||
+                      activeShift.shiftType ||
+                      'Ca trực'
+                    }`
+                  : 'Mở ca trực để ghi nhận điểm danh, khởi tạo quỹ tiền mặt đầu ca và phục vụ khách lưu trú.'}
               </p>
             </div>
           </div>
@@ -313,63 +362,75 @@ export default function ShiftsPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  leftIcon={<RotateCcw className="h-4 w-4" />}
+                  leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
                   onClick={() => setIsHandoverModalOpen(true)}
                 >
-                  Bàn Giao Ca
+                  Bàn giao ca
                 </Button>
                 <Button
                   variant="danger"
                   size="sm"
-                  leftIcon={<Square className="h-4 w-4" />}
+                  leftIcon={<Square className="h-3.5 w-3.5" />}
                   onClick={() => setIsEndModalOpen(true)}
                 >
-                  Kết Thúc Ca
+                  Kết thúc ca
                 </Button>
               </>
             ) : (
               <Button
                 variant="primary"
                 size="sm"
-                leftIcon={<Play className="h-4 w-4" />}
+                leftIcon={<Play className="h-3.5 w-3.5" />}
                 onClick={() => setIsStartModalOpen(true)}
               >
-                Xếp Ca / Mở Ca Trực
+                Xếp ca / Mở ca trực
               </Button>
             )}
           </div>
         </div>
 
         {activeShift && (
-          <div className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-3 border-t border-gray-100 dark:border-gray-800 pt-4">
-            <div className="rounded-xl bg-gray-50 p-3 dark:bg-gray-850">
-              <span className="text-2xs text-gray-400">Thời gian bắt đầu thực tế:</span>
-              <p className="text-xs font-bold text-gray-900 dark:text-white mt-0.5">
+          <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3 border-t border-slate-100 dark:border-slate-800 pt-4">
+            <div className="rounded-lg border border-slate-200/70 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-800/50">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Giờ vào ca thực tế
+              </span>
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
                 {activeShift.actualClockInAt || activeShift.startTime || activeShift.actualStartTime
-                  ? new Date((activeShift.actualClockInAt || activeShift.startTime || activeShift.actualStartTime) as string).toLocaleTimeString()
-                  : 'N/A'}
+                  ? new Date(
+                      (activeShift.actualClockInAt ||
+                        activeShift.startTime ||
+                        activeShift.actualStartTime) as string
+                    ).toLocaleTimeString('vi-VN')
+                  : '—'}
               </p>
             </div>
 
-            <div className="rounded-xl bg-gray-50 p-3 dark:bg-gray-850">
-              <span className="text-2xs text-gray-400">Quỹ tiền mặt đầu ca (Float):</span>
-              <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 font-mono">
+            <div className="rounded-lg border border-slate-200/70 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-800/50">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Quỹ tiền mặt đầu ca
+              </span>
+              <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 mt-1 font-mono tabular-nums">
                 {formatCurrency(Number(activeShift.openingCashFloat || 0))}
               </p>
             </div>
 
-            <div className="rounded-xl bg-gray-50 p-3 dark:bg-gray-850">
-              <span className="text-2xs text-gray-400">Kế hoạch ca kết thúc:</span>
-              <p className="text-xs font-bold text-gray-900 dark:text-white mt-0.5">
+            <div className="rounded-lg border border-slate-200/70 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-800/50">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Giờ kết thúc dự kiến
+              </span>
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
                 {activeShift.plannedEndAt || activeShift.plannedEndTime
-                  ? new Date((activeShift.plannedEndAt || activeShift.plannedEndTime) as string).toLocaleTimeString()
-                  : 'N/A'}
+                  ? new Date((activeShift.plannedEndAt || activeShift.plannedEndTime) as string).toLocaleTimeString(
+                      'vi-VN'
+                    )
+                  : '—'}
               </p>
             </div>
 
-            <div className="rounded-xl bg-gray-50 p-3 dark:bg-gray-850">
-              <span className="text-2xs text-gray-400">Ghi chú ca:</span>
-              <p className="text-xs font-medium text-gray-600 dark:text-gray-300 mt-0.5 truncate">
+            <div className="rounded-lg border border-slate-200/70 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-800/50">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Ghi chú ca</span>
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300 mt-1 truncate">
                 {activeShift.handoverNote || activeShift.notes || 'Không có ghi chú'}
               </p>
             </div>
@@ -377,16 +438,16 @@ export default function ShiftsPage() {
         )}
       </div>
 
-      {/* Pending Handovers List (P1-05) */}
+      {/* Pending Handovers List */}
       {handovers.length > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-800/60 dark:bg-amber-950/20 space-y-3">
-          <div className="flex items-center justify-between">
-            <h4 className="text-sm font-bold text-amber-900 dark:text-amber-200 flex items-center gap-2">
-              <FileText className="h-4 w-4 text-amber-600" />
-              Biên Bản Bàn Giao Ca Tại Khách Sạn ({handovers.length})
-            </h4>
-            <span className="text-2xs text-amber-700 dark:text-amber-300">
-              Ký nhận biên bản ca không tự cấp quyền đơn đặt phòng; từng đơn cần nhận ủy quyền riêng.
+        <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 dark:border-amber-800/60 dark:bg-amber-950/20 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+            <h3 className="text-xs font-bold text-amber-900 dark:text-amber-200 flex items-center gap-2">
+              <FileText className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <span>Biên bản bàn giao ca tại khách sạn ({handovers.length})</span>
+            </h3>
+            <span className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+              Ký nhận biên bản ca không tự động chuyển chủ sở hữu đơn đặt phòng; từng đơn cần nhận ủy quyền riêng.
             </span>
           </div>
           <div className="space-y-2">
@@ -396,19 +457,31 @@ export default function ShiftsPage() {
               return (
                 <div
                   key={ho.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-white p-3 text-xs dark:border-gray-800 dark:bg-gray-900"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200/80 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
                 >
                   <div>
-                    <div className="font-semibold text-gray-900 dark:text-white">
-                      Biên bản #{ho.id} (Ca #{ho.shiftId}): Giao từ #{ho.fromStaffId || ho.giverStaffId} → Nhận #{targetTo}
+                    <div className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums flex items-center flex-wrap gap-1">
+                      <span>
+                        Biên bản #{ho.id} (Ca #{ho.shiftId}): Giao từ #{ho.fromStaffId || ho.giverStaffId}
+                      </span>
+                      <ArrowRight className="h-3 w-3 text-slate-400" />
+                      <span>Nhận #{targetTo}</span>
                     </div>
-                    <div className="text-gray-500 mt-0.5">
+                    <div className="text-slate-500 dark:text-slate-400 mt-0.5">
                       {ho.specialNotes || ho.handoverNotes || 'Không có ghi chú đặc biệt'}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge variant={ho.status === 'ACCEPTED' ? 'success' : ho.status === 'PENDING' ? 'warning' : 'danger'}>
-                      {ho.status === 'ACCEPTED' ? 'Đã Ký Nhận' : ho.status === 'PENDING' ? 'Chờ Ký Nhận' : ho.status}
+                    <Badge
+                      variant={
+                        ho.status === 'ACCEPTED' ? 'success' : ho.status === 'PENDING' ? 'warning' : 'danger'
+                      }
+                    >
+                      {ho.status === 'ACCEPTED'
+                        ? 'Đã ký nhận'
+                        : ho.status === 'PENDING'
+                          ? 'Chờ ký nhận'
+                          : ho.status}
                     </Badge>
                     {canAccept && (
                       <Button
@@ -417,7 +490,7 @@ export default function ShiftsPage() {
                         onClick={() => handleAcceptHandover(String(ho.id))}
                         isLoading={submitting}
                       >
-                        Ký Nhận Biên Bản Ca
+                        Ký nhận biên bản ca
                       </Button>
                     )}
                   </div>
@@ -429,50 +502,62 @@ export default function ShiftsPage() {
       )}
 
       {/* My Shifts History Table */}
-      <div className="rounded-2xl border border-gray-200 bg-white shadow-xs dark:border-gray-800 dark:bg-white/[0.03] overflow-hidden">
-        <div className="border-b border-gray-200 px-5 py-4 dark:border-gray-800 flex items-center justify-between">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900 overflow-hidden">
+        <div className="border-b border-slate-200 px-5 py-3.5 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <History className="h-5 w-5 text-brand-600" />
-            <h3 className="text-base font-bold text-gray-900 dark:text-white">Lịch Sử Ca Trực Của Bạn</h3>
+            <History className="h-4 w-4 text-brand-600 dark:text-brand-400" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Lịch sử ca trực của bạn</h2>
           </div>
-          <span className="text-xs text-gray-500">{myShifts.length} ca làm việc</span>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+            {myShifts.length} ca làm việc
+          </span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-gray-50/75 text-gray-600 dark:bg-gray-900/50 dark:text-gray-400 border-b border-gray-200 dark:border-gray-800">
+            <thead className="bg-slate-50/80 text-slate-600 dark:bg-slate-800/60 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-3 px-4 font-semibold">Khách Sạn</th>
-                <th className="py-3 px-4 font-semibold">Loại Ca</th>
-                <th className="py-3 px-4 font-semibold">Trạng Thái</th>
-                <th className="py-3 px-4 font-semibold">Bắt Đầu Thực Tế</th>
-                <th className="py-3 px-4 font-semibold">Kết Thúc Thực Tế</th>
-                <th className="py-3 px-4 font-semibold">Quỹ Đầu Ca</th>
-                <th className="py-3 px-4 font-semibold">Quỹ Cuối Ca</th>
-                <th className="py-3 px-4 font-semibold">Chênh Lệch Quỹ</th>
+                <th className="py-3 px-4 font-semibold">Khách sạn</th>
+                <th className="py-3 px-4 font-semibold">Loại ca</th>
+                <th className="py-3 px-4 font-semibold">Trạng thái</th>
+                <th className="py-3 px-4 font-semibold">Bắt đầu</th>
+                <th className="py-3 px-4 font-semibold">Kết thúc</th>
+                <th className="py-3 px-4 font-semibold text-right">Quỹ đầu ca</th>
+                <th className="py-3 px-4 font-semibold text-right">Quỹ cuối ca</th>
+                <th className="py-3 px-4 font-semibold text-right">Chênh lệch</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
-                <tr>
-                  <td colSpan={8} className="py-8 text-center text-gray-400">
-                    Đang tải danh sách ca trực...
-                  </td>
-                </tr>
+                Array.from({ length: 4 }).map((_, idx) => (
+                  <tr key={idx}>
+                    {Array.from({ length: 8 }).map((__, colIdx) => (
+                      <td key={colIdx} className="py-3.5 px-4">
+                        <div className="h-4 w-full max-w-[120px] rounded ops-skeleton" />
+                      </td>
+                    ))}
+                  </tr>
+                ))
               ) : myShifts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-gray-400">
-                    Bạn chưa có lịch sử ca trực nào.
+                  <td colSpan={8} className="py-10 text-center text-slate-500 dark:text-slate-400">
+                    Bạn chưa có lịch sử ca trực nào được ghi nhận.
                   </td>
                 </tr>
               ) : (
                 myShifts.map((s) => (
-                  <tr key={s.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-850/50">
-                    <td className="py-3 px-4 font-semibold text-gray-900 dark:text-white">
+                  <tr
+                    key={s.id}
+                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <td className="py-3 px-4 font-semibold text-slate-900 dark:text-slate-100">
                       {s.hotelName || `#${s.hotelId}`}
                     </td>
-                    <td className="py-3 px-4">
-                      {s.shiftName || SHIFT_TYPE_MAP[s.shiftType || ''] || s.shiftType || 'Ca Trực'}
+                    <td className="py-3 px-4 text-slate-700 dark:text-slate-300">
+                      {s.shiftName ||
+                        (s.shiftType && SHIFT_TYPE_MAP[s.shiftType as ShiftTypeKey]) ||
+                        s.shiftType ||
+                        'Ca trực'}
                     </td>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
@@ -486,39 +571,51 @@ export default function ShiftsPage() {
                             onClick={() => handleOpenScheduledShift(s)}
                             isLoading={submitting}
                           >
-                            Mở Ca
+                            Mở ca
                           </Button>
                         )}
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-gray-500">
+                    <td className="py-3 px-4 text-slate-600 dark:text-slate-400 tabular-nums">
                       {s.actualClockInAt || s.startTime || s.actualStartTime
-                        ? new Date((s.actualClockInAt || s.startTime || s.actualStartTime) as string).toLocaleString()
+                        ? new Date(
+                            (s.actualClockInAt || s.startTime || s.actualStartTime) as string
+                          ).toLocaleString('vi-VN')
                         : s.plannedStartAt
-                          ? `Dự kiến: ${new Date(s.plannedStartAt).toLocaleString()}`
-                          : '-'}
+                          ? `Dự kiến: ${new Date(s.plannedStartAt).toLocaleString('vi-VN')}`
+                          : '—'}
                     </td>
-                    <td className="py-3 px-4 text-gray-500">
+                    <td className="py-3 px-4 text-slate-600 dark:text-slate-400 tabular-nums">
                       {s.actualClockOutAt || s.endTime || s.actualEndTime
-                        ? new Date((s.actualClockOutAt || s.endTime || s.actualEndTime) as string).toLocaleString()
+                        ? new Date(
+                            (s.actualClockOutAt || s.endTime || s.actualEndTime) as string
+                          ).toLocaleString('vi-VN')
                         : s.plannedEndAt
-                          ? `Dự kiến: ${new Date(s.plannedEndAt).toLocaleString()}`
-                          : '-'}
+                          ? `Dự kiến: ${new Date(s.plannedEndAt).toLocaleString('vi-VN')}`
+                          : '—'}
                     </td>
-                    <td className="py-3 px-4 font-mono">{formatCurrency(Number(s.openingCashFloat || 0))}</td>
-                    <td className="py-3 px-4 font-mono">
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                      {formatCurrency(Number(s.openingCashFloat || 0))}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
                       {s.closingCashCounted || s.closingCashActual
                         ? formatCurrency(Number(s.closingCashCounted || s.closingCashActual))
-                        : '-'}
+                        : '—'}
                     </td>
-                    <td className="py-3 px-4 font-mono font-bold">
-                      {s.cashVariance ? (
-                        <span className={Number(s.cashVariance) === 0 ? 'text-green-600' : 'text-red-500'}>
+                    <td className="py-3 px-4 text-right font-mono font-bold tabular-nums">
+                      {s.cashVariance !== undefined && s.cashVariance !== null ? (
+                        <span
+                          className={
+                            Number(s.cashVariance) === 0
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }
+                        >
                           {Number(s.cashVariance) > 0 ? '+' : ''}
                           {formatCurrency(Number(s.cashVariance))}
                         </span>
                       ) : (
-                        '-'
+                        <span className="text-slate-400">—</span>
                       )}
                     </td>
                   </tr>
@@ -538,14 +635,14 @@ export default function ShiftsPage() {
       >
         <form onSubmit={handleStartShift} className="space-y-4 text-xs">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Khách Sạn Trực Ca <span className="text-red-500">*</span>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Khách sạn trực ca <span className="text-rose-500">*</span>
             </label>
             <select
               required
               value={startForm.hotelId}
               onChange={(e) => setStartForm((prev) => ({ ...prev, hotelId: e.target.value }))}
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              className={controlClass}
             >
               <option value="">-- Chọn khách sạn --</option>
               {hotels.map((h) => (
@@ -557,18 +654,18 @@ export default function ShiftsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Loại Ca Làm Việc
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Loại ca làm việc
             </label>
             <select
               value={startForm.shiftType}
               onChange={(e) =>
                 setStartForm((prev) => ({
                   ...prev,
-                  shiftType: e.target.value as any,
+                  shiftType: e.target.value as ShiftTypeKey,
                 }))
               }
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              className={controlClass}
             >
               <option value="MORNING">Ca Sáng (06:00 - 14:00)</option>
               <option value="AFTERNOON">Ca Chiều (14:00 - 22:00)</option>
@@ -579,32 +676,32 @@ export default function ShiftsPage() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                Giờ Bắt Đầu Dự Kiến
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Giờ bắt đầu dự kiến
               </label>
               <input
                 type="time"
                 value={startForm.plannedStartTime}
                 onChange={(e) => setStartForm((prev) => ({ ...prev, plannedStartTime: e.target.value }))}
-                className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+                className={`${controlClass} tabular-nums`}
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                Giờ Kết Thúc Dự Kiến
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Giờ kết thúc dự kiến
               </label>
               <input
                 type="time"
                 value={startForm.plannedEndTime}
                 onChange={(e) => setStartForm((prev) => ({ ...prev, plannedEndTime: e.target.value }))}
-                className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+                className={`${controlClass} tabular-nums`}
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Quỹ Tiền Mặt Đầu Ca (VNĐ) <span className="text-red-500">*</span>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Quỹ tiền mặt đầu ca (VNĐ) <span className="text-rose-500">*</span>
             </label>
             <input
               required
@@ -613,27 +710,29 @@ export default function ShiftsPage() {
               step={10000}
               value={startForm.openingCashFloat}
               onChange={(e) => setStartForm((prev) => ({ ...prev, openingCashFloat: Number(e.target.value) }))}
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              className={`${controlClass} font-mono tabular-nums`}
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Ghi Chú</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Ghi chú
+            </label>
             <textarea
               rows={2}
               value={startForm.notes}
               onChange={(e) => setStartForm((prev) => ({ ...prev, notes: e.target.value }))}
               placeholder="Ghi chú khi mở ca..."
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              className={controlClass}
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100 dark:border-gray-800">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
             <Button variant="outline" size="sm" onClick={() => setIsStartModalOpen(false)}>
               Hủy
             </Button>
             <Button variant="primary" size="sm" type="submit" isLoading={submitting}>
-              Bắt Đầu Ca
+              Bắt đầu ca
             </Button>
           </div>
         </form>
@@ -648,8 +747,8 @@ export default function ShiftsPage() {
       >
         <form onSubmit={handleEndShift} className="space-y-4 text-xs">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Tiền Mặt Thực Tế Cuối Ca (Kiểm Đếm Két) <span className="text-red-500">*</span>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Tiền mặt thực tế cuối ca (Kiểm đếm két) <span className="text-rose-500">*</span>
             </label>
             <input
               required
@@ -658,29 +757,29 @@ export default function ShiftsPage() {
               step={10000}
               value={endForm.closingCashActual}
               onChange={(e) => setEndForm((prev) => ({ ...prev, closingCashActual: Number(e.target.value) }))}
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              className={`${controlClass} font-mono tabular-nums`}
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Ghi Chú Bàn Giao / Giải Trình Chênh Lệch
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Ghi chú bàn giao / Giải trình chênh lệch
             </label>
             <textarea
               rows={3}
               value={endForm.notes}
               onChange={(e) => setEndForm((prev) => ({ ...prev, notes: e.target.value }))}
               placeholder="Ghi chú bàn giao két, công việc tồn đọng..."
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              className={controlClass}
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100 dark:border-gray-800">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
             <Button variant="outline" size="sm" onClick={() => setIsEndModalOpen(false)}>
               Hủy
             </Button>
             <Button variant="danger" size="sm" type="submit" isLoading={submitting}>
-              Đóng Ca Trực
+              Đóng ca trực
             </Button>
           </div>
         </form>
@@ -695,14 +794,14 @@ export default function ShiftsPage() {
       >
         <form onSubmit={handleHandoverShift} className="space-y-4 text-xs">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Nhân Viên Nhận Ca Tiếp Theo <span className="text-red-500">*</span>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Nhân viên nhận ca tiếp theo <span className="text-rose-500">*</span>
             </label>
             <select
               required
               value={handoverForm.receiverStaffId}
               onChange={(e) => setHandoverForm((prev) => ({ ...prev, receiverStaffId: e.target.value }))}
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              className={controlClass}
             >
               <option value="">-- Chọn nhân viên lễ tân ca sau --</option>
               {staffUsers
@@ -716,8 +815,8 @@ export default function ShiftsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Nội Dung Bàn Giao Ca <span className="text-red-500">*</span>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Nội dung bàn giao ca <span className="text-rose-500">*</span>
             </label>
             <textarea
               required
@@ -725,32 +824,33 @@ export default function ShiftsPage() {
               value={handoverForm.handoverNotes}
               onChange={(e) => setHandoverForm((prev) => ({ ...prev, handoverNotes: e.target.value }))}
               placeholder="Tình hình khách lưu trú, khách sắp nhận phòng, tiền mặt còn lại..."
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              className={controlClass}
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Công Việc & Quyền Lợi Khuyến Mãi Tồn Đọng Cần Ca Sau Xử Lý
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Công việc & quyền lợi khuyến mãi tồn đọng cần ca sau xử lý
             </label>
             <textarea
               rows={2}
               value={handoverForm.pendingItems}
               onChange={(e) => setHandoverForm((prev) => ({ ...prev, pendingItems: e.target.value }))}
-              placeholder="VD: Phòng 204 yêu cầu dọn bù, đơn BK-102 còn số dư 160.000đ giảm giá phòng chờ đối soát/cấn trừ..."
-              className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-xs text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-850 dark:text-white"
+              placeholder="VD: Phòng 204 yêu cầu dọn bù, đơn BK-102 còn số dư giảm giá phòng chờ đối soát/cấn trừ..."
+              className={controlClass}
             />
-            <p className="text-[11px] text-amber-700 mt-1">
-              Hệ thống sẽ tự động đính kèm snapshot sổ quyền lợi khuyến mãi đang mở (chờ cấn trừ dịch vụ / chờ hoàn tiền) của khách sạn vào biên bản bàn giao ca mà không thay đổi chủ sở hữu booking gốc.
+            <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1.5">
+              Hệ thống tự động đính kèm bản chụp sổ quyền lợi khuyến mãi đang mở của khách sạn vào biên bản bàn
+              giao ca mà không thay đổi chủ sở hữu đơn đặt phòng gốc.
             </p>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100 dark:border-gray-800">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
             <Button variant="outline" size="sm" onClick={() => setIsHandoverModalOpen(false)}>
               Hủy
             </Button>
             <Button variant="primary" size="sm" type="submit" isLoading={submitting}>
-              Gửi Biên Bản Bàn Giao
+              Gửi biên bản bàn giao
             </Button>
           </div>
         </form>

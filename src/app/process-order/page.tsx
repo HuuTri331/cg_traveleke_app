@@ -21,16 +21,35 @@ import {
   MapPin,
   Star,
   ShieldCheck,
+  ShieldAlert,
   Building2,
   ArrowRight,
+  Sparkles,
+  Plus,
+  Minus,
+  Baby,
+  Receipt,
+  Lock,
+  AlertTriangle,
 } from 'lucide-react';
 
 import HeaderCommon from '@/components/common/HeaderCommon';
 import FooterCommon from '@/components/common/FooterCommon';
+import { useToast } from '@/components/ui/Toast';
 import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
 import { hotelDetailApi, type HotelDetail } from '@/services/api/hotel-detail.api';
-import { bookingApi, type CreateBookingData } from '@/services/api/booking.api';
-import { promotionsApi } from '@/services/api/promotions.api';
+import {
+  bookingApi,
+  type BookingPaymentGateStatus,
+  type CreateBookingData,
+} from '@/services/api/booking.api';
+import {
+  promotionsApi,
+  type PriceQuoteResponse,
+  type PromotionCampaignItem,
+} from '@/services/api/promotions.api';
+import { servicesApi, type RoomService } from '@/services/api/services.api';
+import type { RoomAssignedService } from '@/types/room';
 
 interface PendingBookingData {
   hotelId?: string | number | null;
@@ -44,6 +63,8 @@ interface PendingBookingData {
   bedCount?: number;
   bedType?: string;
   maxAdults?: number;
+  maxChildren?: number;
+  includedServices?: RoomAssignedService[];
   availableRooms?: number;
   checkInTime?: string;
   checkOutTime?: string;
@@ -53,71 +74,234 @@ interface PendingBookingData {
   totalGuests?: number;
 }
 
+interface CheckoutApiResponse {
+  paymentUrl?: string;
+  holdExpiresAt?: string;
+  data?: {
+    paymentUrl?: string;
+    holdExpiresAt?: string;
+  };
+}
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybeAxios = err as {
+      response?: { data?: { message?: string | string[] }; status?: number };
+      message?: string;
+    };
+    const apiMsg = maybeAxios.response?.data?.message;
+    if (Array.isArray(apiMsg) && apiMsg.length > 0) {
+      return apiMsg.join(', ');
+    }
+    if (typeof apiMsg === 'string' && apiMsg.trim()) {
+      return apiMsg;
+    }
+    if (typeof maybeAxios.message === 'string' && maybeAxios.message.trim()) {
+      return maybeAxios.message;
+    }
+  }
+  return fallback;
+}
+
+function extractErrorStatus(err: unknown): number | undefined {
+  if (typeof err === 'object' && err !== null) {
+    const maybeAxios = err as { response?: { status?: number } };
+    return maybeAxios.response?.status;
+  }
+  return undefined;
+}
+
+function readInitialOrderCutoffSeconds(): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const stored = sessionStorage.getItem('traveleke_order_cutoff');
+    if (stored && Number(stored) > Date.now()) {
+      return Math.max(0, Math.floor((Number(stored) - Date.now()) / 1000));
+    }
+  } catch {}
+  return null;
+}
+
 function ProcessOrderContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const toast = useToast();
   const { customer, isCustomerAuthenticated, isCustomerLoading } = useCustomerAuth();
 
+  const bookingIdParam = searchParams.get('bookingId');
   const roomIdParam = searchParams.get('roomId');
   const hotelIdParam = searchParams.get('hotelId');
   const checkInParam = searchParams.get('checkInAt');
   const checkOutParam = searchParams.get('checkOutAt');
   const roomCountParam = searchParams.get('roomCount');
   const totalGuestsParam = searchParams.get('totalGuests');
+  const childrenParam = searchParams.get('childrenCount');
 
-  // Booking data state
+  // Existing booking payment gate (khi khách truy cập /process-order?bookingId=... hoặc spam link đơn cũ)
+  const [existingOrderGate, setExistingOrderGate] = useState<BookingPaymentGateStatus | null>(null);
+  const [gateLoading, setGateLoading] = useState<boolean>(Boolean(bookingIdParam));
+  const [gateError, setGateError] = useState<string | null>(null);
+  const [resumingExistingOrder, setResumingExistingOrder] = useState(false);
+
+  // Booking context state (bắt buộc phải có khách sạn + loại phòng hợp lệ)
   const [bookingData, setBookingData] = useState<PendingBookingData | null>(null);
-  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [loadingDetails, setLoadingDetails] = useState<boolean>(!bookingIdParam);
+  const [selectionInvalidReason, setSelectionInvalidReason] = useState<string | null>(null);
 
-  // Guest details form state
-  const [surname, setSurname] = useState('');
-  const [givenName, setGivenName] = useState('');
-  const [email, setEmail] = useState('');
+  // Guest composition & room count state
+  const [roomCountInput, setRoomCountInput] = useState<number | null>(null);
+  const [adultsInput, setAdultsInput] = useState<number | null>(null);
+  const [hasChildrenToggle, setHasChildrenToggle] = useState<boolean>(() => Number(childrenParam || 0) > 0);
+  const [childrenCount, setChildrenCount] = useState<number>(() => Math.max(0, Number(childrenParam || 0)));
+
+  // Hotel add-on services & active promotions state
+  const [hotelServices, setHotelServices] = useState<RoomService[]>([]);
+  const [activeCampaigns, setActiveCampaigns] = useState<Partial<PromotionCampaignItem>[]>([]);
+  const [selectedServiceQuantities, setSelectedServiceQuantities] = useState<Record<string, number>>({});
+  const [expiredPromoNotice, setExpiredPromoNotice] = useState<string | null>(null);
+
+  // Guest details form state (user overrides on top of authenticated profile defaults)
+  const [surnameOverride, setSurnameOverride] = useState<string | null>(null);
+  const [givenNameOverride, setGivenNameOverride] = useState<string | null>(null);
+  const [emailOverride, setEmailOverride] = useState<string | null>(null);
   const [countryCode, setCountryCode] = useState('+84');
-  const [mobileNumber, setMobileNumber] = useState('');
+  const [mobileOverride, setMobileOverride] = useState<string | null>(null);
 
   // Special requests
   const [nonSmoking, setNonSmoking] = useState(false);
   const [connectingRooms, setConnectingRooms] = useState(false);
   const [highFloor, setHighFloor] = useState(false);
 
-  // Countdown timer: Chỉ kích hoạt countdown khi đã có phiên giữ chỗ backend
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  // Countdown timer
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(() => readInitialOrderCutoffSeconds());
 
-  // UI accordion state
+  // UI state
   const [isPriceOpen, setIsPriceOpen] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [errors, setErrors] = useState<{ [key: string]: string }>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // Countdown clock effect: Đọc thời điểm hết hạn từ backend response trong session
-  useEffect(() => {
-    let targetTime: number | null = null;
-    if (typeof window !== 'undefined') {
-      try {
-        const stored = sessionStorage.getItem('traveleke_order_cutoff');
-        if (stored && Number(stored) > Date.now()) {
-          targetTime = Number(stored);
-        }
-      } catch {}
+  // Pre-filled defaults derived cleanly from authenticated customer without setState-in-effect
+  const defaultNameParts = useMemo(() => {
+    const full = customer?.fullName?.trim() || '';
+    if (!full) return { surname: '', givenName: '' };
+    const parts = full.split(/\s+/);
+    if (parts.length > 1) {
+      return { surname: parts[0], givenName: parts.slice(1).join(' ') };
     }
+    return { surname: full, givenName: full };
+  }, [customer?.fullName]);
 
-    if (!targetTime) return;
+  const surname = surnameOverride ?? defaultNameParts.surname;
+  const givenName = givenNameOverride ?? defaultNameParts.givenName;
+  const email = emailOverride ?? (customer?.email || '');
+  const mobileNumber =
+    mobileOverride ?? (customer?.phone ? customer.phone.replace(/^\+84/, '').replace(/^0/, '') : '');
 
-    const updateTimer = () => {
-      const remaining = Math.max(0, Math.floor((targetTime! - Date.now()) / 1000));
+  // Full redirect path preserving all query params
+  const fullCurrentPath = useMemo(() => {
+    const qs = searchParams.toString();
+    return qs ? `/process-order?${qs}` : '/process-order';
+  }, [searchParams]);
+
+  // 1. BẮT BUỘC ĐĂNG NHẬP TRƯỚC KHI VÀO TRANG CHECKOUT
+  useEffect(() => {
+    if (!isCustomerLoading && !isCustomerAuthenticated) {
+      router.replace(`/customer-login?redirect=${encodeURIComponent(fullCurrentPath)}`);
+    }
+  }, [isCustomerLoading, isCustomerAuthenticated, fullCurrentPath, router]);
+
+  // 2. KIỂM TRA TRẠNG THÁI ĐƠN HÀNG ĐÃ TỒN TẠI (CHẶN SPAM ĐƠN CŨ ĐÃ THANH TOÁN / HỖ TRỢ TIẾP TỤC HOẶC MỞ LẠI)
+  useEffect(() => {
+    if (!bookingIdParam || isCustomerLoading || !isCustomerAuthenticated) return;
+
+    let cancelled = false;
+    bookingApi
+      .getPaymentStatus(bookingIdParam)
+      .then((statusData) => {
+        if (cancelled) return;
+        const alreadyPaid =
+          Boolean(statusData.isAlreadyPaid) ||
+          statusData.paymentStatus === 'PAID' ||
+          ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW', 'CLOSED_NO_SHOW'].includes(
+            statusData.bookingStatus || '',
+          );
+
+        // Đơn đã thanh toán thành công: tuyệt đối không cho quay lại trang thanh toán -> đá thẳng về danh sách đơn hàng!
+        if (alreadyPaid) {
+          if (typeof window !== 'undefined') {
+            sessionStorage.removeItem('traveleke_pending_order');
+            sessionStorage.removeItem('traveleke_order_cutoff');
+            sessionStorage.removeItem('traveleke_checkout_idempotency_key');
+            sessionStorage.removeItem('traveleke_checkout_idempotency_context');
+          }
+          toast.info(
+            'Đơn hàng đã thanh toán',
+            `Đơn ${statusData.bookingCode} đã thanh toán hoàn tất. Đang chuyển về Danh sách đơn hàng.`,
+          );
+          router.replace('/booking-history');
+          return;
+        }
+
+        setExistingOrderGate(statusData);
+        setGateError(null);
+        const cutoff = statusData.paymentCutoffAt || statusData.holdExpiresAt;
+        if (statusData.canResumePayment && cutoff) {
+          const rem = Math.max(0, Math.floor((new Date(cutoff).getTime() - Date.now()) / 1000));
+          setSecondsLeft(rem);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setGateError(extractErrorMessage(err, 'Không tìm thấy hoặc bạn không có quyền truy cập đơn hàng này.'));
+      })
+      .finally(() => {
+        if (!cancelled) setGateLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bookingIdParam, isCustomerLoading, isCustomerAuthenticated, router, toast]);
+
+  // Countdown clock effect
+  useEffect(() => {
+    const cutoffStr =
+      existingOrderGate?.canResumePayment
+        ? existingOrderGate.paymentCutoffAt || existingOrderGate.holdExpiresAt
+        : typeof window !== 'undefined'
+          ? sessionStorage.getItem('traveleke_order_cutoff')
+          : null;
+
+    if (!cutoffStr) return;
+    const targetTime = /^\d+$/.test(cutoffStr) ? Number(cutoffStr) : new Date(cutoffStr).getTime();
+    if (!Number.isFinite(targetTime) || targetTime <= Date.now()) return;
+
+    const timer = setInterval(() => {
+      const remaining = Math.max(0, Math.floor((targetTime - Date.now()) / 1000));
       setSecondsLeft(remaining);
       if (remaining <= 0) {
         clearInterval(timer);
-        alert('Đã hết thời hạn giữ phòng tạm thời. Vui lòng chọn lại phòng.');
-        router.push('/hotels_home');
+        if (bookingIdParam && existingOrderGate) {
+          setExistingOrderGate((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  bookingStatus: 'PAYMENT_EXPIRED',
+                  paymentStatus: 'EXPIRED',
+                  canResumePayment: false,
+                  canRetryExpiredPayment: true,
+                }
+              : prev,
+          );
+        } else {
+          alert('Đã hết thời hạn giữ phòng tạm thời. Vui lòng chọn lại phòng.');
+          router.push('/hotels_home');
+        }
       }
-    };
+    }, 1000);
 
-    updateTimer();
-    const timer = setInterval(updateTimer, 1000);
     return () => clearInterval(timer);
-  }, [router]);
+  }, [bookingIdParam, existingOrderGate, router]);
 
   const timerDisplay = useMemo(() => {
     if (secondsLeft === null) return '15:00';
@@ -126,141 +310,291 @@ function ProcessOrderContent() {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }, [secondsLeft]);
 
-  // 1. Authentication check
+  // 3. XÁC MINH KHÁCH SẠN & LOẠI PHÒNG HỢP LỆ KHI TẠO ĐƠN MỚI (TUYỆT ĐỐI KHÔNG TỰ CHỌN roomsList[0])
   useEffect(() => {
-    if (!isCustomerLoading && !isCustomerAuthenticated) {
-      const redirectUrl = `/process-order?roomId=${roomIdParam || ''}&hotelId=${hotelIdParam || ''}`;
-      router.push(`/customer-login?redirect=${encodeURIComponent(redirectUrl)}`);
-    }
-  }, [isCustomerLoading, isCustomerAuthenticated, roomIdParam, hotelIdParam, router]);
+    if (bookingIdParam || isCustomerLoading || !isCustomerAuthenticated) return;
 
-  // 2. Pre-fill customer details once authenticated
-  useEffect(() => {
-    if (customer) {
-      if (customer.email && !email) {
-        setEmail(customer.email);
-      }
-      if (customer.phone && !mobileNumber) {
-        const cleanPhone = customer.phone.replace(/^\+84/, '').replace(/^0/, '');
-        setMobileNumber(cleanPhone);
-      }
-      if (customer.fullName && !surname && !givenName) {
-        const parts = customer.fullName.trim().split(' ');
-        if (parts.length > 1) {
-          setSurname(parts[0]);
-          setGivenName(parts.slice(1).join(' '));
-        } else {
-          setSurname(customer.fullName.trim());
-          setGivenName(customer.fullName.trim());
-        }
-      }
-    }
-  }, [customer, email, mobileNumber, surname, givenName]);
-
-  // 3. Retrieve Pending Booking Data from Session or fetch from API
-  useEffect(() => {
-    let loadedFromSession = false;
-    if (typeof window !== 'undefined') {
-      try {
-        const cachedStr = sessionStorage.getItem('traveleke_pending_order');
-        if (cachedStr) {
-          const parsed = JSON.parse(cachedStr);
-          const roomMatches = !roomIdParam || String(parsed?.roomId) === String(roomIdParam);
-          const hotelMatches = !hotelIdParam || String(parsed?.hotelId) === String(hotelIdParam);
-          if (parsed && roomMatches && hotelMatches && parsed.roomId) {
-            setBookingData(parsed);
-            loadedFromSession = true;
-          } else {
-            // Luồng 1 bước 7: Không ghép sessionStorage của khách sạn A với URL khách sạn B
-            sessionStorage.removeItem('traveleke_pending_order');
-            sessionStorage.removeItem('traveleke_checkout_idempotency_key');
-            sessionStorage.removeItem('traveleke_checkout_idempotency_context');
+    let cancelled = false;
+    Promise.resolve().then(async () => {
+      let sessionCandidate: PendingBookingData | null = null;
+      if (typeof window !== 'undefined') {
+        try {
+          const cachedStr = sessionStorage.getItem('traveleke_pending_order');
+          if (cachedStr) {
+            const parsed = JSON.parse(cachedStr) as PendingBookingData;
+            const roomMatches = !roomIdParam || String(parsed?.roomId) === String(roomIdParam);
+            const hotelMatches = !hotelIdParam || String(parsed?.hotelId) === String(hotelIdParam);
+            if (parsed && roomMatches && hotelMatches && parsed.roomId && parsed.hotelId) {
+              sessionCandidate = parsed;
+            } else {
+              sessionStorage.removeItem('traveleke_pending_order');
+              sessionStorage.removeItem('traveleke_checkout_idempotency_key');
+              sessionStorage.removeItem('traveleke_checkout_idempotency_context');
+            }
           }
-        }
-      } catch (err) {
-        console.error('Lỗi đọc session pending order:', err);
+        } catch {}
       }
-    }
 
-    if (!loadedFromSession && hotelIdParam) {
-      setLoadingDetails(true);
-      Promise.all([
-        hotelDetailApi.getHotelDetail(hotelIdParam).catch(() => null),
-        hotelDetailApi.getRoomsOfHotel(hotelIdParam).catch(() => []),
-      ])
-        .then(([hotelDetail, roomsList]) => {
-          const selectedRoom = Array.isArray(roomsList)
-            ? roomIdParam
-              ? roomsList.find((r) => String(r.id) === String(roomIdParam)) || null
-              : roomsList[0] || null
-            : null;
+      const targetHotelId = String(hotelIdParam || sessionCandidate?.hotelId || '').trim();
+      const targetRoomId = String(roomIdParam || sessionCandidate?.roomId || '').trim();
 
-          const h = hotelDetail as HotelDetail | null;
-          const resolvedRoomId = selectedRoom?.id ?? roomIdParam ?? undefined;
-          const fallbackData: PendingBookingData = {
-            hotelId: h?.id || hotelIdParam,
-            hotelName: h?.name || 'Khách sạn liên kết',
-            hotelAddress: h?.address || 'Việt Nam',
-            hotelStar: h?.starRating || 5,
-            hotelImage: h?.images?.[0]?.imageUrl || h?.coverImageUrl || null,
-            roomId: resolvedRoomId ? String(resolvedRoomId) : undefined,
-            roomName: selectedRoom?.name || 'Phòng nghỉ cao cấp',
-            roomPrice: selectedRoom?.pricePerNight || 0,
-            bedCount: selectedRoom?.bedCount || 1,
-            bedType: selectedRoom?.bedType || 'Giường Đôi',
-            maxAdults: selectedRoom?.maxAdults || 2,
-            availableRooms: selectedRoom?.availableRooms || 1,
-            checkInTime: h?.checkInTime || '14:00:00',
-            checkOutTime: h?.checkOutTime || '12:00:00',
-          };
-          setBookingData(fallbackData);
-        })
-        .finally(() => {
+      if (!targetHotelId || !targetRoomId) {
+        if (!cancelled) {
+          setBookingData(null);
+          setSelectionInvalidReason(
+            !targetHotelId
+              ? 'Quý khách chưa chọn khách sạn và loại phòng cụ thể. Vui lòng chọn một loại phòng tại khách sạn trước khi vào trang thanh toán.'
+              : 'Quý khách đã chọn khách sạn nhưng chưa chọn loại phòng cụ thể. Vui lòng chọn loại phòng muốn đặt trước khi thanh toán.',
+          );
           setLoadingDetails(false);
-        });
+        }
+        return;
+      }
+
+      try {
+        const [hotelDetail, roomsList] = await Promise.all([
+          hotelDetailApi.getHotelDetail(targetHotelId).catch(() => null),
+          hotelDetailApi.getRoomsOfHotel(targetHotelId).catch(() => []),
+        ]);
+
+        if (cancelled) return;
+
+        const h = hotelDetail as HotelDetail | null;
+        const matchedRoom = Array.isArray(roomsList)
+          ? roomsList.find((r) => String(r.id) === targetRoomId) || null
+          : null;
+
+        if (!h || !matchedRoom) {
+          setBookingData(null);
+          setSelectionInvalidReason(
+            !h
+              ? 'Không tìm thấy khách sạn đã chọn hoặc khách sạn hiện đang tạm ngưng hoạt động.'
+              : 'Loại phòng đã chọn không thuộc khách sạn này hoặc hiện không còn khả dụng. Vui lòng chọn lại loại phòng hợp lệ.',
+          );
+          setLoadingDetails(false);
+          return;
+        }
+
+        const verifiedData: PendingBookingData = {
+          hotelId: h.id,
+          hotelName: h.name,
+          hotelAddress: h.address,
+          hotelStar: h.starRating || 5,
+          hotelImage: h.images?.[0]?.imageUrl || h.coverImageUrl || sessionCandidate?.hotelImage || null,
+          roomId: matchedRoom.id,
+          roomName: matchedRoom.name,
+          roomPrice: matchedRoom.pricePerNight,
+          bedCount: matchedRoom.bedCount || 1,
+          bedType: matchedRoom.bedType || 'Giường Đôi',
+          maxAdults: matchedRoom.maxAdults || 2,
+          maxChildren: matchedRoom.maxChildren ?? 0,
+          includedServices: matchedRoom.services || sessionCandidate?.includedServices || [],
+          availableRooms: matchedRoom.availableRooms ?? 1,
+          checkInTime: h.checkInTime || '14:00:00',
+          checkOutTime: h.checkOutTime || '12:00:00',
+          checkInAt: checkInParam || sessionCandidate?.checkInAt,
+          checkOutAt: checkOutParam || sessionCandidate?.checkOutAt,
+          roomCount: Number(roomCountParam || sessionCandidate?.roomCount || 1),
+          totalGuests: Number(totalGuestsParam || sessionCandidate?.totalGuests || Math.min(2, matchedRoom.maxAdults || 2)),
+        };
+
+        setBookingData(verifiedData);
+        setSelectionInvalidReason(null);
+      } finally {
+        if (!cancelled) {
+          setLoadingDetails(false);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bookingIdParam, isCustomerLoading, isCustomerAuthenticated, hotelIdParam, roomIdParam, checkInParam, checkOutParam, roomCountParam, totalGuestsParam]);
+
+  // 4. TẢI DỊCH VỤ ĐI KÈM CỦA KHÁCH SẠN & CHƯƠNG TRÌNH KHUYẾN MÃI ĐANG ACTIVE
+  useEffect(() => {
+    const hid = bookingData?.hotelId;
+    if (!hid || bookingIdParam) return;
+    let cancelled = false;
+
+    Promise.all([
+      servicesApi.getRoomServices({ hotelId: Number(hid) }).catch(() => [] as RoomService[]),
+      promotionsApi.getPublicActiveCampaigns(String(hid)).catch(() => [] as Partial<PromotionCampaignItem>[]),
+    ]).then(([svcs, camps]) => {
+      if (cancelled) return;
+      const rid = String(bookingData?.roomId || '');
+      const svcMap = new Map<string, RoomService>();
+      for (const s of Array.isArray(svcs) ? svcs : []) {
+        if (s.status === 'ACTIVE' && (!s.roomTypeId || String(s.roomTypeId) === rid)) {
+          svcMap.set(String(s.id), s);
+        }
+      }
+      for (const assigned of bookingData?.includedServices || []) {
+        const sid = String(assigned.id || '');
+        if (sid && !svcMap.has(sid)) {
+          svcMap.set(sid, {
+            id: Number(assigned.id),
+            categoryId: 0,
+            hotelId: Number(hid),
+            roomTypeId: Number(rid) || null,
+            name: assigned.name,
+            description: assigned.description || null,
+            unit: assigned.unit || 'lần',
+            basePrice: Number(assigned.basePrice || 0),
+            isComplimentary: Boolean(assigned.isComplimentary),
+            serviceType: (assigned.serviceType as RoomService['serviceType']) || 'ADD_ON',
+            quotaPerBooking: null,
+            quotaPerNight: null,
+            maxQuantity: null,
+            slaMinutes: 30,
+            capacityPerHour: null,
+            leadTimeHours: 0,
+            requiresApproval: false,
+            departmentOwner: null,
+            status: 'ACTIVE',
+            createdAt: '',
+          });
+        }
+      }
+      setHotelServices([...svcMap.values()]);
+      setActiveCampaigns(Array.isArray(camps) ? camps : []);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bookingData?.hotelId, bookingData?.roomId, bookingData?.includedServices, bookingIdParam]);
+
+  // Derived room quantity, adults, children & capacity checks
+  const effectiveQty = Math.max(1, roomCountInput ?? (bookingData?.roomCount || Number(roomCountParam) || 1));
+  const maxAdultsPerRoom = Math.max(1, Number(bookingData?.maxAdults || 2));
+  const maxChildrenPerRoom = Math.max(0, Number(bookingData?.maxChildren ?? 0));
+  const maxAdultsTotal = maxAdultsPerRoom * effectiveQty;
+  const maxChildrenExtra = maxChildrenPerRoom * effectiveQty;
+  const maxCombinedCapacity = maxAdultsTotal + maxChildrenExtra;
+
+  const defaultAdults = Math.min(
+    maxAdultsTotal,
+    Math.max(1, (bookingData?.totalGuests || Number(totalGuestsParam) || 2) - (hasChildrenToggle ? childrenCount : 0)),
+  );
+  const effectiveAdults = Math.max(1, adultsInput ?? defaultAdults);
+  const effectiveChildren = hasChildrenToggle ? Math.max(0, childrenCount) : 0;
+  const effectiveTotalGuests = effectiveAdults + effectiveChildren;
+
+  const capacityError = useMemo(() => {
+    if (!bookingData) return null;
+    if (effectiveAdults < 1) {
+      return 'Bắt buộc phải có ít nhất 1 người lớn (từ đủ 18 tuổi) làm thủ tục nhận phòng.';
     }
-  }, [hotelIdParam, roomIdParam]);
+    if (effectiveAdults > maxAdultsTotal) {
+      return `Số người lớn (${effectiveAdults}) vượt quá sức chứa tối đa của ${effectiveQty} phòng "${bookingData.roomName}" (tối đa ${maxAdultsTotal} người lớn). Vui lòng tăng số lượng phòng.`;
+    }
+    if (effectiveTotalGuests > maxCombinedCapacity) {
+      return `Tổng số khách (${effectiveAdults} người lớn + ${effectiveChildren} trẻ em = ${effectiveTotalGuests} người) vượt quá sức chứa của ${effectiveQty} phòng "${bookingData.roomName}" (tối đa ${maxAdultsTotal} người lớn + ${maxChildrenExtra} trẻ em). Vui lòng đặt thêm phòng.`;
+    }
+    return null;
+  }, [bookingData, effectiveAdults, effectiveChildren, effectiveTotalGuests, effectiveQty, maxAdultsTotal, maxChildrenExtra, maxCombinedCapacity]);
 
-  // Price calculations: use server nightly quote as single source of truth (INV-P01 / INV-P02 / PP-P1-17)
-  const [serverQuote, setServerQuote] = useState<any | null>(null);
-  const [quoteLoading, setQuoteLoading] = useState(false);
-  const [quoteError, setQuoteError] = useState<string | null>(null);
-  const roomPricePerNight = Math.round(parseFloat(String(bookingData?.roomPrice || '0')) || 0);
-  const taxesAndFees = 0;
+  // Categorize services: complimentary/included vs selectable paid add-on services
+  const complimentaryServices = useMemo(() => {
+    const fromHotel = hotelServices.filter(
+      (s) => s.isComplimentary || s.serviceType === 'INCLUDED' || Number(s.basePrice || 0) <= 0,
+    );
+    if (fromHotel.length > 0) return fromHotel;
+    return (bookingData?.includedServices || [])
+      .filter((s) => s.isComplimentary || s.serviceType === 'INCLUDED' || Number(s.basePrice || 0) <= 0)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        description: s.description,
+        unit: s.unit,
+        basePrice: s.basePrice,
+        isComplimentary: true,
+        serviceType: 'INCLUDED' as const,
+      }));
+  }, [hotelServices, bookingData?.includedServices]);
 
-  // Section 02.9 & 07.2: Mặc định nhận phòng HÔM NAY, trả phòng NGÀY MAI
+  const selectablePaidServices = useMemo(() => {
+    return hotelServices.filter(
+      (s) =>
+        !s.isComplimentary &&
+        s.serviceType !== 'INCLUDED' &&
+        s.serviceType !== 'OPERATIONAL' &&
+        Number(s.basePrice || 0) > 0,
+    );
+  }, [hotelServices]);
+
+  const selectedServicesPayload = useMemo(() => {
+    return Object.entries(selectedServiceQuantities)
+      .filter(([, qty]) => qty > 0)
+      .map(([serviceId, quantity]) => ({ serviceId, quantity }))
+      .sort((a, b) => a.serviceId.localeCompare(b.serviceId, 'en', { numeric: true }));
+  }, [selectedServiceQuantities]);
+
+  const updateServiceQuantity = (serviceId: string, maxAllowed: number, delta: number) => {
+    setSelectedServiceQuantities((prev) => {
+      const current = prev[serviceId] || 0;
+      const next = Math.max(0, Math.min(maxAllowed, current + delta));
+      if (next === 0) {
+        const rest = { ...prev };
+        delete rest[serviceId];
+        return rest;
+      }
+      return { ...prev, [serviceId]: next };
+    });
+  };
+
+  // Dates
+  const bookingCheckInAt = bookingData?.checkInAt;
+  const bookingCheckOutAt = bookingData?.checkOutAt;
+
   const checkInDateObj = useMemo(() => {
-    if (bookingData?.checkInAt) return new Date(bookingData.checkInAt);
+    if (bookingCheckInAt) return new Date(bookingCheckInAt);
     if (checkInParam) return new Date(checkInParam);
     const d = new Date();
     d.setHours(14, 0, 0, 0);
     return d;
-  }, [bookingData?.checkInAt, checkInParam]);
+  }, [bookingCheckInAt, checkInParam]);
 
   const checkOutDateObj = useMemo(() => {
-    if (bookingData?.checkOutAt) return new Date(bookingData.checkOutAt);
+    if (bookingCheckOutAt) return new Date(bookingCheckOutAt);
     if (checkOutParam) return new Date(checkOutParam);
     const d = new Date(checkInDateObj);
     d.setDate(d.getDate() + 1);
     d.setHours(12, 0, 0, 0);
     return d;
-  }, [bookingData?.checkOutAt, checkOutParam, checkInDateObj]);
+  }, [bookingCheckOutAt, checkOutParam, checkInDateObj]);
+
+  // 5. TỰ ĐỘNG TÍNH LẠI TỔNG TIỀN HÓA ĐƠN TỪ SERVER (PHÒNG + SỐ NGƯỜI + TRẺ EM + DỊCH VỤ ĐI KÈM + KHUYẾN MÃI PHÒNG & DỊCH VỤ)
+  const [serverQuote, setServerQuote] = useState<PriceQuoteResponse | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
 
   useEffect(() => {
-    const rid = bookingData?.roomId || roomIdParam;
-    if (!rid) return;
+    const rid = bookingData?.roomId;
+    const hid = bookingData?.hotelId;
+    if (!rid || !hid || bookingIdParam || capacityError) return;
+
     let isCancelled = false;
-    const qty = bookingData?.roomCount || Number(roomCountParam) || 1;
-    const guests = bookingData?.totalGuests || Number(totalGuestsParam) || 2;
-    setQuoteLoading(true);
-    setQuoteError(null);
+    Promise.resolve().then(() => {
+      if (!isCancelled) {
+        setQuoteLoading(true);
+        setQuoteError(null);
+      }
+    });
+
     promotionsApi
       .calculateQuote({
         roomId: String(rid),
+        hotelId: String(hid),
         checkInAt: checkInDateObj.toISOString(),
         checkOutAt: checkOutDateObj.toISOString(),
-        roomCount: qty,
-        totalGuests: guests,
+        roomCount: effectiveQty,
+        totalGuests: effectiveTotalGuests,
+        adultsCount: effectiveAdults,
+        childrenCount: effectiveChildren,
+        selectedServices: selectedServicesPayload,
       })
       .then((q) => {
         if (!isCancelled) {
@@ -268,78 +602,188 @@ function ProcessOrderContent() {
           setQuoteError(null);
         }
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         if (!isCancelled) {
           setServerQuote(null);
-          setQuoteError(err?.response?.data?.message || 'Không thể lấy báo giá từ máy chủ');
+          setQuoteError(extractErrorMessage(err, 'Không thể tính báo giá hóa đơn từ máy chủ.'));
         }
       })
       .finally(() => {
         if (!isCancelled) setQuoteLoading(false);
       });
+
     return () => {
       isCancelled = true;
     };
-  }, [bookingData?.roomId, roomIdParam, checkInDateObj, checkOutDateObj, bookingData?.roomCount, roomCountParam, bookingData?.totalGuests, totalGuestsParam]);
+  }, [
+    bookingIdParam,
+    bookingData?.roomId,
+    bookingData?.hotelId,
+    checkInDateObj,
+    checkOutDateObj,
+    effectiveQty,
+    effectiveTotalGuests,
+    effectiveAdults,
+    effectiveChildren,
+    selectedServicesPayload,
+    capacityError,
+  ]);
 
+  // 5b. TỰ ĐỘNG PHÁT HIỆN KHI CHƯƠNG TRÌNH GIẢM GIÁ VỪA HẾT THỜI GIAN HIỆU LỰC TRÊN TRANG CHECKOUT -> REVALIDATE TAG & CẬP NHẬT HÓA ĐƠN
+  useEffect(() => {
+    const hid = bookingData?.hotelId;
+    const rid = bookingData?.roomId;
+    if (!hid || !rid || bookingIdParam || activeCampaigns.length === 0) return;
+
+    const nowMs = Date.now();
+    const upcomingExpirations = activeCampaigns
+      .map((c) => ({
+        camp: c,
+        endMs: c.bookableEndAt ? new Date(c.bookableEndAt).getTime() : NaN,
+      }))
+      .filter((item) => Number.isFinite(item.endMs) && item.endMs > nowMs && item.endMs - nowMs <= 6 * 3600 * 1000)
+      .sort((a, b) => a.endMs - b.endMs);
+
+    if (upcomingExpirations.length === 0) return;
+
+    const earliest = upcomingExpirations[0];
+    const waitMs = Math.max(250, earliest.endMs - nowMs + 150);
+
+    const timer = setTimeout(() => {
+      const endedTitle = earliest.camp.name || earliest.camp.code || 'Khuyến mãi';
+      void promotionsApi.revalidateHotelPromotions(String(hid), 'PROMOTION_JUST_ENDED');
+      router.refresh();
+      Promise.all([
+        promotionsApi.getPublicActiveCampaigns(String(hid)).catch(() => [] as Partial<PromotionCampaignItem>[]),
+        promotionsApi
+          .calculateQuote({
+            roomId: String(rid),
+            hotelId: String(hid),
+            checkInAt: checkInDateObj.toISOString(),
+            checkOutAt: checkOutDateObj.toISOString(),
+            roomCount: effectiveQty,
+            totalGuests: effectiveTotalGuests,
+            adultsCount: effectiveAdults,
+            childrenCount: effectiveChildren,
+            selectedServices: selectedServicesPayload,
+          })
+          .catch(() => null),
+      ]).then(([freshCamps, freshQuote]) => {
+        setActiveCampaigns(Array.isArray(freshCamps) ? freshCamps : []);
+        if (freshQuote) setServerQuote(freshQuote);
+        const alertText = `Chương trình giảm giá "${endedTitle}" vừa kết thúc thời gian hiệu lực! Hệ thống đã tự động cập nhật lại bảng giá hóa đơn mới nhất.`;
+        setExpiredPromoNotice(alertText);
+        toast.warning('Chương trình giảm giá vừa kết thúc!', alertText);
+      });
+    }, waitMs);
+
+    return () => clearTimeout(timer);
+  }, [
+    activeCampaigns,
+    bookingData?.hotelId,
+    bookingData?.roomId,
+    bookingIdParam,
+    checkInDateObj,
+    checkOutDateObj,
+    effectiveQty,
+    effectiveTotalGuests,
+    effectiveAdults,
+    effectiveChildren,
+    selectedServicesPayload,
+    router,
+    toast,
+  ]);
+
+  const roomPricePerNight = Math.round(parseFloat(String(bookingData?.roomPrice || '0')) || 0);
   const fallbackNights = Math.max(
     1,
     Math.round((checkOutDateObj.getTime() - checkInDateObj.getTime()) / 86400000),
   );
-  const effectiveQty = bookingData?.roomCount || Number(roomCountParam) || 1;
   const effectiveNights = serverQuote
     ? Math.max(1, Number(serverQuote.nightsCount || fallbackNights))
     : fallbackNights;
-  const roomPrice = serverQuote
-    ? Math.round(Number(serverQuote.baseTotal))
+
+  const roomBaseTotal = serverQuote
+    ? Math.round(Number(serverQuote.roomBaseTotal ?? serverQuote.baseTotal))
     : roomPricePerNight * effectiveNights * effectiveQty;
-  const discountTotal = serverQuote ? Math.round(Number(serverQuote.discountTotal || 0)) : 0;
-  const monetaryDiscountTotal = serverQuote
-    ? Math.round(Number(serverQuote.monetaryDiscountTotal ?? Math.max(0, Number(serverQuote.baseTotal) - Number(serverQuote.payableTotal))))
+  const roomMonetaryDiscountTotal = serverQuote
+    ? Math.round(
+        Number(
+          serverQuote.roomMonetaryDiscountTotal ??
+            Math.max(0, Number(serverQuote.baseTotal) - Number(serverQuote.payableTotal)),
+        ),
+      )
     : 0;
-  const noncashBenefitValue = serverQuote
-    ? Math.round(Number(serverQuote.noncashBenefitValue ?? Math.max(0, discountTotal - monetaryDiscountTotal)))
-    : 0;
-  const totalPrice = serverQuote ? Math.round(Number(serverQuote.payableTotal)) : roomPrice;
+  const servicesGrossTotal = serverQuote ? Math.round(Number(serverQuote.servicesGrossTotal ?? 0)) : 0;
+  const servicesDiscountTotal = serverQuote ? Math.round(Number(serverQuote.servicesDiscountTotal ?? 0)) : 0;
+  const servicesNetTotal = serverQuote ? Math.round(Number(serverQuote.servicesNetTotal ?? 0)) : 0;
+  const noncashBenefitValue = serverQuote ? Math.round(Number(serverQuote.noncashBenefitValue ?? 0)) : 0;
+  const totalPrice = serverQuote ? Math.round(Number(serverQuote.payableTotal)) : roomBaseTotal;
 
-  const formattedRoomPrice = useMemo(() => {
-    return Number(roomPrice).toLocaleString('vi-VN');
-  }, [roomPrice]);
+  const checkInDateStr = useMemo(
+    () =>
+      checkInDateObj.toLocaleDateString('vi-VN', {
+        weekday: 'long',
+        day: '2-digit',
+        month: '2-digit',
+      }),
+    [checkInDateObj],
+  );
 
-  const formattedTotal = useMemo(() => {
-    return Number(totalPrice).toLocaleString('vi-VN');
-  }, [totalPrice]);
+  const checkOutDateStr = useMemo(
+    () =>
+      checkOutDateObj.toLocaleDateString('vi-VN', {
+        weekday: 'long',
+        day: '2-digit',
+        month: '2-digit',
+      }),
+    [checkOutDateObj],
+  );
 
-  const checkInDateStr = useMemo(() => {
-    return checkInDateObj.toLocaleDateString('vi-VN', {
-      weekday: 'long',
-      day: '2-digit',
-      month: '2-digit',
-    });
-  }, [checkInDateObj]);
+  // Resume or reopen payment for an existing booking (?bookingId=...)
+  const handleResumeOrRetryExistingOrder = async () => {
+    if (!bookingIdParam) return;
+    setResumingExistingOrder(true);
+    try {
+      const res = (await bookingApi.retryPayment(bookingIdParam)) as CheckoutApiResponse;
+      const paymentUrl = res.paymentUrl || res.data?.paymentUrl;
+      if (paymentUrl && typeof window !== 'undefined') {
+        window.location.assign(paymentUrl);
+      } else {
+        toast.error('Không nhận được liên kết thanh toán từ cổng VNPay.');
+      }
+    } catch (err: unknown) {
+      const msg = extractErrorMessage(err, 'Không thể mở phiên thanh toán cho đơn hàng này.');
+      toast.error('Chưa thể thanh toán', msg);
+      bookingApi
+        .getPaymentStatus(bookingIdParam)
+        .then((fresh) => setExistingOrderGate(fresh))
+        .catch(() => {});
+    } finally {
+      setResumingExistingOrder(false);
+    }
+  };
 
-  const checkOutDateStr = useMemo(() => {
-    return checkOutDateObj.toLocaleDateString('vi-VN', {
-      weekday: 'long',
-      day: '2-digit',
-      month: '2-digit',
-    });
-  }, [checkOutDateObj]);
-
-  // Validation & Continue handler
+  // Validation & Continue handler for creating checkout session
   const handleContinue = (e: React.FormEvent) => {
     e.preventDefault();
-    const newErrors: { [key: string]: string } = {};
+    const newErrors: Record<string, string> = {};
 
-    if (quoteLoading) {
-      alert('Hệ thống đang tải báo giá từng đêm từ máy chủ, vui lòng đợi trong giây lát.');
+    if (capacityError) {
+      toast.warning('Vượt sức chứa phòng', capacityError);
       return;
     }
 
-    if (quoteError || !serverQuote || roomPrice <= 0) {
-      alert(
+    if (quoteLoading) {
+      toast.info('Đang tính hóa đơn', 'Hệ thống đang tính lại hóa đơn và chương trình khuyến mãi từ máy chủ, vui lòng đợi trong giây lát.');
+      return;
+    }
+
+    if (quoteError || !serverQuote || roomBaseTotal <= 0) {
+      toast.error(
+        'Chưa thể xác nhận báo giá',
         quoteError ||
-          'Chưa thể xác nhận báo giá từ máy chủ (Server Quote). Vui lòng tải lại báo giá trước khi thanh toán.',
+          'Vui lòng kiểm tra lại thông tin phòng trước khi thanh toán.',
       );
       return;
     }
@@ -367,24 +811,18 @@ function ProcessOrderContent() {
       return;
     }
 
-    const resolvedRoomIdValue = bookingData?.roomId || roomIdParam;
-    if (!resolvedRoomIdValue || String(resolvedRoomIdValue).trim() === '') {
-      alert('Không xác định được mã loại phòng hợp lệ. Vui lòng quay lại trang khách sạn để chọn phòng.');
-      if (hotelIdParam || bookingData?.hotelId) {
-        router.push(`/hotels_home/${hotelIdParam || bookingData?.hotelId}`);
-      } else {
-        router.push('/hotels_home');
-      }
+    const resolvedRoomIdValue = bookingData?.roomId;
+    const resolvedHotelIdValue = bookingData?.hotelId;
+    if (!resolvedRoomIdValue || !resolvedHotelIdValue) {
+      toast.warning('Thiếu thông tin phòng', 'Vui lòng chọn khách sạn và loại phòng hợp lệ trước khi thanh toán.');
+      router.push('/hotels_home');
       return;
     }
 
     setIsSubmitting(true);
 
-    const effectiveCheckIn = bookingData?.checkInAt || checkInParam || checkInDateObj.toISOString();
-    const effectiveCheckOut = bookingData?.checkOutAt || checkOutParam || checkOutDateObj.toISOString();
-    const effectiveGuests = bookingData?.totalGuests || Number(totalGuestsParam) || bookingData?.maxAdults || 2;
-    const effectiveRoomCount = bookingData?.roomCount || Number(roomCountParam) || 1;
-
+    const effectiveCheckIn = checkInDateObj.toISOString();
+    const effectiveCheckOut = checkOutDateObj.toISOString();
     const specialReqs = [
       nonSmoking ? 'Phòng không hút thuốc' : null,
       connectingRooms ? 'Phòng thông nhau' : null,
@@ -394,8 +832,11 @@ function ProcessOrderContent() {
       .join(', ');
 
     const effectiveRoomId = String(resolvedRoomIdValue).trim();
-    const quoteHashPart = serverQuote?.priceHash || 'noquote';
-    const idempotencyContext = `${effectiveRoomId}_${effectiveCheckIn}_${effectiveCheckOut}_${effectiveRoomCount}_${quoteHashPart}`;
+    const effectiveHotelId = String(resolvedHotelIdValue).trim();
+    const quoteHashPart = serverQuote.priceHash || 'noquote';
+    const servicesKey = selectedServicesPayload.map((s) => `${s.serviceId}x${s.quantity}`).join(',');
+    const idempotencyContext = `${effectiveHotelId}_${effectiveRoomId}_${effectiveCheckIn}_${effectiveCheckOut}_${effectiveQty}_a${effectiveAdults}_c${effectiveChildren}_${servicesKey}_${quoteHashPart}`;
+
     let stableIdempotencyKey = '';
     if (typeof window !== 'undefined') {
       try {
@@ -421,23 +862,27 @@ function ProcessOrderContent() {
 
     const payload: CreateBookingData = {
       roomId: effectiveRoomId,
+      hotelId: effectiveHotelId,
       checkInAt: effectiveCheckIn,
       checkOutAt: effectiveCheckOut,
-      totalGuests: effectiveGuests,
-      roomCount: effectiveRoomCount,
+      totalGuests: effectiveTotalGuests,
+      adultsCount: effectiveAdults,
+      childrenCount: effectiveChildren,
+      selectedServices: selectedServicesPayload.length > 0 ? selectedServicesPayload : undefined,
+      roomCount: effectiveQty,
       contactName: `${surname.trim()} ${givenName.trim()}`,
       contactEmail: email.trim(),
-      contactPhone: `${countryCode}${mobileNumber.trim()}`,
+      contactPhone: `${countryCode}${mobileNumber.trim().replace(/\s+/g, '')}`,
       specialRequest: specialReqs || undefined,
       idempotencyKey: stableIdempotencyKey,
-      quoteId: serverQuote?.id ? String(serverQuote.id) : serverQuote?.quoteCode ? String(serverQuote.quoteCode) : undefined,
-      quoteVersion: serverQuote?.version ? Number(serverQuote.version) : undefined,
-      priceHash: serverQuote?.priceHash ? String(serverQuote.priceHash) : undefined,
+      quoteId: serverQuote.id ? String(serverQuote.id) : serverQuote.quoteCode ? String(serverQuote.quoteCode) : undefined,
+      quoteVersion: serverQuote.version ? Number(serverQuote.version) : undefined,
+      priceHash: serverQuote.priceHash ? String(serverQuote.priceHash) : undefined,
     };
 
     bookingApi
       .create(payload)
-      .then((res: any) => {
+      .then((res: CheckoutApiResponse) => {
         const paymentUrl = res.data?.paymentUrl || res.paymentUrl;
         const holdExpiresAtRes = res.data?.holdExpiresAt || res.holdExpiresAt;
         if (paymentUrl) {
@@ -457,81 +902,652 @@ function ProcessOrderContent() {
           throw new Error('Không nhận được liên kết thanh toán từ cổng VNPay.');
         }
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         setIsSubmitting(false);
-        const status = err.response?.status;
-        const msg = String(err.response?.data?.message || err.message || '');
+        const status = extractErrorStatus(err);
+        const msg = extractErrorMessage(err, 'Có lỗi xảy ra trong quá trình khởi tạo thanh toán VNPay.');
 
-        // PP-P1-18: Distinguish quote/promotion 409 conflicts from inventory exhaustion
+        // Chặn tuyệt đối nếu đơn hàng tương ứng với phiên này đã được thanh toán hoàn tất!
+        if (msg.includes('ORDER_ALREADY_PAID')) {
+          if (typeof window !== 'undefined') {
+            sessionStorage.removeItem('traveleke_pending_order');
+            sessionStorage.removeItem('traveleke_checkout_idempotency_key');
+            sessionStorage.removeItem('traveleke_checkout_idempotency_context');
+          }
+          toast.info('Đơn hàng đã thanh toán', msg);
+          router.replace('/booking-history');
+          return;
+        }
+
+        const isPromotionJustEnded = msg.includes('PROMOTION_JUST_ENDED');
         const isQuoteOrPriceConflict =
+          isPromotionJustEnded ||
           msg.includes('PRICE_QUOTE_EXPIRED') ||
           msg.includes('PRICE_CHANGED') ||
           msg.includes('PROMO_BUDGET_EXHAUSTED') ||
           msg.includes('PRICE_QUOTE_PARAMETER_MISMATCH') ||
-          msg.includes('QUOTE_OWNER_MISMATCH');
+          msg.includes('QUOTE_OWNER_MISMATCH') ||
+          msg.includes('HOLD_EXPIRED');
 
         if (status === 409 && isQuoteOrPriceConflict) {
           if (typeof window !== 'undefined') {
             sessionStorage.removeItem('traveleke_checkout_idempotency_key');
             sessionStorage.removeItem('traveleke_checkout_idempotency_context');
           }
-          promotionsApi
-            .calculateQuote({
-              roomId: effectiveRoomId,
-              checkInAt: checkInDateObj.toISOString(),
-              checkOutAt: checkOutDateObj.toISOString(),
-              roomCount: effectiveRoomCount,
-              totalGuests: effectiveGuests,
-            })
-            .then((freshQuote) => setServerQuote(freshQuote))
-            .catch(() => {});
-          alert(
+          if (msg.includes('HOLD_EXPIRED')) {
+            toast.warning('Phiên giữ phòng đã hết hạn', msg);
+            router.push('/booking-history');
+            return;
+          }
+
+          // Đồng bộ Next.js revalidateTag & làm mới dữ liệu khuyến mãi + báo giá hóa đơn ngay lập tức
+          void promotionsApi.revalidateHotelPromotions(
+            effectiveHotelId,
+            isPromotionJustEnded ? 'PROMOTION_JUST_ENDED' : 'PRICE_QUOTE_REFRESHED',
+          );
+          router.refresh();
+
+          Promise.all([
+            promotionsApi
+              .getPublicActiveCampaigns(effectiveHotelId)
+              .catch(() => [] as Partial<PromotionCampaignItem>[]),
+            promotionsApi
+              .calculateQuote({
+                roomId: effectiveRoomId,
+                hotelId: effectiveHotelId,
+                checkInAt: checkInDateObj.toISOString(),
+                checkOutAt: checkOutDateObj.toISOString(),
+                roomCount: effectiveQty,
+                totalGuests: effectiveTotalGuests,
+                adultsCount: effectiveAdults,
+                childrenCount: effectiveChildren,
+                selectedServices: selectedServicesPayload,
+              })
+              .catch(() => null),
+          ]).then(([freshCamps, freshQuote]) => {
+            setActiveCampaigns(Array.isArray(freshCamps) ? freshCamps : []);
+            if (freshQuote) setServerQuote(freshQuote);
+          });
+
+          if (isPromotionJustEnded) {
+            const cleanEndedMsg = msg.replace(/^PROMOTION_JUST_ENDED:\s*/i, '').trim();
+            setExpiredPromoNotice(
+              cleanEndedMsg ||
+                'Chương trình giảm giá vừa kết thúc! Hệ thống đã tự động cập nhật lại tổng tiền hóa đơn mới nhất.',
+            );
+            if (typeof window !== 'undefined') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+            toast.warning(
+              'Chương trình giảm giá vừa kết thúc!',
+              cleanEndedMsg ||
+                'Chương trình giảm giá vừa kết thúc ngay khi tạo đơn. Vui lòng kiểm tra hóa đơn mới trước khi thanh toán.',
+            );
+            return;
+          }
+
+          toast.warning(
+            'Đã cập nhật báo giá mới',
             msg ||
-              'Báo giá hoặc chương trình khuyến mãi vừa thay đổi. Hệ thống đã cập nhật lại báo giá mới nhất, vui lòng kiểm tra và bấm xác nhận lại.',
+              'Báo giá hoặc chương trình khuyến mãi vừa thay đổi. Hệ thống đã tính lại hóa đơn mới nhất, vui lòng kiểm tra và bấm xác nhận lại.',
           );
           return;
         }
 
         if (status === 409) {
-          alert(
-            'Loại phòng này vừa hết trong thời gian bạn chọn. Hệ thống sẽ đưa bạn quay lại trang thông tin khách sạn.',
+          toast.error(
+            'Phòng vừa hết chỗ',
+            msg ||
+              'Loại phòng này vừa được khách khác đặt hết trong thời gian bạn chọn. Hệ thống sẽ đưa bạn quay lại trang khách sạn để chọn hạng phòng khác.',
           );
           if (typeof window !== 'undefined') {
             sessionStorage.removeItem('traveleke_pending_order');
             sessionStorage.removeItem('traveleke_order_cutoff');
           }
-          if (hotelIdParam || bookingData?.hotelId) {
-            router.push(`/hotels_home/${hotelIdParam || bookingData?.hotelId}`);
-          } else {
-            router.push('/hotels_home');
-          }
+          router.push(`/hotels_home/${effectiveHotelId}`);
         } else {
-          alert(msg || 'Có lỗi xảy ra trong quá trình khởi tạo thanh toán VNPay.');
+          toast.error('Lỗi khởi tạo thanh toán', msg);
         }
       });
   };
 
-  if (isCustomerLoading || loadingDetails) {
+  // Loading or unauthenticated redirect guard
+  if (isCustomerLoading || !isCustomerAuthenticated || (bookingIdParam ? gateLoading : loadingDetails)) {
     return (
-      <div className="luxury-site min-h-screen bg-white flex flex-col items-center justify-center gap-3">
-        <div className="w-11 h-11 border-4 border-[#1E4752]/20 border-t-[#E8A700] rounded-full animate-spin" />
-        <p className="text-sm font-semibold text-[#1E4752]/75">Đang tải thông tin đặt phòng...</p>
+      <div className="luxury-site min-h-dvh bg-white flex flex-col">
+        <HeaderCommon />
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8">
+          <p className="text-xs font-medium text-[#1E4752]/70 mb-4">
+            {!isCustomerLoading && !isCustomerAuthenticated
+              ? 'Đang chuyển hướng tới trang đăng nhập khách hàng...'
+              : 'Đang kiểm tra thông tin đơn đặt phòng & khuyến mãi...'}
+          </p>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 space-y-5">
+              <div className="h-44 rounded-2xl lux-shimmer" />
+              <div className="h-56 rounded-2xl lux-shimmer" />
+              <div className="h-48 rounded-2xl lux-shimmer" />
+            </div>
+            <div className="lg:col-span-5 space-y-5">
+              <div className="h-64 rounded-2xl lux-shimmer" />
+              <div className="h-52 rounded-2xl lux-shimmer" />
+            </div>
+          </div>
+        </main>
+        <FooterCommon />
       </div>
     );
   }
 
+  // ============================================================================
+  // CHẾ ĐỘ KIỂM TRA ĐƠN HÀNG ĐÃ TỒN TẠI (/process-order?bookingId=...)
+  // Chặn tuyệt đối spam thanh toán lại đơn đã PAID; hỗ trợ quay lại đơn đang chờ hoặc hết hạn
+  // ============================================================================
+  if (bookingIdParam) {
+    const isOrderPaid =
+      Boolean(existingOrderGate?.isAlreadyPaid) ||
+      existingOrderGate?.paymentStatus === 'PAID' ||
+      ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW', 'CLOSED_NO_SHOW'].includes(
+        existingOrderGate?.bookingStatus || '',
+      );
+
+    return (
+      <div className="luxury-site min-h-screen bg-white font-sans antialiased text-[#1E4752] flex flex-col">
+        <HeaderCommon />
+        <main className="flex-1 flex items-center justify-center px-4 py-14">
+          <div className="lux-fade-up max-w-xl w-full rounded-3xl border border-[#1E4752]/15 bg-white p-7 sm:p-9 shadow-[0_18px_45px_rgba(30,71,82,0.08)]">
+            {gateError || !existingOrderGate ? (
+              <div className="text-center">
+                <div className="w-14 h-14 rounded-2xl bg-[#E8A700]/15 flex items-center justify-center mx-auto mb-4">
+                  <ShieldAlert className="w-7 h-7 text-[#E8A700]" />
+                </div>
+                <h1 className="font-display text-xl font-bold text-[#1E4752] mb-2">
+                  Không thể mở đơn đặt phòng này
+                </h1>
+                <p className="text-sm text-[#1E4752]/75 mb-6">
+                  {gateError || 'Đơn đặt phòng không tồn tại hoặc không thuộc tài khoản của bạn.'}
+                </p>
+                <Link
+                  href="/booking-history"
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#1E4752] px-6 py-3 text-sm font-bold text-white hover:bg-[#E8A700] hover:text-[#1E4752] transition"
+                >
+                  Về Lịch sử đơn hàng
+                </Link>
+              </div>
+            ) : isOrderPaid ? (
+              <div className="text-center">
+                <div className="w-16 h-16 rounded-2xl bg-[#1E4752] text-[#E8A700] flex items-center justify-center mx-auto mb-4 shadow-md">
+                  <Lock className="w-8 h-8" />
+                </div>
+                <span className="inline-block rounded-full bg-[#E8A700]/20 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#1E4752] mb-2">
+                  Đã khóa thanh toán lặp lại
+                </span>
+                <h1 className="font-display text-2xl font-bold text-[#1E4752] mb-2">
+                  Đơn hàng {existingOrderGate.bookingCode} đã thanh toán hoàn tất
+                </h1>
+                <p className="text-sm text-[#1E4752]/80 leading-relaxed mb-5">
+                  Hệ thống xác nhận đơn đặt phòng này <strong>đã chuyển tiền thanh toán thành công</strong>
+                  {existingOrderGate.vnpTransactionNo ? ` (Mã GD VNPay: #${existingOrderGate.vnpTransactionNo})` : ''}.
+                  Quý khách <strong>không được phép thanh toán thêm lần nữa</strong> trên đơn hàng này.
+                </p>
+                <div className="rounded-2xl border border-[#1E4752]/15 bg-[#1E4752]/4 p-4 text-left text-xs text-[#1E4752] leading-relaxed mb-6">
+                  <p className="font-bold text-[#1E4752] mb-1">Quy trình phục vụ tiếp theo:</p>
+                  <p>
+                    Bộ phận Lễ tân khách sạn đang phân công nhân viên phụ trách để hỗ trợ thủ tục{' '}
+                    <strong>Check-in / Check-out và bàn giao phòng</strong> cho quý khách khi tới ngày bắt đầu nhận phòng.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-3 justify-center">
+                  <Link
+                    href="/booking-history"
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#1E4752] px-6 py-3 text-sm font-bold text-white hover:bg-[#E8A700] hover:text-[#1E4752] transition"
+                  >
+                    Xem đơn hàng & Lễ tân phụ trách
+                  </Link>
+                  <Link
+                    href="/home"
+                    className="inline-flex items-center justify-center rounded-2xl border border-[#1E4752]/20 px-5 py-3 text-sm font-bold text-[#1E4752] hover:bg-[#1E4752]/5 transition"
+                  >
+                    Về trang chủ
+                  </Link>
+                </div>
+              </div>
+            ) : existingOrderGate.canResumePayment ? (
+              <div className="text-center">
+                <div className="w-14 h-14 rounded-2xl bg-[#E8A700]/20 text-[#1E4752] flex items-center justify-center mx-auto mb-4">
+                  <Clock className="w-7 h-7" />
+                </div>
+                <h1 className="font-display text-2xl font-bold text-[#1E4752] mb-2">
+                  Tiếp tục thanh toán đơn {existingOrderGate.bookingCode}
+                </h1>
+                <p className="text-sm text-[#1E4752]/75 leading-relaxed mb-4">
+                  Đơn đặt phòng của quý khách đang được giữ chỗ và chờ hoàn tất chuyển khoản. Thời gian còn lại của phiên thanh toán hiện tại:
+                </p>
+                <div className="inline-block font-mono tabular-nums text-2xl font-extrabold text-[#1E4752] bg-[#E8A700]/15 px-5 py-2 rounded-2xl border border-[#E8A700]/45 mb-5">
+                  {timerDisplay}
+                </div>
+                <div className="rounded-2xl bg-[#1E4752]/4 border border-[#1E4752]/15 p-4 mb-6 flex items-center justify-between text-sm">
+                  <span className="font-semibold text-[#1E4752]/80">Tổng tiền cần thanh toán:</span>
+                  <strong className="font-display text-lg font-extrabold text-[#1E4752] tabular-nums">
+                    {Number(existingOrderGate.estimatedTotal).toLocaleString('vi-VN')} VND
+                  </strong>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResumeOrRetryExistingOrder}
+                  disabled={resumingExistingOrder}
+                  className="lux-press w-full rounded-2xl bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] py-3.5 px-6 text-sm font-extrabold text-white transition cursor-pointer disabled:opacity-60"
+                >
+                  {resumingExistingOrder ? 'Đang kết nối cổng VNPay...' : 'Tiếp tục hoàn tất thanh toán ngay'}
+                </button>
+              </div>
+            ) : existingOrderGate.canRetryExpiredPayment ? (
+              <div className="text-center">
+                <div className="w-14 h-14 rounded-2xl bg-[#1E4752]/10 text-[#1E4752] flex items-center justify-center mx-auto mb-4">
+                  <RotateCcw className="w-7 h-7 text-[#E8A700]" />
+                </div>
+                <span className="inline-block rounded-full bg-[#1E4752]/10 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#1E4752] mb-2">
+                  Đơn hàng hết hạn thanh toán
+                </span>
+                <h1 className="font-display text-2xl font-bold text-[#1E4752] mb-2">
+                  Mở lại lượt thanh toán cho đơn {existingOrderGate.bookingCode}
+                </h1>
+                <p className="text-sm text-[#1E4752]/75 leading-relaxed mb-6">
+                  Phiên thanh toán 15 phút trước đó của đơn hàng đã hết hạn. Quý khách có thể bấm nút bên dưới để hệ thống kiểm tra lại phòng trống và mở lượt thanh toán mới cho đơn này.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <button
+                    type="button"
+                    onClick={handleResumeOrRetryExistingOrder}
+                    disabled={resumingExistingOrder}
+                    className="lux-press flex-1 rounded-2xl bg-[#E8A700] hover:bg-[#E8A700]/90 py-3.5 px-6 text-sm font-extrabold text-[#1E4752] transition cursor-pointer disabled:opacity-60"
+                  >
+                    {resumingExistingOrder ? 'Đang mở lượt thanh toán mới...' : 'Thanh toán lại đơn hàng này'}
+                  </button>
+                  <Link
+                    href="/booking-history"
+                    className="inline-flex items-center justify-center rounded-2xl border border-[#1E4752]/20 px-5 py-3.5 text-sm font-bold text-[#1E4752] hover:bg-[#1E4752]/5 transition"
+                  >
+                    Về danh sách đơn
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="text-center">
+                <h1 className="font-display text-xl font-bold text-[#1E4752] mb-2">
+                  Đơn đặt phòng {existingOrderGate.bookingCode} không thể thanh toán
+                </h1>
+                <p className="text-sm text-[#1E4752]/75 mb-6">
+                  Trạng thái hiện tại của đơn ({existingOrderGate.bookingStatus}) không cho phép mở cổng thanh toán.
+                </p>
+                <Link
+                  href="/booking-history"
+                  className="inline-flex items-center justify-center rounded-2xl bg-[#1E4752] px-6 py-3 text-sm font-bold text-white"
+                >
+                  Về Lịch sử đặt phòng
+                </Link>
+              </div>
+            )}
+          </div>
+        </main>
+        <FooterCommon />
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // CHẶN NẾU KHÁCH CHƯA CHỌN ĐẦY ĐỦ KHÁCH SẠN & LOẠI PHÒNG HỢP LỆ
+  // ============================================================================
+  if (selectionInvalidReason || !bookingData?.hotelId || !bookingData?.roomId) {
+    return (
+      <div className="luxury-site min-h-screen bg-white font-sans antialiased text-[#1E4752] flex flex-col">
+        <HeaderCommon />
+        <main className="flex-1 flex items-center justify-center px-4 py-16">
+          <div className="lux-fade-up max-w-lg w-full rounded-3xl border border-[#1E4752]/15 bg-white p-8 text-center shadow-[0_18px_45px_rgba(30,71,82,0.08)]">
+            <div className="w-14 h-14 rounded-2xl bg-[#E8A700]/15 flex items-center justify-center mx-auto mb-4">
+              <Building2 className="w-7 h-7 text-[#E8A700]" />
+            </div>
+            <h1 className="font-display text-xl font-bold text-[#1E4752] mb-2">
+              Vui lòng chọn Khách sạn & Loại phòng trước khi thanh toán
+            </h1>
+            <p className="text-sm text-[#1E4752]/75 leading-relaxed mb-6">
+              {selectionInvalidReason ||
+                'Để vào trang thanh toán, quý khách cần đăng nhập và chọn cụ thể một loại phòng thuộc khách sạn muốn lưu trú.'}
+            </p>
+            <Link
+              href={hotelIdParam ? `/hotels_home/${encodeURIComponent(hotelIdParam)}` : '/hotels_home'}
+              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] px-6 py-3.5 text-sm font-bold text-white transition"
+            >
+              <span>{hotelIdParam ? 'Chọn loại phòng tại khách sạn' : 'Khám phá khách sạn & chọn phòng'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+        </main>
+        <FooterCommon />
+      </div>
+    );
+  }
+
+  // Filter active promotions into clear categories for customer visibility
+  const roomPromotions = activeCampaigns.filter(
+    (c) => !c.chargeComponentType || c.chargeComponentType === 'ROOM_NIGHT' || c.chargeComponentType === 'PACKAGE_COMPONENT',
+  );
+  const servicePromotions = activeCampaigns.filter((c) => c.chargeComponentType === 'SERVICE_ITEM');
+
   return (
     <div className="luxury-site min-h-screen bg-white font-sans antialiased text-[#1E4752] selection:bg-[#E8A700]/25">
-      {/* Navigation Header */}
       <HeaderCommon />
 
-      {/* Main Process Order Container */}
       <main className="lux-fade-up max-w-6xl mx-auto px-4 sm:px-6 py-6 lg:py-8">
+        {expiredPromoNotice && (
+          <div
+            role="alert"
+            className="mb-6 rounded-2xl border-2 border-[#E8A700] bg-[#E8A700]/12 p-4 sm:p-5 text-[#1E4752] shadow-xs flex items-start justify-between gap-3"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-[#E8A700] shrink-0 mt-0.5" />
+              <div>
+                <p className="font-display text-sm sm:text-base font-extrabold text-[#1E4752]">
+                  Thông báo: Chương trình giảm giá vừa kết thúc!
+                </p>
+                <p className="text-xs sm:text-sm text-[#1E4752]/85 mt-1 leading-relaxed">
+                  {expiredPromoNotice}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExpiredPromoNotice(null)}
+              className="text-xs font-bold underline text-[#1E4752] shrink-0 cursor-pointer"
+            >
+              Đã hiểu
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
           {/* ========================================================= */}
-          {/* LEFT COLUMN: Guest & Contact Forms, Requests & Policies */}
+          {/* LEFT COLUMN: Room & Guest Composition, Add-ons, Guest Info */}
           {/* ========================================================= */}
           <div className="lg:col-span-7 space-y-6">
+            {/* 0. Room Quantity, Adults & Children Verification Card */}
+            <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-[0_12px_32px_-12px_rgba(30,71,82,0.08)] border border-[#1E4752]/15">
+              <div className="flex items-center gap-3 mb-1">
+                <Users className="w-5 h-5 text-[#E8A700] stroke-[2.2]" />
+                <h2 className="font-display text-base sm:text-lg font-bold text-[#1E4752]">
+                  Kiểm Tra Loại Phòng, Số Người & Trẻ Em Đi Kèm
+                </h2>
+              </div>
+              <p className="text-xs text-[#1E4752]/70 ml-8 mb-4">
+                Sức chứa tiêu chuẩn mỗi phòng <strong>{bookingData.roomName}</strong>: tối đa{' '}
+                <strong>{maxAdultsPerRoom} người lớn</strong>
+                {maxChildrenPerRoom > 0 ? ` và ${maxChildrenPerRoom} trẻ em` : ' (trẻ em dùng chung suất giường trống nếu còn)'}.
+              </p>
+
+              <div className="bg-[#1E4752]/4 border border-[#1E4752]/15 rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  {/* Số lượng phòng */}
+                  <div className="bg-white rounded-xl p-3 border border-[#1E4752]/15 flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-[#1E4752] block">Số phòng</span>
+                      <span className="text-[11px] text-[#1E4752]/65">Còn {bookingData.availableRooms || 1} phòng</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setRoomCountInput(Math.max(1, effectiveQty - 1))}
+                        disabled={effectiveQty <= 1}
+                        className="w-7 h-7 rounded-lg border border-[#1E4752]/20 flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="w-6 text-center text-sm font-extrabold tabular-nums">{effectiveQty}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRoomCountInput(
+                            Math.min(Math.max(1, Number(bookingData.availableRooms || 10)), effectiveQty + 1),
+                          )
+                        }
+                        disabled={effectiveQty >= Math.max(1, Number(bookingData.availableRooms || 10))}
+                        className="w-7 h-7 rounded-lg border border-[#1E4752]/20 flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Số người lớn */}
+                  <div className="bg-white rounded-xl p-3 border border-[#1E4752]/15 flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-[#1E4752] block">Người lớn</span>
+                      <span className="text-[11px] text-[#1E4752]/65">Tối đa {maxAdultsTotal} người</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAdultsInput(Math.max(1, effectiveAdults - 1))}
+                        disabled={effectiveAdults <= 1}
+                        className="w-7 h-7 rounded-lg border border-[#1E4752]/20 flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="w-6 text-center text-sm font-extrabold tabular-nums">{effectiveAdults}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAdultsInput(effectiveAdults + 1)}
+                        disabled={effectiveAdults >= maxAdultsTotal}
+                        className="w-7 h-7 rounded-lg border border-[#1E4752]/20 flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Trẻ em đi kèm */}
+                  <div className="bg-white rounded-xl p-3 border border-[#1E4752]/15 flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-[#1E4752] flex items-center gap-1">
+                        <Baby className="w-3.5 h-3.5 text-[#E8A700]" />
+                        Trẻ em
+                      </span>
+                      <span className="text-[11px] text-[#1E4752]/65">
+                        {hasChildrenToggle ? 'Có trẻ em đi kèm' : 'Không có trẻ em'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = Math.max(0, effectiveChildren - 1);
+                          setChildrenCount(next);
+                          setHasChildrenToggle(next > 0);
+                        }}
+                        disabled={effectiveChildren <= 0}
+                        className="w-7 h-7 rounded-lg border border-[#1E4752]/20 flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="w-6 text-center text-sm font-extrabold tabular-nums">{effectiveChildren}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = effectiveChildren + 1;
+                          setHasChildrenToggle(true);
+                          setChildrenCount(next);
+                        }}
+                        disabled={effectiveAdults + effectiveChildren >= maxCombinedCapacity}
+                        className="w-7 h-7 rounded-lg border border-[#1E4752]/20 flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {capacityError && (
+                  <div className="rounded-xl bg-[#E8A700]/15 border border-[#E8A700]/50 p-3 text-xs font-bold text-[#1E4752] flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{capacityError}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 0.5 Accompanying Services & Active Hotel Promotions Card */}
+            <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-[0_12px_32px_-12px_rgba(30,71,82,0.08)] border border-[#1E4752]/15">
+              <div className="flex items-center gap-3 mb-1">
+                <Sparkles className="w-5 h-5 text-[#E8A700] stroke-[2.2]" />
+                <h2 className="font-display text-base sm:text-lg font-bold text-[#1E4752]">
+                  Dịch Vụ Đi Kèm & Chương Trình Giảm Giá Khách Sạn
+                </h2>
+              </div>
+              <p className="text-xs text-[#1E4752]/70 ml-8 mb-4">
+                Mọi dịch vụ chọn thêm và chương trình giảm giá phòng/dịch vụ của khách sạn đều được tự động tính lại vào tổng tiền hóa đơn trước khi thanh toán.
+              </p>
+
+              {/* Active Hotel & Service Promotions Banner */}
+              {activeCampaigns.length > 0 && (
+                <div className="mb-4 rounded-2xl bg-[#E8A700]/10 border border-[#E8A700]/35 p-3.5 space-y-2">
+                  <div className="text-xs font-extrabold text-[#1E4752] flex items-center gap-1.5">
+                    <Tag className="w-4 h-4 text-[#E8A700]" />
+                    <span>Chương trình ưu đãi đang mở tại {bookingData.hotelName}:</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {roomPromotions.map((camp) => (
+                      <div
+                        key={String(camp.id)}
+                        className="rounded-xl bg-white/90 border border-[#1E4752]/12 px-3 py-2 text-xs"
+                      >
+                        <span className="inline-block rounded-md bg-[#1E4752] text-white text-[10px] font-bold px-1.5 py-0.5 mr-1.5">
+                          Ưu đãi phòng
+                        </span>
+                        <strong className="text-[#1E4752]">{camp.name}</strong>
+                        <span className="block text-[11px] text-[#1E4752]/75 mt-0.5">
+                          {camp.discountType === 'PERCENT'
+                            ? `Giảm ${camp.discountValue}% giá phòng`
+                            : camp.benefitKind === 'SERVICE_BENEFIT_CREDIT'
+                              ? `Tặng ${Number(camp.discountValue || 0).toLocaleString('vi-VN')}đ tín dụng dịch vụ`
+                              : camp.benefitKind === 'INCLUDED_QUOTA'
+                                ? 'Tặng gói suất dịch vụ miễn phí'
+                                : `Giảm ${Number(camp.discountValue || 0).toLocaleString('vi-VN')}đ / đêm`}
+                        </span>
+                      </div>
+                    ))}
+                    {servicePromotions.map((camp) => (
+                      <div
+                        key={String(camp.id)}
+                        className="rounded-xl bg-white/90 border border-[#E8A700]/40 px-3 py-2 text-xs"
+                      >
+                        <span className="inline-block rounded-md bg-[#E8A700] text-[#1E4752] text-[10px] font-extrabold px-1.5 py-0.5 mr-1.5">
+                          Giảm giá dịch vụ
+                        </span>
+                        <strong className="text-[#1E4752]">{camp.name}</strong>
+                        <span className="block text-[11px] text-[#1E4752]/75 mt-0.5">
+                          {camp.discountType === 'PERCENT'
+                            ? `Giảm ${camp.discountValue}% phí dịch vụ đi kèm`
+                            : `Giảm ${Number(camp.discountValue || 0).toLocaleString('vi-VN')}đ / suất dịch vụ`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Complimentary / Included Room Services */}
+              {complimentaryServices.length > 0 && (
+                <div className="mb-4">
+                  <p className="text-xs font-bold text-[#1E4752] mb-2">
+                    Tiện ích & dịch vụ miễn phí đã bao gồm theo phòng:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {complimentaryServices.map((svc) => (
+                      <span
+                        key={svc.id}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E4752]/5 border border-[#1E4752]/15 px-3 py-1.5 text-xs font-semibold text-[#1E4752]"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#E8A700]" />
+                        {svc.name} (Miễn phí)
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Paid Add-on Services Selector */}
+              {selectablePaidServices.length > 0 ? (
+                <div className="space-y-2.5">
+                  <p className="text-xs font-bold text-[#1E4752]">
+                    Chọn thêm dịch vụ đi kèm tính gộp vào hóa đơn đặt phòng:
+                  </p>
+                  <div className="space-y-2">
+                    {selectablePaidServices.map((svc) => {
+                      const sid = String(svc.id);
+                      const qty = selectedServiceQuantities[sid] || 0;
+                      const maxAllowed =
+                        svc.maxQuantity && Number(svc.maxQuantity) > 0
+                          ? Number(svc.maxQuantity) * effectiveQty
+                          : 20;
+                      const quotedLine = serverQuote?.serviceLines?.find((l) => l.serviceId === sid);
+                      return (
+                        <div
+                          key={svc.id}
+                          className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 transition ${
+                            qty > 0
+                              ? 'border-[#E8A700] bg-[#E8A700]/8'
+                              : 'border-[#1E4752]/15 bg-[#1E4752]/2'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs sm:text-sm font-bold text-[#1E4752]">{svc.name}</span>
+                              {svc.category?.name && (
+                                <span className="rounded-md bg-[#1E4752]/8 px-2 py-0.5 text-[10px] font-semibold text-[#1E4752]/75">
+                                  {svc.category.name}
+                                </span>
+                              )}
+                              {quotedLine && quotedLine.discountAmount > 0 && (
+                                <span className="rounded-md bg-[#E8A700] px-2 py-0.5 text-[10px] font-extrabold text-[#1E4752]">
+                                  Đã giảm {quotedLine.discountAmount.toLocaleString('vi-VN')}đ
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#1E4752]/75 mt-0.5 tabular-nums">
+                              Đơn giá: <strong>{Number(svc.basePrice).toLocaleString('vi-VN')} VND</strong> / {svc.unit || 'lần'}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => updateServiceQuantity(sid, maxAllowed, -1)}
+                              disabled={qty <= 0}
+                              className="w-8 h-8 rounded-xl border border-[#1E4752]/20 bg-white flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="w-6 text-center text-sm font-extrabold tabular-nums">{qty}</span>
+                            <button
+                              type="button"
+                              onClick={() => updateServiceQuantity(sid, maxAllowed, 1)}
+                              disabled={qty >= maxAllowed}
+                              className="w-8 h-8 rounded-xl border border-[#1E4752]/20 bg-white flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[#1E4752]/65 italic">
+                  Khách sạn hiện chưa mở bán thêm dịch vụ trả trước ngoài gói tiện ích phòng tiêu chuẩn.
+                </p>
+              )}
+            </div>
+
             {/* 1. Guest Detail Card */}
             <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-[0_12px_32px_-12px_rgba(30,71,82,0.08)] border border-[#1E4752]/15">
               <div className="flex items-center gap-3 mb-1">
@@ -544,10 +1560,8 @@ function ProcessOrderContent() {
                 Điền chính xác thông tin như trên CCCD/Hộ chiếu để lễ tân đối soát khi nhận phòng
               </p>
 
-              {/* Tinted luxury form box */}
               <div className="bg-[#1E4752]/4 border border-[#1E4752]/15 rounded-2xl p-4 sm:p-5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Surname / Last Name */}
                   <div>
                     <label className="block text-xs font-bold text-[#1E4752] mb-1.5">
                       Họ của khách (vd: NGUYEN)<span className="text-[#E8A700]">*</span>
@@ -556,7 +1570,7 @@ function ProcessOrderContent() {
                       type="text"
                       value={surname}
                       onChange={(e) => {
-                        setSurname(e.target.value);
+                        setSurnameOverride(e.target.value);
                         if (errors.surname) setErrors((prev) => ({ ...prev, surname: '' }));
                       }}
                       className={`w-full px-3.5 py-2.5 bg-white border ${
@@ -568,22 +1582,22 @@ function ProcessOrderContent() {
                       (Không bao gồm danh xưng và dấu câu)
                     </span>
                     {errors.surname && (
-                      <span className="text-xs-plus text-[#1E4752] font-bold mt-0.5 block">
-                        ⚠ {errors.surname}
+                      <span className="text-xs text-[#1E4752] font-bold mt-1 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errors.surname}</span>
                       </span>
                     )}
                   </div>
 
-                  {/* Given / Middle & First Name */}
                   <div>
                     <label className="block text-xs font-bold text-[#1E4752] mb-1.5">
-                      Tên đệm & Tên (vd: VAN ANH)<span className="text-[#E8A700]">*</span>
+                      Tên đệm & Tên (vd: VAN ANH)<span className="text-[#1E4752]">*</span>
                     </label>
                     <input
                       type="text"
                       value={givenName}
                       onChange={(e) => {
-                        setGivenName(e.target.value);
+                        setGivenNameOverride(e.target.value);
                         if (errors.givenName) setErrors((prev) => ({ ...prev, givenName: '' }));
                       }}
                       className={`w-full px-3.5 py-2.5 bg-white border ${
@@ -595,8 +1609,9 @@ function ProcessOrderContent() {
                       (Như trên Căn cước công dân hoặc Hộ chiếu)
                     </span>
                     {errors.givenName && (
-                      <span className="text-xs-plus text-[#1E4752] font-bold mt-0.5 block">
-                        ⚠ {errors.givenName}
+                      <span className="text-xs text-[#1E4752] font-bold mt-1 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errors.givenName}</span>
                       </span>
                     )}
                   </div>
@@ -613,13 +1628,11 @@ function ProcessOrderContent() {
                 </h2>
               </div>
               <p className="text-xs text-[#1E4752]/70 ml-8 mb-4">
-                Thông tin này sẽ được dùng để gửi phiếu xác nhận đặt phòng (Voucher) và vé điện tử
+                Thông tin này sẽ được dùng để gửi phiếu xác nhận đặt phòng (Voucher) và hóa đơn điện tử
               </p>
 
-              {/* Tinted luxury form box with no overflow */}
               <div className="bg-[#1E4752]/4 border border-[#1E4752]/15 rounded-2xl p-4 sm:p-5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
-                  {/* Email */}
                   <div className="min-w-0">
                     <label className="block text-xs font-bold text-[#1E4752] mb-1.5">
                       Email nhận xác nhận<span className="text-[#E8A700]">*</span>
@@ -628,7 +1641,7 @@ function ProcessOrderContent() {
                       type="email"
                       value={email}
                       onChange={(e) => {
-                        setEmail(e.target.value);
+                        setEmailOverride(e.target.value);
                         if (errors.email) setErrors((prev) => ({ ...prev, email: '' }));
                       }}
                       placeholder="you@gmail.com"
@@ -636,20 +1649,17 @@ function ProcessOrderContent() {
                         errors.email ? 'border-[#E8A700] ring-2 ring-[#E8A700]/40' : 'border-[#1E4752]/20 focus:border-[#1E4752]'
                       } rounded-xl text-sm font-medium text-[#1E4752] placeholder-[#1E4752]/40 focus:outline-none focus:ring-2 focus:ring-[#E8A700]/45 transition-all`}
                     />
-                    <span className="block text-xs-plus text-[#1E4752]/60 mt-1">
-                      Ví dụ: you@gmail.com
-                    </span>
                     {errors.email && (
-                      <span className="text-xs-plus text-[#1E4752] font-bold mt-0.5 block">
-                        ⚠ {errors.email}
+                      <span className="text-xs text-[#1E4752] font-bold mt-1 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errors.email}</span>
                       </span>
                     )}
                   </div>
 
-                  {/* Mobile Number - Fixed with min-w-0 to prevent overflowing */}
                   <div className="min-w-0">
                     <label className="block text-xs font-bold text-[#1E4752] mb-1.5">
-                      Số điện thoại liên hệ<span className="text-[#E8A700]">*</span>
+                      Số điện thoại liên hệ<span className="text-[#1E4752]">*</span>
                     </label>
                     <div className="flex items-center gap-2 min-w-0 w-full">
                       <div className="relative w-24 shrink-0">
@@ -671,21 +1681,19 @@ function ProcessOrderContent() {
                         type="tel"
                         value={mobileNumber}
                         onChange={(e) => {
-                          setMobileNumber(e.target.value);
+                          setMobileOverride(e.target.value);
                           if (errors.mobileNumber) setErrors((prev) => ({ ...prev, mobileNumber: '' }));
                         }}
                         placeholder="0989 479 840"
-                        className={`min-w-0 flex-1 px-3.5 py-2.5 bg-white border ${
+                        className={`tabular-nums min-w-0 flex-1 px-3.5 py-2.5 bg-white border ${
                           errors.mobileNumber ? 'border-[#E8A700] ring-2 ring-[#E8A700]/40' : 'border-[#1E4752]/20 focus:border-[#1E4752]'
                         } rounded-xl text-sm font-medium text-[#1E4752] placeholder-[#1E4752]/40 focus:outline-none focus:ring-2 focus:ring-[#E8A700]/45 transition-all`}
                       />
                     </div>
-                    <span className="block text-xs-plus text-[#1E4752]/60 mt-1">
-                      Số điện thoại để lễ tân khách sạn liên hệ khi cần thiết
-                    </span>
                     {errors.mobileNumber && (
-                      <span className="text-xs-plus text-[#1E4752] font-bold mt-0.5 block">
-                        ⚠ {errors.mobileNumber}
+                      <span className="text-xs text-[#1E4752] font-bold mt-1 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errors.mobileNumber}</span>
                       </span>
                     )}
                   </div>
@@ -699,11 +1707,10 @@ function ProcessOrderContent() {
                 <CheckCircle2 className="w-5 h-5 text-[#E8A700] stroke-[2.2]" />
                 <h2 className="font-display text-base sm:text-lg font-bold text-[#1E4752]">Yêu Cầu Đặc Biệt</h2>
               </div>
-              <p className="text-xs text-[#1E4752]/70 ml-8 leading-relaxed mb-5">
-                Mọi yêu cầu đặc biệt tùy thuộc vào tình trạng phòng sẵn có của khách sạn tại thời điểm nhận phòng và không thể đảm bảo trước. Nhận phòng sớm hoặc đưa đón sân bay có thể phát sinh phụ phí. Vui lòng liên hệ trực tiếp với nhân viên khách sạn để được phục vụ tốt nhất.
+              <p className="text-xs text-[#1E4752]/70 ml-8 leading-relaxed mb-4">
+                Các yêu cầu đặc biệt tùy thuộc vào tình trạng phòng thực tế tại thời điểm nhận phòng.
               </p>
 
-              {/* Checkboxes */}
               <div className="flex flex-wrap items-center gap-4 sm:gap-6 ml-1">
                 <label className="flex items-center gap-2.5 cursor-pointer select-none">
                   <input
@@ -735,80 +1742,45 @@ function ProcessOrderContent() {
                   <span className="text-xs font-semibold text-[#1E4752]">Phòng tầng cao</span>
                 </label>
               </div>
-
-              <div className="mt-4">
-                <button
-                  type="button"
-                  onClick={() => alert('Chi tiết yêu cầu đặc biệt: Khách sạn sẽ cố gắng đáp ứng tùy theo khả năng và tình trạng phòng thực tế khi nhận phòng.')}
-                  className="text-xs font-bold text-[#1E4752] hover:text-[#E8A700] hover:underline cursor-pointer"
-                >
-                  Xem chi tiết chính sách
-                </button>
-              </div>
             </div>
 
             {/* 4. Accommodation Policies Card */}
             <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-[0_12px_32px_-12px_rgba(30,71,82,0.08)] border border-[#1E4752]/15">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-3">
-                  <FileText className="w-5 h-5 text-[#E8A700] stroke-[2.2]" />
-                  <h2 className="font-display text-base sm:text-lg font-bold text-[#1E4752]">
-                    Quy Định & Chính Sách Lưu Trú
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => alert('Chính sách lưu trú: Bắt buộc mang CCCD/Hộ chiếu gốc hoặc VNeID mức 2. Khách dưới 18 tuổi cần có người lớn đi kèm.')}
-                  className="text-xs font-bold text-[#1E4752] hover:text-[#E8A700] hover:underline cursor-pointer"
-                >
-                  Xem toàn bộ
-                </button>
+              <div className="flex items-center gap-3 mb-2">
+                <FileText className="w-5 h-5 text-[#E8A700] stroke-[2.2]" />
+                <h2 className="font-display text-base sm:text-lg font-bold text-[#1E4752]">
+                  Quy Định & Chính Sách Lưu Trú
+                </h2>
               </div>
-
-              {/* Luxury Alert Callout Box */}
-              <div className="bg-[#E8A700]/12 border border-[#E8A700]/35 rounded-2xl p-4 mt-3">
+              <div className="bg-[#E8A700]/12 border border-[#E8A700]/35 rounded-2xl p-4 mt-2">
                 <div className="flex items-center gap-2 text-[#1E4752] font-bold text-xs mb-1.5">
                   <Info className="w-4 h-4 shrink-0 fill-[#1E4752] text-white" />
-                  <span>Lưu ý quan trọng</span>
+                  <span>Lưu ý quan trọng khi nhận phòng</span>
                 </div>
-                <p className="text-xs text-[#1E4752]/85 leading-relaxed font-normal">
-                  <strong>Chính sách giấy tờ tùy thân:</strong> Khi làm thủ tục nhận phòng, quý khách bắt buộc phải xuất trình Căn cước công dân (CCCD) hoặc Hộ chiếu còn hạn sử dụng (chấp nhận bản gốc hoặc tài khoản định danh điện tử VNeID).
-                  <br className="mb-1" />
-                  <strong>Độ tuổi nhận phòng tối thiểu:</strong> Khách đứng tên làm thủ tục nhận phòng phải từ đủ 18 tuổi trở lên. Khách dưới 18 tuổi bắt buộc phải có người lớn đi kèm bảo hộ.
+                <p className="text-xs text-[#1E4752]/85 leading-relaxed">
+                  Khách đứng tên làm thủ tục nhận phòng bắt buộc từ đủ 18 tuổi trở lên và xuất trình CCCD/Hộ chiếu hoặc VNeID mức 2. Nếu có trẻ em đi kèm, vui lòng mang theo giấy khai sinh hoặc giấy tờ định danh của trẻ.
                 </p>
-              </div>
-
-              {/* Required Documents Section */}
-              <div className="mt-4 flex items-start gap-2.5">
-                <FileText className="w-4 h-4 text-[#1E4752]/70 shrink-0 mt-0.5" />
-                <div>
-                  <h3 className="text-xs font-bold text-[#1E4752] mb-0.5">Giấy tờ cần xuất trình</h3>
-                  <p className="text-xs text-[#1E4752]/75 leading-relaxed">
-                    Khi nhận phòng tại quầy lễ tân, quý khách vui lòng xuất trình CCCD/Hộ chiếu trùng khớp với họ tên người lưu trú trên đơn đặt phòng.
-                  </p>
-                </div>
               </div>
             </div>
           </div>
 
           {/* ========================================================= */}
-          {/* RIGHT COLUMN: Room & Hotel Info, Price Details, Continue */}
+          {/* RIGHT COLUMN: Verified Hotel/Room Summary & Invoice Total */}
           {/* ========================================================= */}
           <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6">
             {/* Room & Hotel Summary Card */}
             <div className="bg-white rounded-3xl p-5 shadow-[0_12px_32px_-12px_rgba(30,71,82,0.08)] border border-[#1E4752]/15">
-              {/* Urgency Pill with Animated Real-time Countdown Timer Clock */}
               <div className="bg-[#E8A700]/12 border border-[#E8A700]/35 rounded-2xl p-3.5 flex items-center justify-between shadow-xs mb-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E8A700]/20 text-[#1E4752] animate-pulse shrink-0">
-                    <Clock className="w-5 h-5 text-[#1E4752]" />
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E8A700]/20 text-[#1E4752] shrink-0">
+                    <ShieldCheck className="w-5 h-5 text-[#1E4752]" />
                   </div>
                   <div>
                     <span className="text-xs font-bold text-[#1E4752] block">
-                      Thời gian giữ giá ưu đãi
+                      Khóa phòng chống đặt trùng 15 phút
                     </span>
                     <span className="text-xs-plus text-[#1E4752]/80 font-medium block">
-                      Chỉ còn {bookingData?.availableRooms || 1} phòng giá tốt!
+                      Hiện còn {bookingData.availableRooms || 1} phòng trống
                     </span>
                   </div>
                 </div>
@@ -817,38 +1789,39 @@ function ProcessOrderContent() {
                 </div>
               </div>
 
-              {/* Room Title */}
-              <h3 className="font-display text-base sm:text-lg font-bold text-[#1E4752] leading-snug">
-                ({effectiveQty}x) {bookingData?.roomName || 'Phòng nghỉ cao cấp'}
+              <h3 className="font-display text-lg sm:text-xl font-semibold text-[#1E4752] leading-snug">
+                ({effectiveQty}x) {bookingData.roomName}
               </h3>
-              <p className="text-xs font-bold text-[#E8A700] mt-1 mb-4">
-                Chỉ còn {bookingData?.availableRooms || 1} phòng trống với mức giá này!
+              <p className="tabular-nums text-xs font-semibold text-[#1E4752]/80 mt-1 mb-4">
+                {effectiveAdults} người lớn{effectiveChildren > 0 ? ` • ${effectiveChildren} trẻ em đi kèm` : ' • Không có trẻ em'}
               </p>
 
               {/* Date Box */}
               <div className="bg-[#1E4752]/4 border border-[#1E4752]/15 rounded-2xl p-3.5 flex items-center justify-between text-center mb-4">
-                <div className="text-left">
+                <div className="text-left tabular-nums">
                   <span className="text-xs-plus text-[#1E4752]/65 font-medium block">Nhận phòng</span>
                   <span className="text-xs sm:text-sm font-bold text-[#1E4752] block mt-0.5">
                     {checkInDateStr}
                   </span>
                   <span className="text-xs-plus text-[#1E4752]/65 block mt-0.5">
-                    Từ {bookingData?.checkInTime ? bookingData.checkInTime.slice(0, 5) : '14:00'}
+                    Từ {bookingData.checkInTime ? bookingData.checkInTime.slice(0, 5) : '14:00'}
                   </span>
                 </div>
 
                 <div className="flex flex-col items-center px-2">
-                  <span className="text-xs text-[#E8A700] font-bold mb-0.5">{effectiveNights} đêm</span>
+                  <span className="tabular-nums rounded-full bg-[#E8A700]/20 px-2.5 py-0.5 text-xs text-[#1E4752] font-bold mb-1">
+                    {effectiveNights} đêm
+                  </span>
                   <ArrowRight className="h-4 w-4 text-[#1E4752]/60" />
                 </div>
 
-                <div className="text-right">
+                <div className="text-right tabular-nums">
                   <span className="text-xs-plus text-[#1E4752]/65 font-medium block">Trả phòng</span>
                   <span className="text-xs sm:text-sm font-bold text-[#1E4752] block mt-0.5">
                     {checkOutDateStr}
                   </span>
                   <span className="text-xs-plus text-[#1E4752]/65 block mt-0.5">
-                    Trước {bookingData?.checkOutTime ? bookingData.checkOutTime.slice(0, 5) : '12:00'}
+                    Trước {bookingData.checkOutTime ? bookingData.checkOutTime.slice(0, 5) : '12:00'}
                   </span>
                 </div>
               </div>
@@ -857,34 +1830,39 @@ function ProcessOrderContent() {
               <div className="space-y-2.5 text-xs text-[#1E4752] pb-4 border-b border-[#1E4752]/15">
                 <div className="flex items-center gap-2.5 text-[#1E4752]">
                   <Users className="w-4 h-4 text-[#E8A700] shrink-0" />
-                  <span>{bookingData?.maxAdults || 2} người lớn</span>
+                  <span>
+                    Tổng {effectiveTotalGuests} khách ({effectiveAdults} người lớn
+                    {effectiveChildren > 0 ? `, ${effectiveChildren} trẻ em` : ''})
+                  </span>
                 </div>
                 <div className="flex items-center gap-2.5 text-[#1E4752]">
                   <BedDouble className="w-4 h-4 text-[#E8A700] shrink-0" />
-                  <span>{bookingData?.bedCount || 1} giường ({bookingData?.bedType || 'Giường Đôi'})</span>
+                  <span>{bookingData.bedCount || 1} giường ({bookingData.bedType || 'Giường Đôi'}) / phòng</span>
                 </div>
                 <div className="flex items-center gap-2.5 text-[#1E4752]">
                   <UtensilsCrossed className="w-4 h-4 text-[#E8A700] shrink-0" />
-                  <span>Chưa bao gồm bữa sáng</span>
+                  <span>
+                    {selectedServicesPayload.length > 0
+                      ? `Đã chọn ${selectedServicesPayload.length} dịch vụ đi kèm trong hóa đơn`
+                      : complimentaryServices.length > 0
+                        ? `Bao gồm ${complimentaryServices.length} tiện ích miễn phí`
+                        : 'Tiện ích tiêu chuẩn theo hạng phòng'}
+                  </span>
                 </div>
                 <div className="flex items-center gap-2.5 text-[#1E4752] font-semibold">
                   <CalendarCheck className="w-4 h-4 text-[#E8A700] shrink-0" />
-                  <span>Miễn phí hủy phòng trước ngày nhận phòng</span>
-                </div>
-                <div className="flex items-center gap-2.5 text-[#1E4752] font-semibold">
-                  <RotateCcw className="w-4 h-4 text-[#E8A700] shrink-0" />
-                  <span>Hỗ trợ đổi lịch trình linh hoạt</span>
+                  <span>Hỗ trợ hoàn/hủy theo chính sách trước giờ nhận phòng</span>
                 </div>
               </div>
 
-              {/* Hotel Information Section (User requirement: thông tin khách sạn đặt ở cuối cùng của phần phòng) */}
+              {/* Hotel Information */}
               <div className="pt-4">
                 <p className="text-xs-plus font-bold uppercase tracking-wider text-[#1E4752]/60 mb-2">
-                  Thông tin khách sạn
+                  Khách sạn đã chọn
                 </p>
                 <div className="flex items-center gap-3">
                   <div className="w-14 h-14 rounded-2xl overflow-hidden bg-[#1E4752]/5 border border-[#1E4752]/15 shrink-0">
-                    {bookingData?.hotelImage ? (
+                    {bookingData.hotelImage ? (
                       <img
                         src={
                           bookingData.hotelImage.startsWith('http')
@@ -905,40 +1883,33 @@ function ProcessOrderContent() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <h4 className="font-display text-sm font-bold text-[#1E4752] truncate">
-                      {bookingData?.hotelName || 'Khách sạn liên kết'}
+                      {bookingData.hotelName}
                     </h4>
                     <div className="flex items-center gap-1 my-0.5">
-                      {Array.from({ length: bookingData?.hotelStar || 5 }).map((_, idx) => (
+                      {Array.from({ length: bookingData.hotelStar || 5 }).map((_, idx) => (
                         <Star key={idx} className="w-3 h-3 text-[#E8A700] fill-[#E8A700]" />
                       ))}
                     </div>
                     <p className="text-xs-plus text-[#1E4752]/70 truncate flex items-center gap-1">
                       <MapPin className="w-3 h-3 text-[#E8A700] shrink-0" />
-                      {bookingData?.hotelAddress || 'Việt Nam'}
+                      {bookingData.hotelAddress}
                     </p>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Price Details Card */}
+            {/* Itemized Pre-Payment Invoice Card */}
             <div className="bg-white rounded-3xl p-5 shadow-[0_12px_32px_-12px_rgba(30,71,82,0.08)] border border-[#1E4752]/15">
-              {/* Notice text box */}
-              <div className="bg-[#1E4752]/4 border border-[#1E4752]/15 rounded-2xl p-3 flex items-start gap-2.5 mb-4 text-xs text-[#1E4752]/80 leading-relaxed">
-                <Info className="w-4 h-4 text-[#E8A700] shrink-0 mt-0.5" />
-                <span>
-                  Giá phòng đã bao gồm toàn bộ thuế VAT và phí dịch vụ. Quý khách không phải trả thêm bất kỳ phụ phí ẩn nào tại khách sạn.
-                </span>
-              </div>
-
-              {/* Price Details Header */}
               <div
                 onClick={() => setIsPriceOpen(!isPriceOpen)}
                 className="flex items-center justify-between cursor-pointer py-1 select-none"
               >
                 <div className="flex items-center gap-2.5">
-                  <Tag className="w-5 h-5 text-[#E8A700] stroke-[2.2]" />
-                  <h3 className="font-display text-base font-bold text-[#1E4752]">Chi tiết giá</h3>
+                  <Receipt className="w-5 h-5 text-[#E8A700] stroke-[2.2]" />
+                  <h3 className="font-display text-base font-bold text-[#1E4752]">
+                    Chi Tiết Hóa Đơn Trước Thanh Toán
+                  </h3>
                 </div>
                 {isPriceOpen ? (
                   <ChevronUp className="w-4 h-4 text-[#1E4752]/70" />
@@ -947,52 +1918,97 @@ function ProcessOrderContent() {
                 )}
               </div>
 
-              {/* Breakdown */}
               {isPriceOpen && (
                 <div className="mt-4 space-y-3 pt-2">
+                  {/* 1. Tiền phòng gốc */}
                   <div className="flex items-start justify-between text-xs">
                     <div>
                       <span className="font-semibold text-[#1E4752] block">Tiền phòng gốc</span>
                       <span className="text-xs-plus text-[#1E4752]/65 mt-0.5 block">
-                        ({effectiveQty}x) {bookingData?.roomName || 'Phòng nghỉ cao cấp'} ({effectiveNights} Đêm)
+                        ({effectiveQty}x) {bookingData.roomName} × {effectiveNights} đêm
                       </span>
                     </div>
                     <span className="font-semibold text-[#1E4752] tabular-nums shrink-0">
-                      {formattedRoomPrice} VND
+                      {roomBaseTotal.toLocaleString('vi-VN')} VND
                     </span>
                   </div>
 
-                  {monetaryDiscountTotal > 0 && (
+                  {/* 2. Giảm giá phòng khách sạn */}
+                  {roomMonetaryDiscountTotal > 0 && (
                     <div className="flex items-start justify-between text-xs text-[#1E4752] bg-[#E8A700]/12 p-2.5 rounded-xl border border-[#E8A700]/35">
                       <div>
-                        <span className="font-bold block">Ưu đãi giảm giá phòng theo đêm</span>
+                        <span className="font-bold block">Chương trình giảm giá phòng khách sạn</span>
                         <span className="text-[11px] text-[#1E4752]/80 block">
-                          {serverQuote?.nightlyLines
-                            ?.filter((l: any) => Number(l.payableSubtotal) < Number(l.baseSubtotal))
-                            .map(
-                              (l: any) =>
-                                `${l.nightDate} (-${Math.max(0, Number(l.baseSubtotal) - Number(l.payableSubtotal)).toLocaleString('vi-VN')}đ)`,
-                            )
+                          {serverQuote?.appliedCampaigns
+                            ?.filter((c) => c.chargeComponentType !== 'SERVICE_ITEM' && c.discountAmount > 0)
+                            .map((c) => `${c.name} (${c.code})`)
+                            .join(', ') || 'Áp dụng tự động theo kỳ lưu trú'}
+                        </span>
+                      </div>
+                      <span className="font-bold text-[#1E4752] tabular-nums shrink-0">
+                        -{roomMonetaryDiscountTotal.toLocaleString('vi-VN')} VND
+                      </span>
+                    </div>
+                  )}
+
+                  {/* 3. Dịch vụ đi kèm */}
+                  {servicesGrossTotal > 0 && (
+                    <div className="space-y-1.5 border-t border-dashed border-[#1E4752]/15 pt-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#1E4752]">Dịch vụ đi kèm (tạm tính)</span>
+                        <span className="font-semibold text-[#1E4752] tabular-nums">
+                          +{servicesGrossTotal.toLocaleString('vi-VN')} VND
+                        </span>
+                      </div>
+                      {serverQuote?.serviceLines?.map((line) => (
+                        <div
+                          key={line.serviceId}
+                          className="flex items-center justify-between text-[11px] text-[#1E4752]/75 pl-2"
+                        >
+                          <span>
+                            • {line.serviceName} × {line.quantity} {line.unit}
+                          </span>
+                          <span className="tabular-nums">
+                            {line.grossTotal.toLocaleString('vi-VN')}đ
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 4. Giảm giá tiền dịch vụ */}
+                  {servicesDiscountTotal > 0 && (
+                    <div className="flex items-start justify-between text-xs text-[#1E4752] bg-[#E8A700]/15 p-2.5 rounded-xl border border-[#E8A700]/45">
+                      <div>
+                        <span className="font-bold block">Ưu đãi giảm giá tiền dịch vụ</span>
+                        <span className="text-[11px] text-[#1E4752]/80 block">
+                          {serverQuote?.serviceLines
+                            ?.filter((l) => l.discountAmount > 0)
+                            .map((l) => `${l.serviceName} (${l.appliedCampaignCode || 'KM'})`)
                             .join(', ')}
                         </span>
                       </div>
                       <span className="font-bold text-[#1E4752] tabular-nums shrink-0">
-                        -{monetaryDiscountTotal.toLocaleString('vi-VN')} VND
+                        -{servicesDiscountTotal.toLocaleString('vi-VN')} VND
                       </span>
                     </div>
                   )}
 
+                  {/* 5. Tín dụng dịch vụ tặng kèm sau thanh toán */}
                   {noncashBenefitValue > 0 && (
                     <div className="flex items-center justify-between text-xs text-[#1E4752] bg-[#1E4752]/5 p-2.5 rounded-xl border border-[#1E4752]/20">
                       <span className="font-semibold">Tặng tín dụng dịch vụ nội bộ (Cấp sau thanh toán)</span>
-                      <span className="font-bold text-[#E8A700] tabular-nums">+{noncashBenefitValue.toLocaleString('vi-VN')} VND</span>
+                      <span className="font-bold text-[#E8A700] tabular-nums">
+                        +{noncashBenefitValue.toLocaleString('vi-VN')} VND
+                      </span>
                     </div>
                   )}
 
+                  {/* Chi tiết từng đêm */}
                   {Array.isArray(serverQuote?.nightlyLines) && serverQuote.nightlyLines.length > 1 && (
                     <div className="bg-[#1E4752]/4 rounded-xl p-2.5 border border-[#1E4752]/15 space-y-1 max-h-36 overflow-y-auto text-[11px]">
-                      <div className="font-semibold text-[#1E4752] mb-1">Phân rã giá từng đêm [checkIn, checkOut):</div>
-                      {serverQuote.nightlyLines.map((line: any) => {
+                      <div className="font-semibold text-[#1E4752] mb-1">Chi tiết giá phòng từng đêm:</div>
+                      {serverQuote.nightlyLines.map((line) => {
                         const isMonetaryReduced = Number(line.payableSubtotal) < Number(line.baseSubtotal);
                         const isNoncashCreditNight = !isMonetaryReduced && Number(line.discountAmount) > 0;
                         return (
@@ -1026,95 +2042,61 @@ function ProcessOrderContent() {
                   )}
 
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[#1E4752]">Thuế và phí dịch vụ</span>
-                    <span className="font-semibold text-[#E8A700]">Đã bao gồm</span>
+                    <span className="font-semibold text-[#1E4752]">Thuế VAT & phí phục vụ</span>
+                    <span className="font-bold text-[#1E4752]">Đã bao gồm</span>
                   </div>
+
+                  {quoteError && (
+                    <div className="rounded-xl bg-[#E8A700]/15 border border-[#E8A700]/45 p-2.5 text-xs font-semibold text-[#1E4752] flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{quoteError}</span>
+                    </div>
+                  )}
 
                   <div className="border-t border-[#1E4752]/15 pt-3 flex items-center justify-between">
                     <div>
-                      <span className="text-sm font-bold text-[#1E4752] block">Tổng thanh toán</span>
-                      <span className="text-xs-plus text-[#1E4752]/65 block mt-0.5">
-                        {effectiveQty} phòng, {effectiveNights} đêm
+                      <span className="text-sm font-bold text-[#1E4752] block">
+                        Tổng tiền hóa đơn thanh toán
+                      </span>
+                      <span className="tabular-nums text-xs-plus text-[#1E4752]/65 block mt-0.5">
+                        {effectiveQty} phòng • {effectiveNights} đêm
+                        {servicesNetTotal > 0 ? ` • Kèm DV (${servicesNetTotal.toLocaleString('vi-VN')} ₫)` : ''}
                       </span>
                     </div>
-                    <span className="font-display text-xl font-extrabold text-[#1E4752] tabular-nums">
-                      {formattedTotal} <span className="text-[#E8A700] text-sm">VND</span>
+                    <span className="font-display text-2xl font-bold text-[#1E4752] tabular-nums">
+                      {quoteLoading ? 'Đang tính...' : `${totalPrice.toLocaleString('vi-VN')} ₫`}
                     </span>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Luxury Continue Button */}
+            {/* Continue to Payment CTA */}
             <div>
               <button
                 type="button"
                 onClick={handleContinue}
-                disabled={isSubmitting}
-                className="lux-press w-full bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] disabled:opacity-60 text-white font-bold py-3.5 px-6 rounded-2xl text-base shadow-[0_10px_24px_-8px_rgba(30,71,82,0.4)] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                disabled={isSubmitting || quoteLoading || Boolean(capacityError)}
+                className="w-full bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] active:scale-[0.985] disabled:opacity-60 text-white font-bold py-3.5 px-6 rounded-2xl text-sm sm:text-base shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Đang xử lý đặt phòng...</span>
+                    <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                    <span>Đang khóa phòng & chuyển cổng VNPay...</span>
                   </>
                 ) : (
-                  'Tiến Hành Thanh Toán'
+                  'Tiến hành thanh toán'
                 )}
               </button>
 
-              {/* Disclaimer */}
-              <p className="text-xs-plus text-[#1E4752]/70 text-center mt-3 px-3 leading-relaxed">
-                Bằng việc tiếp tục thanh toán, bạn đồng ý với{' '}
-                <a href="#" className="underline hover:text-[#1E4752] font-semibold">
-                  Điều khoản & Điều kiện
-                </a>
-                ,{' '}
-                <a href="#" className="underline hover:text-[#1E4752] font-semibold">
-                  Chính sách quyền riêng tư
-                </a>
-                {' '}và{' '}
-                <a href="#" className="underline hover:text-[#1E4752] font-semibold">
-                  Chính sách hoàn hủy phòng
-                </a>{' '}
-                của Traveleke.
+              <p className="text-xs text-[#1E4752]/70 text-center mt-3 px-3 leading-relaxed">
+                Hệ thống tự động kiểm tra tồn kho phòng cuối cùng, chốt báo giá khuyến mãi và bảo vệ chống thanh toán trùng lặp qua cổng VNPay.
               </p>
             </div>
           </div>
         </div>
       </main>
 
-      {/* Confirmation / Ready to Pay Modal */}
-      {showSuccessModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E4752]/65 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-          <div className="lux-scale-in bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#1E4752]/15 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-[#E8A700]/15 text-[#1E4752] flex items-center justify-center mx-auto mb-4 text-2xl">
-              <ShieldCheck className="w-8 h-8 text-[#1E4752]" />
-            </div>
-            <h3 className="font-display text-lg font-bold text-[#1E4752] mb-2">
-              Xác thực thông tin đặt phòng thành công!
-            </h3>
-            <p className="text-xs text-[#1E4752]/80 leading-relaxed mb-4">
-              Khách lưu trú: <strong>{surname} {givenName}</strong> ({email} - {countryCode}{mobileNumber}) cho phòng <strong>{bookingData?.roomName}</strong> tại <strong>{bookingData?.hotelName}</strong>.
-            </p>
-            <div className="bg-[#E8A700]/12 border border-[#E8A700]/35 rounded-2xl p-3 text-xs text-[#1E4752] font-medium mb-6">
-              Tổng tiền thanh toán: <strong className="font-display text-base text-[#1E4752] tabular-nums">{formattedTotal} VND</strong>
-              <div className="text-xs-plus text-[#1E4752]/75 mt-0.5">
-                (Thông tin hợp lệ — sẵn sàng chuyển sang bước thanh toán an toàn)
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowSuccessModal(false)}
-              className="lux-press w-full bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] text-white font-bold py-3 rounded-xl text-sm transition cursor-pointer"
-            >
-              Đóng & Hoàn tất kiểm tra
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Footer */}
       <FooterCommon />
     </div>
   );
@@ -1124,8 +2106,18 @@ export default function ProcessOrderPage() {
   return (
     <Suspense
       fallback={
-        <div className="luxury-site min-h-screen bg-white flex items-center justify-center">
-          <div className="w-10 h-10 border-4 border-[#1E4752]/20 border-t-[#E8A700] rounded-full animate-spin" />
+        <div className="luxury-site min-h-dvh bg-white flex flex-col">
+          <HeaderCommon />
+          <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 space-y-5">
+              <div className="h-44 rounded-2xl lux-shimmer" />
+              <div className="h-56 rounded-2xl lux-shimmer" />
+            </div>
+            <div className="lg:col-span-5 space-y-5">
+              <div className="h-64 rounded-2xl lux-shimmer" />
+            </div>
+          </div>
+          <FooterCommon />
         </div>
       }
     >

@@ -1,30 +1,68 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { RefreshCw, Building2, Play, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { hotelsApi } from '@/services/api/hotels.api';
+import { Hotel } from '@/types/hotel';
 import { deskBoardApi } from '@/services/api/desk-board.api';
 
+interface HousekeepingTaskItem {
+  id: string | number;
+  unitId?: string | number;
+  kind?: string;
+  status?: string;
+  dueAt?: string | null;
+}
+
+function extractErrMsg(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybe = err as { userMessage?: string; message?: string };
+    if (typeof maybe.userMessage === 'string' && maybe.userMessage.trim()) return maybe.userMessage;
+    if (typeof maybe.message === 'string' && maybe.message.trim()) return maybe.message;
+  }
+  return fallback;
+}
+
 export default function HousekeepingBoardPage() {
+  const [hotels, setHotels] = useState<Hotel[]>([]);
   const [hotelId, setHotelId] = useState<string>('1');
-  const [tasks, setTasks] = useState<any[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [tasks, setTasks] = useState<HousekeepingTaskItem[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadTasks = async (targetHotelId: string) => {
+  useEffect(() => {
+    hotelsApi
+      .getAll({ perPage: 50 })
+      .then((res) => {
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          setHotels(res.data);
+          setHotelId(String(res.data[0].id));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const loadTasks = useCallback(async (targetHotelId: string) => {
     setLoading(true);
     setError(null);
     try {
       const data = await deskBoardApi.listHousekeepingTasks(targetHotelId);
-      setTasks(Array.isArray(data) ? data : []);
-    } catch (err: any) {
-      setError(err?.userMessage || 'Không thể tải bảng công việc Buồng phòng.');
+      setTasks(Array.isArray(data) ? (data as HousekeepingTaskItem[]) : []);
+    } catch (err: unknown) {
+      setError(extractErrMsg(err, 'Không thể tải bảng công việc buồng phòng.'));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadTasks(hotelId);
-  }, [hotelId]);
+    if (hotelId) {
+      void Promise.resolve().then(() => loadTasks(hotelId));
+    }
+  }, [hotelId, loadTasks]);
 
   const handleAction = async (taskId: string, action: 'start' | 'complete' | 'inspect') => {
     setError(null);
@@ -41,87 +79,143 @@ export default function HousekeepingBoardPage() {
         });
       }
       await loadTasks(hotelId);
-    } catch (err: any) {
-      setError(err?.userMessage || 'Thao tác buồng phòng bị từ chối (kiểm tra 4-eyes hoặc trạng thái phòng).');
+    } catch (err: unknown) {
+      setError(
+        extractErrMsg(
+          err,
+          'Thao tác buồng phòng bị từ chối (vui lòng kiểm tra quy tắc nghiệm thu chéo hoặc trạng thái phòng).',
+        ),
+      );
     }
   };
 
+  const getStatusBadge = (status?: string) => {
+    if (status === 'INSPECTED' || status === 'READY') return <Badge variant="success" size="sm">{status}</Badge>;
+    if (status === 'CLEANED') return <Badge variant="info" size="sm">Đã dọn xong (Chờ nghiệm thu)</Badge>;
+    if (status === 'IN_PROGRESS') return <Badge variant="warning" size="sm">Đang dọn</Badge>;
+    return <Badge variant="default" size="sm">{status || 'Mới mở'}</Badge>;
+  };
+
   return (
-    <div className="p-6">
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Điều phối Buồng phòng (DIRTY → CLEAN → INSPECTED READY)
-          </h1>
-          <p className="text-sm text-slate-600">
-            Tách biệt độc lập với KPI lễ tân (GuestWorkTask); áp dụng nghiệm thu 4-eyes
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => loadTasks(hotelId)}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white"
-        >
-          Tải lại
-        </button>
-      </div>
+    <div className="space-y-6">
+      <Breadcrumb
+        pageTitle="Điều phối buồng phòng & vệ sinh"
+        description="Quy trình chuẩn hóa: Cần dọn → Đang dọn → Đã dọn sạch → Nghiệm thu độc lập (Sẵn sàng đón khách)."
+        actions={
+          <>
+            {hotels.length > 0 ? (
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-slate-400" />
+                <select
+                  value={hotelId}
+                  onChange={(e) => setHotelId(e.target.value)}
+                  className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+                >
+                  {hotels.map((h) => (
+                    <option key={h.id} value={String(h.id)}>
+                      {h.name} (#{h.id})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => loadTasks(hotelId)}
+              disabled={loading}
+              leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
+            >
+              Tải lại
+            </Button>
+          </>
+        }
+      />
 
       {error && (
-        <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>
+        <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 p-3.5 text-xs sm:text-sm text-red-700 dark:text-red-300">
+          {error}
+        </div>
       )}
 
       {loading ? (
-        <div className="py-8 text-center text-sm text-slate-500">Đang tải danh sách dọn phòng...</div>
+        <div className="space-y-3">
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex items-center justify-between"
+            >
+              <div className="space-y-2">
+                <div className="h-5 w-56 rounded ops-skeleton" />
+                <div className="h-4 w-40 rounded ops-skeleton" />
+              </div>
+              <div className="h-8 w-28 rounded-lg ops-skeleton" />
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="space-y-3">
           {tasks.map((task) => (
             <div
               key={task.id}
-              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs"
             >
-              <div>
-                <div className="font-semibold text-slate-900">
-                  Task #{task.id} — Phòng vật lý ID #{task.unitId} ({task.kind})
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono tabular-nums text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Phiếu #{task.id} — Phòng vật lý #{task.unitId}
+                  </span>
+                  {task.kind && (
+                    <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {task.kind}
+                    </span>
+                  )}
+                  {getStatusBadge(task.status)}
                 </div>
-                <div className="text-xs text-slate-500">
-                  Trạng thái: <strong>{task.status}</strong> | Hạn SLA:{' '}
-                  {task.dueAt ? new Date(task.dueAt).toLocaleString('vi-VN') : '—'}
+                <div className="tabular-nums text-xs text-slate-500 dark:text-slate-400">
+                  Hạn hoàn thành SLA:{' '}
+                  <strong className="text-slate-700 dark:text-slate-300">
+                    {task.dueAt ? new Date(task.dueAt).toLocaleString('vi-VN') : '—'}
+                  </strong>
                 </div>
               </div>
-              <div className="flex gap-2">
+
+              <div className="flex flex-wrap gap-2">
                 {task.status === 'OPEN' && (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    leftIcon={<Play className="h-3.5 w-3.5" />}
                     onClick={() => handleAction(String(task.id), 'start')}
-                    className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-white"
                   >
                     Bắt đầu dọn
-                  </button>
+                  </Button>
                 )}
                 {task.status === 'IN_PROGRESS' && (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
                     onClick={() => handleAction(String(task.id), 'complete')}
-                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white"
                   >
-                    Báo dọn xong (CLEAN)
-                  </button>
+                    Báo dọn xong
+                  </Button>
                 )}
                 {task.status === 'CLEANED' && (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="success"
+                    leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
                     onClick={() => handleAction(String(task.id), 'inspect')}
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white"
                   >
-                    Nghiệm thu (4-Eyes → READY)
-                  </button>
+                    Nghiệm thu sẵn sàng
+                  </Button>
                 )}
               </div>
             </div>
           ))}
           {tasks.length === 0 && (
-            <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
-              Không có công việc dọn phòng nào đang mở.
+            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+              Hiện không có công việc dọn phòng nào đang mở.
             </div>
           )}
         </div>

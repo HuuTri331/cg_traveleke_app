@@ -18,12 +18,12 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
   { label, options, error, helperText, placeholder, className, ...props },
-  ref
+  ref,
 ) {
   return (
     <div className="w-full">
       {label && (
-        <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5 uppercase tracking-wider">
+        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
           {label}
         </label>
       )}
@@ -31,11 +31,11 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
         <select
           ref={ref}
           className={cn(
-            'w-full appearance-none rounded-lg border bg-white pl-3.5 pr-10 py-2.5 text-xs sm:text-sm text-gray-800 transition-colors focus:outline-none dark:bg-gray-900 dark:text-white/90 shadow-xs cursor-pointer',
+            'w-full appearance-none rounded-lg border bg-white pl-3.5 pr-9 py-2 text-sm text-slate-900 transition-colors duration-150 hover:border-slate-400 focus:outline-none disabled:bg-slate-50 disabled:text-slate-500 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-slate-600 dark:disabled:bg-slate-800/60 cursor-pointer',
             error
-              ? 'border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/20'
-              : 'border-gray-300 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:focus:border-brand-500',
-            className
+              ? 'border-rose-500 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20'
+              : 'border-slate-300 focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20 dark:border-slate-700 dark:focus:border-brand-400',
+            className,
           )}
           {...props}
         >
@@ -50,14 +50,14 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
             </option>
           ))}
         </select>
-        <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center text-gray-400 dark:text-gray-400">
+        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 flex items-center text-slate-400 dark:text-slate-400">
           <ChevronDown className="h-4 w-4" />
         </span>
       </div>
       {error ? (
-        <p className="mt-1 text-xs text-red-500">{error}</p>
+        <p className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">{error}</p>
       ) : helperText ? (
-        <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{helperText}</p>
+        <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{helperText}</p>
       ) : null}
     </div>
   );

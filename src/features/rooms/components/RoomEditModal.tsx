@@ -25,6 +25,20 @@ export interface RoomEditModalProps {
   onSuccess: () => void;
 }
 
+function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybe = err as {
+      response?: { data?: { message?: string | string[] } };
+      message?: string;
+    };
+    const msg = maybe.response?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (typeof maybe.message === 'string' && maybe.message.trim()) return maybe.message;
+  }
+  return fallback;
+}
+
 export function RoomEditModal({
   room,
   hotels,
@@ -70,7 +84,11 @@ export function RoomEditModal({
   }, [room]);
 
   useEffect(() => {
-    if (room && isOpen) {
+    if (!room || !isOpen) return;
+    let cancelled = false;
+
+    Promise.resolve().then(() => {
+      if (cancelled) return;
       setFormData({
         hotelId: Number(room.hotelId),
         name: room.name,
@@ -94,20 +112,25 @@ export function RoomEditModal({
       setPrimaryNewIndex(0);
       fetchImages();
 
-      // Load room services
       if (room.services && room.services.length > 0) {
         setSelectedServiceIds(room.services.map((s) => s.id));
       } else {
         apiClient
           .get(`/rooms/${room.id}/services`)
           .then((res) => {
-            if (Array.isArray(res.data)) {
-              setSelectedServiceIds(res.data.map((s: any) => Number(s.id)));
+            if (!cancelled && Array.isArray(res.data)) {
+              setSelectedServiceIds(
+                res.data.map((s: { id: number | string }) => Number(s.id))
+              );
             }
           })
           .catch((err) => console.error('Failed to load room services:', err));
       }
-    }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [room, isOpen, fetchImages]);
 
   const handleDeleteExisting = async (imageId: string) => {
@@ -116,8 +139,8 @@ export function RoomEditModal({
       await roomsApi.deleteImage(room.id, imageId);
       success('Đã xóa ảnh', 'Đã gỡ ảnh khỏi album phòng thành công.');
       await fetchImages();
-    } catch (err: any) {
-      error('Lỗi xóa ảnh', err.message);
+    } catch (err: unknown) {
+      error('Lỗi xóa ảnh', err instanceof Error ? err.message : 'Không thể xóa ảnh.');
     }
   };
 
@@ -127,8 +150,8 @@ export function RoomEditModal({
       await roomsApi.setPrimaryImage(room.id, imageId);
       success('Đã đổi ảnh chính', 'Ảnh được chọn đã được đặt làm ảnh đại diện cho phòng.');
       await fetchImages();
-    } catch (err: any) {
-      error('Lỗi đổi ảnh chính', err.message);
+    } catch (err: unknown) {
+      error('Lỗi đổi ảnh chính', err instanceof Error ? err.message : 'Không thể đổi ảnh đại diện.');
     }
   };
 
@@ -147,7 +170,7 @@ export function RoomEditModal({
             const primaryId = uploaded[primaryNewIndex]?.id || uploaded[0].id;
             await roomsApi.setPrimaryImage(room.id, primaryId);
           }
-        } catch (uploadErr: any) {
+        } catch (uploadErr: unknown) {
           console.error('Failed to upload new room images:', uploadErr);
         }
       }
@@ -168,8 +191,8 @@ export function RoomEditModal({
       success('Thành công', `Đã cập nhật phòng "${formData.name}" thành công!`);
       onSuccess();
       onClose();
-    } catch (err: any) {
-      error('Lỗi cập nhật phòng', err.message);
+    } catch (err: unknown) {
+      error('Không thể cập nhật phòng', extractApiErrorMessage(err, 'Không thể cập nhật phòng.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -201,7 +224,10 @@ export function RoomEditModal({
             label="Phân hạng dịch vụ"
             value={formData.serviceTier || 'STANDARD'}
             onChange={(e) =>
-              setFormData((prev) => ({ ...prev, serviceTier: e.target.value as any }))
+              setFormData((prev) => ({
+                ...prev,
+                serviceTier: e.target.value as 'ECONOMY' | 'STANDARD' | 'VIP',
+              }))
             }
             options={[
               { value: 'ECONOMY', label: 'ECONOMY (Phổ thông)' },
@@ -362,6 +388,8 @@ export function RoomEditModal({
           selectedServiceIds={selectedServiceIds}
           onChange={setSelectedServiceIds}
           defaultCheckComplimentary={false}
+          hotelId={formData.hotelId}
+          helperNotice="Có thể gỡ dịch vụ không còn cung cấp khỏi phòng cho các đơn đặt mới; toàn bộ hóa đơn hoàn thành trước đây vẫn được bảo toàn nguyên vẹn."
         />
 
         {/* Hàng 10: Mô tả */}
