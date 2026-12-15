@@ -10,8 +10,9 @@ import {
   setInMemoryAccessToken,
   silentRefreshSession,
   subscribeAccessTokenChange,
+  triggerCustomerSpamSuspensionKickout,
 } from '@/services/api/client';
-import { disconnectSocket, updateSocketAuthToken } from '@/lib/socket';
+import { disconnectSocket, getSocket, REALTIME_EVENTS, updateSocketAuthToken } from '@/lib/socket';
 import type { UserProfile, LoginDto } from '@/types/auth';
 
 interface CustomerAuthContextType {
@@ -155,6 +156,31 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
       router.replace('/home');
     }
   }, [isCustomerLoading, isCustomerAuthenticated, pathname, router]);
+
+  // Lắng nghe sự kiện Realtime cưỡng bức đăng xuất khi tài khoản khách hàng bị khóa tạm ngưng 30 phút do spam đơn
+  useEffect(() => {
+    if (!isCustomerAuthenticated) return;
+    const socket = getSocket();
+    if (!socket) return;
+
+    const handleAccountSuspended = (payload: {
+      message?: string;
+      suspendedUntil?: string;
+    }) => {
+      disconnectSocket();
+      setCustomerToken(null);
+      setCustomer(null);
+      triggerCustomerSpamSuspensionKickout({
+        message: payload?.message,
+        suspendedUntil: payload?.suspendedUntil ?? null,
+      });
+    };
+
+    socket.on(REALTIME_EVENTS.ACCOUNT_SUSPENDED, handleAccountSuspended);
+    return () => {
+      socket.off(REALTIME_EVENTS.ACCOUNT_SUSPENDED, handleAccountSuspended);
+    };
+  }, [isCustomerAuthenticated]);
 
   const customerLogin = useCallback(
     async (dto: LoginDto, redirectPath?: string) => {

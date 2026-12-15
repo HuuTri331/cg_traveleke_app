@@ -11,10 +11,16 @@ import {
   useCustomerAuth,
 } from '@/features/auth/context/CustomerAuthContext';
 import {
+  ACCOUNT_SUSPENDED_UNPAID_SPAM_CODE,
+  DEFAULT_SPAM_SUSPENSION_MESSAGE,
+  SPAM_SUSPENSION_STORAGE_KEY,
+} from '@/services/api/client';
+import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   AlertCircle,
+  Clock,
   Mail,
   Lock,
   Eye,
@@ -47,11 +53,37 @@ function AuthSplitSkeleton() {
   );
 }
 
+function readStoredSuspensionNotice(): { message: string; suspendedUntilMs: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(SPAM_SUSPENSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { message?: string; suspendedUntil?: string | number };
+    const untilMs =
+      typeof parsed?.suspendedUntil === 'number'
+        ? parsed.suspendedUntil
+        : parsed?.suspendedUntil
+          ? new Date(parsed.suspendedUntil).getTime()
+          : NaN;
+    if (!Number.isFinite(untilMs) || untilMs <= Date.now()) {
+      window.sessionStorage.removeItem(SPAM_SUSPENSION_STORAGE_KEY);
+      return null;
+    }
+    return {
+      message: parsed?.message?.trim() || DEFAULT_SPAM_SUSPENSION_MESSAGE,
+      suspendedUntilMs: untilMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function CustomerLoginForm() {
   const { customerLogin, isCustomerLoading, isCustomerAuthenticated } = useCustomerAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const isVerifiedParam = searchParams.get('verified') === 'true';
+  const isSuspendedParam = searchParams.get('suspended') === '1';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -61,6 +93,38 @@ function CustomerLoginForm() {
   const [error, setError] = useState('');
   const [needsVerification, setNeedsVerification] = useState(false);
   const [unverifiedEmail, setUnverifiedEmail] = useState('');
+  const [suspensionBanner, setSuspensionBanner] = useState<{
+    message: string;
+    suspendedUntilMs: number;
+  } | null>(() => {
+    const stored = readStoredSuspensionNotice();
+    if (stored) return stored;
+    if (isSuspendedParam) {
+      return {
+        message: DEFAULT_SPAM_SUSPENSION_MESSAGE,
+        suspendedUntilMs: Date.now() + 30 * 60 * 1000,
+      };
+    }
+    return null;
+  });
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!suspensionBanner) return;
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNowTickMs(current);
+      if (current >= suspensionBanner.suspendedUntilMs) {
+        setSuspensionBanner(null);
+        try {
+          window.sessionStorage.removeItem(SPAM_SUSPENSION_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [suspensionBanner]);
 
   // Đã đăng nhập thành công mà cố quay về trang login -> Đá thẳng về trang chủ (/home)
   useEffect(() => {
@@ -94,11 +158,69 @@ function CustomerLoginForm() {
       await customerLogin({ email: email.trim(), password }, redirectParam);
     } catch (err: unknown) {
       const typedErr = err as Error & {
+        code?: string;
+        accountSuspended?: boolean;
+        suspendedUntil?: string;
+        lockedUntil?: number;
         requiresVerification?: boolean;
         email?: string;
-        response?: { data?: { message?: string; requiresVerification?: boolean; email?: string } };
+        response?: {
+          data?: {
+            code?: string;
+            accountSuspended?: boolean;
+            suspendedUntil?: string;
+            lockedUntil?: number;
+            message?: string;
+            requiresVerification?: boolean;
+            email?: string;
+          };
+        };
       };
       const errorData = typedErr?.response?.data;
+      const isSpamSuspended =
+        typedErr?.code === ACCOUNT_SUSPENDED_UNPAID_SPAM_CODE ||
+        errorData?.code === ACCOUNT_SUSPENDED_UNPAID_SPAM_CODE ||
+        Boolean(typedErr?.accountSuspended) ||
+        Boolean(errorData?.accountSuspended);
+
+      if (isSpamSuspended) {
+        const untilRaw =
+          errorData?.suspendedUntil ??
+          typedErr?.suspendedUntil ??
+          errorData?.lockedUntil ??
+          typedErr?.lockedUntil;
+        const resolvedUntilMs =
+          typeof untilRaw === 'number'
+            ? untilRaw
+            : untilRaw
+              ? new Date(untilRaw).getTime()
+              : Date.now() + 30 * 60 * 1000;
+        const msg =
+          errorData?.message ||
+          (typedErr instanceof Error && typedErr.message
+            ? typedErr.message
+            : DEFAULT_SPAM_SUSPENSION_MESSAGE);
+        setSuspensionBanner({
+          message: msg,
+          suspendedUntilMs: Number.isFinite(resolvedUntilMs)
+            ? resolvedUntilMs
+            : Date.now() + 30 * 60 * 1000,
+        });
+        try {
+          window.sessionStorage.setItem(
+            SPAM_SUSPENSION_STORAGE_KEY,
+            JSON.stringify({
+              message: msg,
+              suspendedUntil: new Date(resolvedUntilMs).toISOString(),
+            }),
+          );
+        } catch {
+          // ignore
+        }
+        setError('');
+        return;
+      }
+
       const isUnverified =
         Boolean(typedErr?.requiresVerification) ||
         Boolean(errorData?.requiresVerification) ||
@@ -216,6 +338,41 @@ function CustomerLoginForm() {
                 <p className="text-xs text-[#1E4752]/75 mt-0.5">
                   Email của bạn đã được xác nhận chính chủ. Vui lòng đăng nhập bên dưới.
                 </p>
+              </div>
+            </div>
+          )}
+
+          {/* 30-Minute Spam Suspension Kickout Banner */}
+          {suspensionBanner && suspensionBanner.suspendedUntilMs > nowTickMs && (
+            <div
+              role="alert"
+              className="lux-scale-in mb-6 rounded-xl border-2 border-red-300 bg-red-50/95 p-4 text-sm text-red-950 shadow-xs"
+            >
+              <div className="flex items-start gap-3">
+                <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" strokeWidth={2} />
+                <div className="flex-1 space-y-2">
+                  <p className="font-bold text-red-900">
+                    Tài khoản tạm ngưng trong 30 phút
+                  </p>
+                  <p className="font-medium leading-relaxed text-red-800">
+                    {suspensionBanner.message}
+                  </p>
+                  <div className="inline-flex items-center gap-1.5 rounded-lg bg-white/90 border border-red-200 px-3 py-1.5 text-xs font-bold text-red-800 tabular-nums">
+                    <Clock className="h-3.5 w-3.5 text-red-600 shrink-0" />
+                    <span>
+                      Thời gian mở khóa còn lại:{' '}
+                      {(() => {
+                        const sec = Math.max(
+                          0,
+                          Math.ceil((suspensionBanner.suspendedUntilMs - nowTickMs) / 1000),
+                        );
+                        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+                        const ss = String(sec % 60).padStart(2, '0');
+                        return `${mm}:${ss}`;
+                      })()}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           )}

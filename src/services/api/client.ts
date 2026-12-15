@@ -145,6 +145,81 @@ export function getActiveInMemoryAccessToken(): string | null {
   return inMemoryCustomerToken || inMemoryStaffToken;
 }
 
+export const SPAM_SUSPENSION_STORAGE_KEY = 'traveleke_suspension_notice';
+export const ACCOUNT_SUSPENDED_UNPAID_SPAM_CODE = 'ACCOUNT_SUSPENDED_UNPAID_SPAM';
+export const DEFAULT_SPAM_SUSPENSION_MESSAGE =
+  'Bạn cố tình tạo nhiều đơn hàng nhưng không hề chịu thanh toán và chúng tôi xin tạm ngưng tài khoản của bạn trong 30 phút.';
+
+let isHandlingSuspensionKickout = false;
+
+/**
+ * Cưỡng bức đăng xuất ngay lập tức khỏi phiên Khách hàng khi hệ thống phát hiện spam giữ phòng
+ * (> 4 đơn chưa thanh toán hoặc lặp lại 3 lần ngâm hết giờ không thanh toán) và chuyển về /customer-login
+ */
+export function triggerCustomerSpamSuspensionKickout(payload?: {
+  message?: string;
+  suspendedUntil?: string | number | null;
+}): void {
+  if (typeof window === 'undefined') return;
+
+  const message =
+    payload?.message && payload.message.trim()
+      ? payload.message.trim()
+      : DEFAULT_SPAM_SUSPENSION_MESSAGE;
+
+  const resolvedUntilMs =
+    typeof payload?.suspendedUntil === 'number'
+      ? payload.suspendedUntil
+      : payload?.suspendedUntil
+        ? new Date(payload.suspendedUntil).getTime()
+        : Date.now() + 30 * 60 * 1000;
+
+  setInMemoryAccessToken('customer', null, null);
+
+  try {
+    window.sessionStorage.removeItem('traveleke_pending_order');
+    window.sessionStorage.removeItem('traveleke_order_cutoff');
+    window.sessionStorage.removeItem('traveleke_checkout_idempotency_key');
+    window.sessionStorage.removeItem('traveleke_checkout_idempotency_context');
+    window.sessionStorage.setItem(
+      SPAM_SUSPENSION_STORAGE_KEY,
+      JSON.stringify({
+        message,
+        suspendedUntil: Number.isFinite(resolvedUntilMs)
+          ? new Date(resolvedUntilMs).toISOString()
+          : new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+
+  if (isHandlingSuspensionKickout) return;
+  isHandlingSuspensionKickout = true;
+
+  void axios
+    .post(
+      `${BASE_URL}/auth/logout`,
+      {},
+      {
+        withCredentials: true,
+        timeout: 5000,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Auth-Context': 'customer',
+          'X-Requested-With': 'Traveleke-WebClient',
+        },
+      },
+    )
+    .catch(() => undefined)
+    .finally(() => {
+      isHandlingSuspensionKickout = false;
+      if (!window.location.pathname.startsWith('/customer-login')) {
+        window.location.replace('/customer-login?suspended=1');
+      }
+    });
+}
+
 // ============================================================================
 // SINGLE-FLIGHT SILENT REFRESH ENGINE (Chống Race Condition & StrictMode Double-Call)
 // ============================================================================
@@ -206,8 +281,30 @@ export async function silentRefreshSession(
         accessToken: newAccessToken,
         user: refreshedUser,
       };
-    } catch {
+    } catch (err: unknown) {
       setInMemoryAccessToken(context, null, null);
+      const suspData = (
+        err as {
+          response?: {
+            data?: {
+              code?: string;
+              accountSuspended?: boolean;
+              message?: string;
+              suspendedUntil?: string;
+              lockedUntil?: number;
+            };
+          };
+        }
+      )?.response?.data;
+      if (
+        context === 'customer' &&
+        (suspData?.code === ACCOUNT_SUSPENDED_UNPAID_SPAM_CODE || suspData?.accountSuspended)
+      ) {
+        triggerCustomerSpamSuspensionKickout({
+          message: suspData?.message,
+          suspendedUntil: suspData?.suspendedUntil ?? suspData?.lockedUntil ?? null,
+        });
+      }
       return null;
     } finally {
       refreshPromiseByContext[context] = null;
@@ -275,8 +372,35 @@ apiClient.interceptors.response.use(
         reqUrl.includes('/auth/resend-verification') ||
         reqUrl.includes('/auth/validate-email');
 
-      // Khi Access Token trong RAM hết hạn (401) -> Tự động xoay vòng ngầm Refresh Token và gọi lại API
-      if (error.response.status === 401 && !isAuthEndpoint && originalRequest && !originalRequest._retry) {
+      const respData = error.response.data as
+        | {
+            code?: string;
+            accountSuspended?: boolean;
+            forceLogout?: boolean;
+            suspendedUntil?: string;
+            lockedUntil?: number;
+            remainingMinutes?: number;
+            message?: string | string[];
+          }
+        | undefined;
+
+      const isSpamSuspendedResponse =
+        respData?.code === ACCOUNT_SUSPENDED_UNPAID_SPAM_CODE ||
+        respData?.accountSuspended === true;
+
+      // Nếu khách hàng bị khóa tạm ngưng 30 phút do spam đơn -> Đá văng ra khỏi Login ngay lập tức trên mọi trang!
+      if (isSpamSuspendedResponse && !reqUrl.includes('/auth/login')) {
+        const msgText = Array.isArray(respData?.message)
+          ? respData.message.join(', ')
+          : typeof respData?.message === 'string'
+            ? respData.message
+            : DEFAULT_SPAM_SUSPENSION_MESSAGE;
+
+        triggerCustomerSpamSuspensionKickout({
+          message: msgText,
+          suspendedUntil: respData?.suspendedUntil ?? respData?.lockedUntil ?? null,
+        });
+      } else if (error.response.status === 401 && !isAuthEndpoint && originalRequest && !originalRequest._retry) {
         originalRequest._retry = true;
 
         const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
@@ -330,17 +454,25 @@ apiClient.interceptors.response.use(
 
     const customError: Error & {
       response?: unknown;
+      code?: string;
       requiresVerification?: boolean;
       email?: string;
       locked?: boolean;
+      accountSuspended?: boolean;
+      suspendedUntil?: string;
+      remainingMinutes?: number;
       tier?: number;
       lockedUntil?: number;
     } = new Error(errorMessage);
     if (error.response?.data) {
       customError.response = error.response;
+      customError.code = error.response.data.code;
       customError.requiresVerification = error.response.data.requiresVerification;
       customError.email = error.response.data.email;
       customError.locked = error.response.data.locked;
+      customError.accountSuspended = error.response.data.accountSuspended;
+      customError.suspendedUntil = error.response.data.suspendedUntil;
+      customError.remainingMinutes = error.response.data.remainingMinutes;
       customError.tier = error.response.data.tier;
       customError.lockedUntil = error.response.data.lockedUntil;
     }

@@ -41,6 +41,7 @@ export const REALTIME_EVENTS = {
   BOOKING_PAYMENT_EXPIRED: 'booking.payment_expired',
   INVENTORY_UPDATED: 'inventory.updated',
   REFUND_STATUS_CHANGED: 'refund.status_changed',
+  ACCOUNT_SUSPENDED: 'auth.account_suspended',
 } as const;
 
 export interface RealtimeBookingCreated {
@@ -89,7 +90,7 @@ export interface RealtimeSystemNotification {
   message: string;
   type: 'info' | 'success' | 'warning' | 'error';
   timestamp: string;
-  data?: Record<string, any>;
+  data?: Record<string, unknown>;
 }
 
 /**

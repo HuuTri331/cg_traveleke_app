@@ -138,6 +138,10 @@ const STATUS_CONFIG: Record<
     label: 'Hết hạn thanh toán',
     variant: 'danger',
   },
+  PAYMENT_FAILED: {
+    label: 'Thanh toán thất bại',
+    variant: 'danger',
+  },
   PAYMENT_REVIEW: {
     label: 'Cần đối soát / hoàn tiền',
     variant: 'danger',
