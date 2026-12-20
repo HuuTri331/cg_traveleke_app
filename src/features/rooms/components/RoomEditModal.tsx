@@ -12,7 +12,14 @@ import { RoomServicesPicker } from './RoomServicesPicker';
 import { BED_TYPES, ROOM_STATUS_OPTIONS } from '@/lib/constants';
 import { roomsApi } from '@/services/api/rooms.api';
 import { apiClient } from '@/services/api/client';
-import { Room, RoomImage, RoomStatus, UpdateRoomInput } from '@/types/room';
+import {
+  Room,
+  RoomAssignedService,
+  RoomImage,
+  RoomServiceTierAssignmentInput,
+  RoomStatus,
+  UpdateRoomInput,
+} from '@/types/room';
 import { Hotel } from '@/types/hotel';
 import { BedDouble, Users, DollarSign } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
@@ -51,7 +58,55 @@ export function RoomEditModal({
   const [existingImages, setExistingImages] = useState<RoomImage[]>([]);
   const [newFiles, setNewFiles] = useState<File[]>([]);
   const [primaryNewIndex, setPrimaryNewIndex] = useState<number>(0);
-  const [selectedServiceIds, setSelectedServiceIds] = useState<number[]>([]);
+  const [serviceAssignments, setServiceAssignments] = useState<RoomServiceTierAssignmentInput[]>([]);
+  const [policyValidation, setPolicyValidation] = useState<{
+    isValid: boolean;
+    includedCount: number;
+    minRequired: 2 | 3;
+    missingCount: number;
+    paidAddonCount: number;
+  }>({
+    isValid: true,
+    includedCount: 3,
+    minRequired: 3,
+    missingCount: 0,
+    paidAddonCount: 0,
+  });
+
+  const mapAssignedServicesToInputs = useCallback(
+    (list: RoomAssignedService[]): RoomServiceTierAssignmentInput[] => {
+      return list
+        .filter((s) => !s.isGlobalComplimentary && s.offerMode !== 'GLOBAL_INCLUDED')
+        .map((s) => {
+          const mode =
+            s.offerMode ||
+            (s.isComplimentary
+              ? s.includedQuantity && s.includedQuantity > 0
+                ? 'INCLUDED_QUOTA'
+                : 'INCLUDED_ALL'
+              : 'PAID_ADDON');
+          return {
+            serviceId: Number(s.serviceId ?? s.id),
+            offerMode: mode,
+            includedQuantity: mode === 'INCLUDED_QUOTA' ? Number(s.includedQuantity ?? 1) : null,
+            quotaCycle:
+              mode === 'INCLUDED_QUOTA'
+                ? s.quotaCycle === 'PER_STAY'
+                  ? 'PER_STAY'
+                  : 'PER_NIGHT'
+                : mode === 'INCLUDED_ALL'
+                  ? 'UNLIMITED'
+                  : null,
+            allowExtraPurchase:
+              mode === 'INCLUDED_QUOTA' ? Boolean(s.allowExtraPurchase) : mode === 'PAID_ADDON',
+            customPrice:
+              s.customPrice !== undefined && s.customPrice !== null ? Number(s.customPrice) : null,
+            maxQuantityOverride: null,
+          };
+        });
+    },
+    [],
+  );
 
   const [formData, setFormData] = useState<UpdateRoomInput>({
     hotelId: 1,
@@ -112,26 +167,26 @@ export function RoomEditModal({
       setPrimaryNewIndex(0);
       fetchImages();
 
-      if (room.services && room.services.length > 0) {
-        setSelectedServiceIds(room.services.map((s) => s.id));
-      } else {
-        apiClient
-          .get(`/rooms/${room.id}/services`)
-          .then((res) => {
-            if (!cancelled && Array.isArray(res.data)) {
-              setSelectedServiceIds(
-                res.data.map((s: { id: number | string }) => Number(s.id))
-              );
-            }
-          })
-          .catch((err) => console.error('Failed to load room services:', err));
-      }
+      // Luôn tải cấu hình mới nhất từ API /rooms/:id/services để đảm bảo đủ offerMode, định mức và giá riêng
+      apiClient
+        .get<RoomAssignedService[]>(`/rooms/${room.id}/services`)
+        .then((res) => {
+          if (!cancelled && Array.isArray(res.data)) {
+            setServiceAssignments(mapAssignedServicesToInputs(res.data));
+          }
+        })
+        .catch((err) => {
+          console.error('Failed to load room services:', err);
+          if (!cancelled && room.services && room.services.length > 0) {
+            setServiceAssignments(mapAssignedServicesToInputs(room.services));
+          }
+        });
     });
 
     return () => {
       cancelled = true;
     };
-  }, [room, isOpen, fetchImages]);
+  }, [room, isOpen, fetchImages, mapAssignedServicesToInputs]);
 
   const handleDeleteExisting = async (imageId: string) => {
     if (!room) return;
@@ -159,6 +214,14 @@ export function RoomEditModal({
     e.preventDefault();
     if (!room) return;
 
+    if (!policyValidation.isValid) {
+      error(
+        'Chưa đủ quyền lợi đã bao gồm tối thiểu',
+        `Hạng phòng hiện mới có ${policyValidation.includedCount}/${policyValidation.minRequired} dịch vụ đã bao gồm (còn thiếu ${policyValidation.missingCount} quyền lợi).`,
+      );
+      return;
+    }
+
     try {
       setIsSubmitting(true);
 
@@ -185,7 +248,7 @@ export function RoomEditModal({
         availableRooms: Number(formData.availableRooms),
         bedCount: Number(formData.bedCount),
         roomSize: formData.roomSize ? Number(formData.roomSize) : null,
-        serviceIds: selectedServiceIds,
+        serviceAssignments,
       });
 
       success('Thành công', `Đã cập nhật phòng "${formData.name}" thành công!`);
@@ -212,13 +275,10 @@ export function RoomEditModal({
         {/* Hàng 1: Khách sạn, Phân hạng dịch vụ & Trạng thái */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Select
-            label="Thuộc Khách sạn *"
+            label="Thuộc Khách sạn"
             value={formData.hotelId}
-            onChange={(e) =>
-              setFormData((prev) => ({ ...prev, hotelId: Number(e.target.value) }))
-            }
+            disabled={true}
             options={hotels.map((h) => ({ value: h.id, label: `${h.name} (#${h.id})` }))}
-            required
           />
           <Select
             label="Phân hạng dịch vụ"
@@ -383,13 +443,13 @@ export function RoomEditModal({
           helperText="Tải tối đa 5 ảnh. Bấm vào biểu tượng ngôi sao để chọn ảnh làm đại diện chính."
         />
 
-        {/* Hàng 9: Dịch vụ & Tiện ích kèm theo phòng (Miễn phí mặc định & Có phí) */}
+        {/* Hàng 9: Quyền lợi theo hạng phòng & Dịch vụ bán thêm */}
         <RoomServicesPicker
-          selectedServiceIds={selectedServiceIds}
-          onChange={setSelectedServiceIds}
-          defaultCheckComplimentary={false}
+          assignments={serviceAssignments}
+          onChangeAssignments={setServiceAssignments}
           hotelId={formData.hotelId}
-          helperNotice="Có thể gỡ dịch vụ không còn cung cấp khỏi phòng cho các đơn đặt mới; toàn bộ hóa đơn hoàn thành trước đây vẫn được bảo toàn nguyên vẹn."
+          onValidityChange={setPolicyValidation}
+          helperNotice="Thay đổi quyền lợi hoặc dịch vụ bán thêm chỉ áp dụng cho các đơn đặt mới về sau; toàn bộ hóa đơn đã thanh toán trước đó giữ nguyên dữ liệu lịch sử."
         />
 
         {/* Hàng 10: Mô tả */}

@@ -12,9 +12,16 @@ import { deskBoardApi } from '@/services/api/desk-board.api';
 interface HousekeepingTaskItem {
   id: string | number;
   unitId?: string | number;
+  roomNumber?: string;
   kind?: string;
   status?: string;
   dueAt?: string | null;
+  expectedReadyAt?: string | null;
+  remainingCleaningMinutes?: number;
+  elapsedCleaningMinutes?: number;
+  isOverdue50Minutes?: boolean;
+  isOverdue70Minutes?: boolean;
+  waitingGuestLabels?: string[];
 }
 
 function extractErrMsg(err: unknown, fallback: string): string {
@@ -89,11 +96,28 @@ export default function HousekeepingBoardPage() {
     }
   };
 
-  const getStatusBadge = (status?: string) => {
-    if (status === 'INSPECTED' || status === 'READY') return <Badge variant="success" size="sm">{status}</Badge>;
-    if (status === 'CLEANED') return <Badge variant="info" size="sm">Đã dọn xong (Chờ nghiệm thu)</Badge>;
-    if (status === 'IN_PROGRESS') return <Badge variant="warning" size="sm">Đang dọn</Badge>;
-    return <Badge variant="default" size="sm">{status || 'Mới mở'}</Badge>;
+  const getStatusBadge = (task: HousekeepingTaskItem) => {
+    const status = task.status;
+    if (status === 'INSPECTED_READY' || status === 'INSPECTED' || status === 'READY') {
+      return <Badge variant="success" size="sm">Sẵn sàng đón khách (READY)</Badge>;
+    }
+    if (status === 'CLEANED') {
+      return <Badge variant="info" size="sm">Đã dọn xong (Chờ nghiệm thu)</Badge>;
+    }
+    if (status === 'IN_PROGRESS') {
+      if (task.isOverdue70Minutes) {
+        return <Badge variant="danger" size="sm">Quá hạn &gt;70 phút (Đã báo Quản lý)</Badge>;
+      }
+      if (task.isOverdue50Minutes) {
+        return <Badge variant="warning" size="sm">Đã qua 50 phút dự kiến · Đang hoàn tất</Badge>;
+      }
+      return (
+        <Badge variant="warning" size="sm">
+          Đang dọn dẹp (Đệm 50p · còn ~{task.remainingCleaningMinutes ?? 50} phút)
+        </Badge>
+      );
+    }
+    return <Badge variant="default" size="sm">{status || 'Chờ nhân viên bắt đầu'}</Badge>;
   };
 
   return (
@@ -163,19 +187,26 @@ export default function HousekeepingBoardPage() {
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono tabular-nums text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Phiếu #{task.id} — Phòng vật lý #{task.unitId}
+                    Phiếu #{task.id} — Phòng #{task.roomNumber || task.unitId}
                   </span>
                   {task.kind && (
                     <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
                       {task.kind}
                     </span>
                   )}
-                  {getStatusBadge(task.status)}
+                  {getStatusBadge(task)}
+                  {Array.isArray(task.waitingGuestLabels) && task.waitingGuestLabels.length > 0 && (
+                    <Badge variant="danger" size="sm">
+                      Khách đoàn đang chờ nhận phòng: {task.waitingGuestLabels.join(', ')}
+                    </Badge>
+                  )}
                 </div>
                 <div className="tabular-nums text-xs text-slate-500 dark:text-slate-400">
-                  Hạn hoàn thành SLA:{' '}
+                  Dự kiến hoàn tất đệm 50 phút:{' '}
                   <strong className="text-slate-700 dark:text-slate-300">
-                    {task.dueAt ? new Date(task.dueAt).toLocaleString('vi-VN') : '—'}
+                    {(task.expectedReadyAt || task.dueAt)
+                      ? new Date((task.expectedReadyAt || task.dueAt)!).toLocaleString('vi-VN')
+                      : '—'}
                   </strong>
                 </div>
               </div>

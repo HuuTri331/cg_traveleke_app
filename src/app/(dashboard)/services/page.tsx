@@ -41,6 +41,7 @@ import {
   ServiceCategory,
   RoomService,
   ServiceStats,
+  ServicePolicyImpactPreview,
 } from '@/services/api/services.api';
 
 interface ManagedHotelOption {
@@ -339,6 +340,13 @@ function RoomServiceModal({
   onSaved: () => void;
 }) {
   const { success, error } = useToast();
+  const initialPricingMode: 'GLOBAL_COMPLIMENTARY' | 'TIER_EXCLUSIVE_COMPLIMENTARY' | 'PRICED_CATALOG' =
+    service?.isGlobalComplimentary
+      ? 'GLOBAL_COMPLIMENTARY'
+      : service?.isComplimentary
+        ? 'TIER_EXCLUSIVE_COMPLIMENTARY'
+        : 'PRICED_CATALOG';
+
   const [form, setForm] = useState({
     hotelId:
       service?.hotelId !== undefined
@@ -349,13 +357,58 @@ function RoomServiceModal({
     categoryId: service?.categoryId ?? (categories[0]?.id ?? 0),
     name: service?.name ?? '',
     description: service?.description ?? '',
-    unit: service?.unit ?? 'lần',
-    basePrice: service?.basePrice ?? 0,
-    isComplimentary: service?.isComplimentary ?? false,
+    unit: service?.unit ?? 'suất',
+    basePrice: service?.basePrice ?? 150000,
+    pricingMode: initialPricingMode,
     maxQuantity: service?.maxQuantity ?? '',
     status: service?.status ?? 'ACTIVE',
   });
   const [submitting, setSubmitting] = useState(false);
+  const [impactPreview, setImpactPreview] = useState<ServicePolicyImpactPreview | null>(null);
+
+  const isComplimentary =
+    form.pricingMode === 'GLOBAL_COMPLIMENTARY' ||
+    form.pricingMode === 'TIER_EXCLUSIVE_COMPLIMENTARY';
+  const isGlobalComplimentary = form.pricingMode === 'GLOBAL_COMPLIMENTARY';
+
+  const mightReduceIncluded = Boolean(
+    service?.id &&
+      ((Boolean(service.isGlobalComplimentary) && !isGlobalComplimentary) ||
+        (Boolean(service.isComplimentary) && !isComplimentary) ||
+        (service.status === 'ACTIVE' && form.status === 'INACTIVE')),
+  );
+
+  useEffect(() => {
+    if (!service?.id || !mightReduceIncluded) return;
+    let cancelled = false;
+
+    servicesApi
+      .previewServicePolicyImpact(service.id, {
+        isGlobalComplimentary,
+        isComplimentary,
+        basePrice: isComplimentary ? 0 : Number(form.basePrice || 0),
+        status: form.status as 'ACTIVE' | 'INACTIVE',
+      })
+      .then((res) => {
+        if (!cancelled) setImpactPreview(res);
+      })
+      .catch(() => {
+        if (!cancelled) setImpactPreview(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    service?.id,
+    mightReduceIncluded,
+    isGlobalComplimentary,
+    isComplimentary,
+    form.basePrice,
+    form.status,
+  ]);
+
+  const activeImpactPreview = mightReduceIncluded ? impactPreview : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -368,10 +421,10 @@ function RoomServiceModal({
       error('Thiếu khách sạn', 'Vui lòng chọn khách sạn áp dụng cho dịch vụ phòng này.');
       return;
     }
-    if (!form.isComplimentary && Number(form.basePrice || 0) <= 0) {
+    if (!isComplimentary && Number(form.basePrice || 0) <= 0) {
       error(
         'Đơn giá không hợp lệ',
-        'Gói dịch vụ trả thêm tiền phải có đơn giá lớn hơn 0đ (hoặc tích chọn Dịch vụ đi kèm miễn phí).',
+        'Dịch vụ có đơn giá (dùng để bán thêm hoặc tặng định mức theo hạng) phải có giá mặc định lớn hơn 0đ.',
       );
       return;
     }
@@ -383,9 +436,10 @@ function RoomServiceModal({
         name: formattedName,
         description: form.description?.trim() || undefined,
         unit: form.unit.trim() || 'lần',
-        basePrice: form.isComplimentary ? 0 : Number(form.basePrice),
-        isComplimentary: form.isComplimentary,
-        serviceType: (form.isComplimentary ? 'INCLUDED' : 'ADD_ON') as 'INCLUDED' | 'ADD_ON',
+        basePrice: isComplimentary ? 0 : Number(form.basePrice),
+        isComplimentary,
+        isGlobalComplimentary,
+        serviceType: (isComplimentary ? 'INCLUDED' : 'ADD_ON') as 'INCLUDED' | 'ADD_ON',
         maxQuantity: form.maxQuantity ? Number(form.maxQuantity) : undefined,
       };
       if (service?.id) {
@@ -487,6 +541,69 @@ function RoomServiceModal({
           />
         </div>
 
+        {/* Phân nhóm vai trò dịch vụ dùng chung tại khách sạn */}
+        <div className="space-y-2">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Cơ chế áp dụng dịch vụ cho các loại phòng *
+          </label>
+          <div className="grid grid-cols-1 gap-2">
+            {[
+              {
+                value: 'GLOBAL_COMPLIMENTARY' as const,
+                title: '1. Miễn phí chung cho mọi hạng phòng (Đã khóa ở mọi phòng)',
+                desc: 'VD: Wi-Fi, Dọn phòng, Nước uống tiêu chuẩn. Tự động bao gồm miễn phí từ Standard đến Suite.',
+              },
+              {
+                value: 'PRICED_CATALOG' as const,
+                title: '2. Dịch vụ có đơn giá (Phân tầng theo hạng phòng hoặc Bán thêm)',
+                desc: 'VD: Buffet sáng (150.000₫/suất), Massage 60 phút (350.000₫/lượt). Dùng một mã duy nhất: Standard bán lẻ, Deluxe/Suite tặng miễn phí theo định mức.',
+              },
+              {
+                value: 'TIER_EXCLUSIVE_COMPLIMENTARY' as const,
+                title: '3. Đặc quyền miễn phí riêng theo hạng phòng (0 ₫)',
+                desc: 'VD: Phòng chờ cao cấp riêng (Suite Lounge). Không áp chung mọi phòng, chỉ hạng nào Quản lý chọn mới có.',
+              },
+            ].map((opt) => (
+              <label
+                key={opt.value}
+                className={cn(
+                  'flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors',
+                  form.pricingMode === opt.value
+                    ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/25'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="pricingMode"
+                  checked={form.pricingMode === opt.value}
+                  onChange={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      pricingMode: opt.value,
+                      basePrice:
+                        opt.value === 'PRICED_CATALOG'
+                          ? prev.basePrice > 0
+                            ? prev.basePrice
+                            : 150000
+                          : 0,
+                    }))
+                  }
+                  className="mt-0.5"
+                />
+                <div>
+                  <span className="block text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {opt.title}
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {opt.desc}
+                  </span>
+                </div>
+              </label>
+            ))}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -496,12 +613,12 @@ function RoomServiceModal({
               type="text"
               value={form.unit}
               onChange={(e) => setForm({ ...form, unit: e.target.value })}
-              placeholder="lần, ngày, giờ..."
+              placeholder="suất, lượt, lần, ngày..."
               spellCheck={false}
               className={fieldCls}
             />
             <div className="flex flex-wrap gap-1 mt-1.5">
-              {['lần', 'giờ', 'ngày', 'phần', 'kg'].map((u) => (
+              {['suất', 'lượt', 'lần', 'phòng', 'ngày', 'giờ', 'kg'].map((u) => (
                 <button
                   key={u}
                   type="button"
@@ -521,18 +638,22 @@ function RoomServiceModal({
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Giá cơ bản (₫)
+              Giá mặc định (₫)
             </label>
             <input
               type="number"
               min={0}
-              value={form.basePrice}
+              value={isComplimentary ? 0 : form.basePrice}
               onChange={(e) => setForm({ ...form, basePrice: Number(e.target.value) })}
-              disabled={form.isComplimentary}
+              disabled={isComplimentary}
               className={`tabular-nums ${fieldCls}`}
             />
             <div className="tabular-nums text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 mt-1 truncate">
-              {form.isComplimentary ? 'Miễn phí' : formatPrice(form.basePrice || 0)}
+              {isGlobalComplimentary
+                ? 'Miễn phí chung mọi phòng'
+                : isComplimentary
+                  ? 'Đặc quyền miễn phí (0 ₫)'
+                  : formatPrice(form.basePrice || 0)}
             </div>
           </div>
 
@@ -551,21 +672,32 @@ function RoomServiceModal({
           </div>
         </div>
 
-        <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700 dark:text-slate-300">
-          <input
-            type="checkbox"
-            checked={form.isComplimentary}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                isComplimentary: e.target.checked,
-                basePrice: e.target.checked ? 0 : form.basePrice,
-              })
-            }
-            className="rounded border-slate-300 dark:border-slate-700"
-          />
-          <span>Dịch vụ miễn phí đi kèm hạng phòng</span>
-        </label>
+        {activeImpactPreview && activeImpactPreview.affectedRooms.length > 0 && (
+          <div
+            className={cn(
+              'rounded-xl border px-3.5 py-2.5 text-xs space-y-1',
+              activeImpactPreview.violatingRooms.length > 0
+                ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
+                : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200',
+            )}
+          >
+            <p className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              {activeImpactPreview.violatingRooms.length > 0
+                ? `Cảnh báo: ${activeImpactPreview.violatingRooms.length} hạng phòng sẽ xuống dưới mức tối thiểu (${activeImpactPreview.minIncludedServices} dịch vụ đã gồm)!`
+                : `Xem trước tác động trên ${activeImpactPreview.affectedRooms.length} hạng phòng:`}
+            </p>
+            <ul className="list-disc pl-5 space-y-0.5 text-[11px]">
+              {activeImpactPreview.affectedRooms.map((r) => (
+                <li key={r.roomId}>
+                  <strong>{r.roomName}</strong>: từ {r.includedBefore} → còn{' '}
+                  <strong>{r.includedAfter}/{r.minRequired}</strong> dịch vụ đã bao gồm
+                  {r.willDropBelowMinimum ? ` (Thiếu ${r.missingCount} dịch vụ — cần bổ sung thay thế trước!)` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {service?.id && (
           <div>
@@ -619,6 +751,8 @@ export default function ServicesManagementPage() {
   const [editService, setEditService] = useState<RoomService | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<RoomService | null>(null);
   const [archiving, setArchiving] = useState(false);
+  const [minIncludedPolicy, setMinIncludedPolicy] = useState<2 | 3>(3);
+  const [savingPolicy, setSavingPolicy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -690,17 +824,23 @@ export default function ServicesManagementPage() {
     try {
       const effectiveHotelId =
         selectedHotelId !== 'ALL' ? Number(selectedHotelId) : undefined;
-      const [cats, svcs, st] = await Promise.all([
+      const [cats, svcs, st, policyRes] = await Promise.all([
         servicesApi.getCategories(true),
         servicesApi.getRoomServices({
           hotelId: effectiveHotelId,
           includeInactive: true,
         }),
         servicesApi.getStats().catch(() => null),
+        effectiveHotelId
+          ? servicesApi.getHotelServicePolicy(effectiveHotelId).catch(() => null)
+          : Promise.resolve(null),
       ]);
       setCategories(cats);
       setRoomServices(svcs);
       setStats(st);
+      if (policyRes) {
+        setMinIncludedPolicy(policyRes.minIncludedServices);
+      }
     } catch (err: unknown) {
       error('Lỗi tải dữ liệu', extractApiErrMsg(err, 'Không thể tải dữ liệu'));
     } finally {
@@ -871,6 +1011,69 @@ export default function ServicesManagementPage() {
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{item.label}</p>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Hotel Minimum Included Services Policy Panel */}
+      {selectedHotelId !== 'ALL' && (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-emerald-600" />
+              <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                Chính sách dịch vụ của cơ sở (#{selectedHotelId})
+              </h3>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                {
+                  roomServices.filter(
+                    (s) => s.status === 'ACTIVE' && Boolean(s.isGlobalComplimentary),
+                  ).length
+                }{' '}
+                dịch vụ miễn phí chung đang bật
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Quy định số lượng dịch vụ đã bao gồm tối thiểu cho mỗi hạng phòng (tính cả dịch vụ miễn phí chung và quyền lợi riêng theo hạng; không tính dịch vụ mua thêm).
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              value={minIncludedPolicy}
+              onChange={(e) => setMinIncludedPolicy(Number(e.target.value) === 2 ? 2 : 3)}
+              className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100"
+            >
+              <option value={3}>Tối thiểu 3 dịch vụ đã bao gồm (Mặc định)</option>
+              <option value={2}>Tối thiểu 2 dịch vụ đã bao gồm</option>
+            </select>
+            <Button
+              size="sm"
+              isLoading={savingPolicy}
+              onClick={async () => {
+                try {
+                  setSavingPolicy(true);
+                  const saved = await servicesApi.updateHotelServicePolicy(
+                    Number(selectedHotelId),
+                    minIncludedPolicy,
+                  );
+                  setMinIncludedPolicy(saved.minIncludedServices);
+                  success(
+                    'Đã lưu chính sách dịch vụ',
+                    `Mỗi hạng phòng tại cơ sở này cần tối thiểu ${saved.minIncludedServices} dịch vụ đã bao gồm.`,
+                  );
+                } catch (err: unknown) {
+                  error(
+                    'Không thể lưu chính sách',
+                    extractApiErrMsg(err, 'Lỗi cập nhật mức tối thiểu dịch vụ'),
+                  );
+                } finally {
+                  setSavingPolicy(false);
+                }
+              }}
+            >
+              Lưu mức tối thiểu
+            </Button>
+          </div>
         </div>
       )}
 
@@ -1122,12 +1325,22 @@ export default function ServicesManagementPage() {
                           {svc.unit}
                         </td>
                         <td className="px-5 py-3.5">
-                          {svc.isComplimentary ? (
-                            <Badge variant="success" size="sm">Miễn phí</Badge>
-                          ) : (
-                            <span className="font-bold text-slate-900 dark:text-slate-100">
-                              {formatPrice(Number(svc.basePrice))}
+                          {svc.isGlobalComplimentary ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                              <Lock className="h-3 w-3" />
+                              Miễn phí chung mọi phòng
                             </span>
+                          ) : svc.isComplimentary ? (
+                            <Badge variant="success" size="sm">Đặc quyền theo hạng (0 ₫)</Badge>
+                          ) : (
+                            <div>
+                              <span className="font-bold text-slate-900 dark:text-slate-100">
+                                {formatPrice(Number(svc.basePrice))}
+                              </span>
+                              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                                Tặng định mức / Bán thêm theo hạng
+                              </span>
+                            </div>
                           )}
                           {svc.maxQuantity && (
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">

@@ -56,17 +56,15 @@ export function RoomDetailModal({
         console.error('Failed to load room gallery images:', err);
       }
 
-      if (room.services && room.services.length > 0) {
-        await Promise.resolve();
-        if (!cancelled) setServices(room.services);
-      } else {
-        try {
-          const res = await apiClient.get(`/rooms/${room.id}/services`);
-          if (!cancelled && Array.isArray(res.data)) {
-            setServices(res.data);
-          }
-        } catch (err) {
-          console.error('Failed to load room services in modal:', err);
+      try {
+        const res = await apiClient.get(`/rooms/${room.id}/services`);
+        if (!cancelled && Array.isArray(res.data)) {
+          setServices(res.data);
+        }
+      } catch (err) {
+        console.error('Failed to load room services in modal:', err);
+        if (!cancelled && room.services) {
+          setServices(room.services);
         }
       }
     };
@@ -248,28 +246,44 @@ export function RoomDetailModal({
               </div>
 
               <div className="flex flex-wrap gap-1.5">
-                {services.map((svc) => (
-                  <span
-                    key={svc.id}
-                    className={`inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border font-medium ${
-                      svc.isComplimentary
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                        : 'bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300 border-violet-200 dark:border-violet-800'
-                    }`}
-                  >
-                    {svc.isComplimentary ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    ) : (
-                      <PlusCircle className="h-3.5 w-3.5 text-violet-600" />
-                    )}
-                    <span>{svc.name}</span>
-                    <span className="text-2xs opacity-75">
-                      {svc.isComplimentary
-                        ? '(Miễn phí)'
-                        : `(${new Intl.NumberFormat('vi-VN').format(svc.basePrice)}₫)`}
+                {services.map((svc) => {
+                  const mode = svc.offerMode || (svc.isComplimentary ? 'INCLUDED_ALL' : 'PAID_ADDON');
+                  const unitPrice = Number(svc.effectiveUnitPrice ?? svc.basePrice ?? 0);
+                  let badgeSub = '';
+                  if (mode === 'GLOBAL_INCLUDED') {
+                    badgeSub = 'Miễn phí chung';
+                  } else if (mode === 'INCLUDED_ALL') {
+                    badgeSub = 'Đã gồm theo hạng';
+                  } else if (mode === 'INCLUDED_QUOTA') {
+                    const cycleLabel = svc.quotaCycle === 'PER_STAY' ? 'kỳ ở' : 'đêm';
+                    badgeSub = `Đã gồm ${svc.includedQuantity ?? 1} ${svc.unit}/${cycleLabel}${
+                      svc.allowExtraPurchase && unitPrice > 0
+                        ? ` · vượt ${new Intl.NumberFormat('vi-VN').format(unitPrice)}₫`
+                        : ''
+                    }`;
+                  } else {
+                    badgeSub = `Mua thêm ${new Intl.NumberFormat('vi-VN').format(unitPrice)}₫/${svc.unit}`;
+                  }
+                  const isIncluded = mode !== 'PAID_ADDON';
+                  return (
+                    <span
+                      key={svc.id}
+                      className={`inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border font-medium ${
+                        isIncluded
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                          : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                      }`}
+                    >
+                      {isIncluded ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <PlusCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                      )}
+                      <span>{svc.name}</span>
+                      <span className="text-[11px] opacity-80">({badgeSub})</span>
                     </span>
-                  </span>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

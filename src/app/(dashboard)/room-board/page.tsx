@@ -1,13 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, Building2, CheckCircle2 } from 'lucide-react';
+import { RefreshCw, Building2, CheckCircle2, ShieldAlert, Wrench } from 'lucide-react';
 import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { hotelsApi } from '@/services/api/hotels.api';
 import { Hotel } from '@/types/hotel';
 import { roomUnitsApi, RoomUnitDto } from '@/services/api/room-units.api';
+import {
+  bookingPresenceApi,
+  type CheckInRoomIncidentDto,
+} from '@/services/api/booking-presence.api';
 
 function extractErrMsg(err: unknown, fallback: string): string {
   if (typeof err === 'object' && err !== null) {
@@ -22,6 +26,9 @@ export default function RoomBoardPage() {
   const [hotels, setHotels] = useState<Hotel[]>([]);
   const [hotelId, setHotelId] = useState<string>('1');
   const [units, setUnits] = useState<RoomUnitDto[]>([]);
+  const [incidents, setIncidents] = useState<CheckInRoomIncidentDto[]>([]);
+  const [isManagerOrAdmin, setIsManagerOrAdmin] = useState<boolean>(false);
+  const [actingIncidentId, setActingIncidentId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,8 +48,17 @@ export default function RoomBoardPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await roomUnitsApi.listHotelRoomUnits(targetHotelId);
+      const [data, incRes] = await Promise.all([
+        roomUnitsApi.listHotelRoomUnits(targetHotelId),
+        bookingPresenceApi.listHotelRoomIncidents(targetHotelId).catch(() => null),
+      ]);
       setUnits(Array.isArray(data) ? data : []);
+      if (incRes) {
+        setIncidents(Array.isArray(incRes.incidents) ? incRes.incidents : []);
+        setIsManagerOrAdmin(Boolean(incRes.isActorManagerOrAdmin));
+      } else {
+        setIncidents([]);
+      }
     } catch (err: unknown) {
       setError(extractErrMsg(err, 'Không thể tải sơ đồ phòng vật lý.'));
     } finally {
@@ -56,9 +72,13 @@ export default function RoomBoardPage() {
     }
   }, [hotelId, loadUnits]);
 
-  const getHousekeepingBadge = (state?: string) => {
+  const getHousekeepingBadge = (state?: string, opStatus?: string) => {
+    if (opStatus === 'OUT_OF_ORDER') {
+      return <Badge variant="danger" size="sm">Tạm hoãn · Xử lý sự cố</Badge>;
+    }
     if (state === 'READY') return <Badge variant="success" size="sm">Sẵn sàng (READY)</Badge>;
-    if (state === 'CLEAN') return <Badge variant="info" size="sm">Đã dọn (CLEAN)</Badge>;
+    if (state === 'CLEAN') return <Badge variant="info" size="sm">Đã dọn · Chờ nghiệm thu</Badge>;
+    if (state === 'CLEANING') return <Badge variant="warning" size="sm">Đang dọn dẹp (Đệm 50p)</Badge>;
     return <Badge variant="warning" size="sm">{state || 'Cần dọn'}</Badge>;
   };
 
@@ -112,6 +132,101 @@ export default function RoomBoardPage() {
         </div>
       )}
 
+      {incidents.some((inc) => inc.status !== 'DEFECTIVE_ROOM_RESOLVED') && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/25 p-4 space-y-3 text-xs">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h3 className="font-bold text-amber-950 dark:text-amber-200 flex items-center gap-1.5 text-sm">
+              <ShieldAlert className="h-4 w-4 text-amber-600" />
+              <span>Hàng đợi sự cố phòng khi Check-in cần Quản lý xử lý triệt để</span>
+            </h3>
+            <Badge variant="warning" size="sm">
+              {incidents.filter((i) => i.status !== 'DEFECTIVE_ROOM_RESOLVED').length} phòng đang đình chỉ
+            </Badge>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {incidents
+              .filter((i) => i.status !== 'DEFECTIVE_ROOM_RESOLVED')
+              .map((inc) => (
+                <div
+                  key={inc.id}
+                  className="rounded-lg border border-amber-200 dark:border-amber-800/80 bg-white dark:bg-slate-900 p-3 space-y-2 tabular-nums"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      Phòng #{inc.defectiveRoomNumber} ({inc.roomTypeName}) · Đơn #{inc.bookingId}
+                    </span>
+                    <Badge
+                      variant={
+                        inc.status === 'REPORTED_AWAITING_MANAGER'
+                          ? 'warning'
+                          : inc.status === 'MANAGER_PAUSED_REMEDIATING'
+                            ? 'info'
+                            : 'success'
+                      }
+                      size="sm"
+                    >
+                      {inc.status === 'REPORTED_AWAITING_MANAGER'
+                        ? 'Chờ Quản lý đình chỉ'
+                        : inc.status === 'MANAGER_PAUSED_REMEDIATING'
+                          ? 'Đang xử lý · Chờ đổi khách'
+                          : `Đã đổi khách sang P.#${inc.substituteRoomNumber}`}
+                    </Badge>
+                  </div>
+                  <p className="text-slate-700 dark:text-slate-300">{inc.incidentDescription}</p>
+                  {isManagerOrAdmin && (
+                    <div className="flex justify-end gap-2 pt-1">
+                      {inc.status === 'REPORTED_AWAITING_MANAGER' && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          isLoading={actingIncidentId === inc.id}
+                          onClick={async () => {
+                            setActingIncidentId(inc.id);
+                            try {
+                              await bookingPresenceApi.managerHoldRoomIncident(inc.id, {
+                                managerRemediationNote: `Quản lý xác nhận đình chỉ phòng #${inc.defectiveRoomNumber} để xử lý triệt để và cho phép đổi phòng cùng hạng cho khách.`,
+                              });
+                              await loadUnits(hotelId);
+                            } catch (err: unknown) {
+                              setError(extractErrMsg(err, 'Không thể xác nhận tạm hoãn phòng lỗi.'));
+                            } finally {
+                              setActingIncidentId(null);
+                            }
+                          }}
+                        >
+                          Tạm hoãn & Chỉ đạo xử lý triệt để
+                        </Button>
+                      )}
+                      {inc.status === 'COMPENSATED_SWAPPED_CHECKED_IN' && (
+                        <Button
+                          size="sm"
+                          variant="success"
+                          isLoading={actingIncidentId === inc.id}
+                          leftIcon={<Wrench className="h-3.5 w-3.5" />}
+                          onClick={async () => {
+                            setActingIncidentId(inc.id);
+                            try {
+                              await bookingPresenceApi.resolveDefectiveRoom(inc.id);
+                              await loadUnits(hotelId);
+                            } catch (err: unknown) {
+                              setError(extractErrMsg(err, 'Không thể nghiệm thu mở lại phòng.'));
+                            } finally {
+                              setActingIncidentId(null);
+                            }
+                          }}
+                        >
+                          Đã xử lý triệt để · Mở lại READY
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
           {[0, 1, 2, 3, 4, 5].map((i) => (
@@ -137,7 +252,7 @@ export default function RoomBoardPage() {
                   <span className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                     Phòng #{u.roomNumber}
                   </span>
-                  {getHousekeepingBadge(u.housekeepingState)}
+                  {getHousekeepingBadge(u.housekeepingState, u.operationalStatus)}
                 </div>
 
                 <div className="tabular-nums mt-3 space-y-1.5 text-xs text-slate-600 dark:text-slate-400">

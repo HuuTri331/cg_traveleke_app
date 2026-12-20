@@ -24,6 +24,7 @@ export interface RoomService {
   unit: string;
   basePrice: number;
   isComplimentary: boolean;
+  isGlobalComplimentary?: boolean;
   serviceType: ServiceType;
   quotaPerBooking: number | null;
   quotaPerNight: number | null;
@@ -108,6 +109,30 @@ export interface ServiceRecoveryLog {
   createdAt: string;
 }
 
+export interface ServicePolicyRoomImpactItem {
+  roomId: string;
+  roomName: string;
+  includedBefore: number;
+  includedAfter: number;
+  minRequired: 2 | 3;
+  willDropBelowMinimum: boolean;
+  missingCount: number;
+}
+
+export interface ServicePolicyImpactPreview {
+  serviceId: number;
+  serviceName?: string;
+  minIncludedServices: 2 | 3;
+  affectedRooms: ServicePolicyRoomImpactItem[];
+  violatingRooms: ServicePolicyRoomImpactItem[];
+}
+
+export interface HotelServicePolicySettings {
+  hotelId: string;
+  minIncludedServices: 2 | 3;
+  version?: number;
+}
+
 export interface ServiceStats {
   totalCategories: number;
   totalServices: number;
@@ -186,6 +211,37 @@ export const servicesApi = {
   updateRoomService: async (id: number, data: Partial<RoomService>): Promise<RoomService> => {
     const res = await apiClient.put(`/services/room-services/${id}`, data);
     return res.data;
+  },
+
+  previewServicePolicyImpact: async (
+    id: number,
+    data: Partial<RoomService>,
+  ): Promise<ServicePolicyImpactPreview> => {
+    const res = await apiClient.post(`/services/room-services/${id}/policy-impact`, data);
+    return res.data;
+  },
+
+  getHotelServicePolicy: async (hotelId: number | string): Promise<HotelServicePolicySettings> => {
+    const res = await apiClient.get(`/hotels/${hotelId}/property-settings`);
+    return {
+      hotelId: String(res.data?.hotelId ?? hotelId),
+      minIncludedServices: Number(res.data?.minIncludedServices) === 2 ? 2 : 3,
+      version: res.data?.version ? Number(res.data.version) : undefined,
+    };
+  },
+
+  updateHotelServicePolicy: async (
+    hotelId: number | string,
+    minIncludedServices: 2 | 3,
+  ): Promise<HotelServicePolicySettings> => {
+    const res = await apiClient.patch(`/hotels/${hotelId}/property-settings`, {
+      minIncludedServices,
+    });
+    return {
+      hotelId: String(res.data?.hotelId ?? hotelId),
+      minIncludedServices: Number(res.data?.minIncludedServices) === 2 ? 2 : 3,
+      version: res.data?.version ? Number(res.data.version) : undefined,
+    };
   },
 
   deleteRoomService: async (

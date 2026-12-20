@@ -1,6 +1,23 @@
 import { apiClient } from './client';
-import { CreateRoomInput, QueryRoomParams, Room, RoomImage, UpdateRoomInput } from '@/types/room';
+import {
+  CreateRoomInput,
+  QueryRoomParams,
+  Room,
+  RoomAssignedService,
+  RoomImage,
+  UpdateRoomInput,
+} from '@/types/room';
 import { PaginatedResponse } from '@/types/common';
+import type { RoomService } from './services.api';
+
+export interface HotelServicePolicyContextResponse {
+  hotelId: string;
+  minIncludedServices: 2 | 3;
+  globalComplimentaryCount: number;
+  additionalIncludedRequired: number;
+  globalComplimentaryServices: RoomService[];
+  configurableServices: RoomService[];
+}
 
 export const roomsApi = {
   // Lấy danh sách phòng có phân trang và bộ lọc
@@ -12,6 +29,22 @@ export const roomsApi = {
   // Lấy chi tiết phòng theo ID kèm album ảnh
   getById: async (id: string | number): Promise<Room> => {
     const res = await apiClient.get<Room>(`/rooms/${id}`);
+    return res.data;
+  },
+
+  // Lấy danh sách quyền lợi & dịch vụ hợp nhất của một hạng phòng
+  getRoomServices: async (roomId: string | number): Promise<RoomAssignedService[]> => {
+    const res = await apiClient.get<RoomAssignedService[]>(`/rooms/${roomId}/services`);
+    return Array.isArray(res.data) ? res.data : [];
+  },
+
+  // Lấy bối cảnh chính sách dịch vụ của khách sạn (mức tối thiểu 2 hoặc 3, dịch vụ chung đã khóa & dịch vụ cấu hình riêng)
+  getHotelServicePolicyContext: async (
+    hotelId: string | number,
+  ): Promise<HotelServicePolicyContextResponse> => {
+    const res = await apiClient.get<HotelServicePolicyContextResponse>(
+      `/rooms/hotel/${hotelId}/service-policy-context`,
+    );
     return res.data;
   },
 

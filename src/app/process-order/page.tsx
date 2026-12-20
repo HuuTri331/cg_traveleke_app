@@ -47,9 +47,12 @@ import {
   promotionsApi,
   type PriceQuoteResponse,
   type PromotionCampaignItem,
+  type SelectedServiceSelectionPayload,
 } from '@/services/api/promotions.api';
-import { servicesApi, type RoomService } from '@/services/api/services.api';
+import { roomsApi } from '@/services/api/rooms.api';
 import type { RoomAssignedService } from '@/types/room';
+import { MultiRoomInvoiceCheckoutView } from '@/features/checkout/components/MultiRoomInvoiceCheckoutView';
+import { writeInvoiceCart } from '@/utils/invoice-cart-storage';
 
 interface PendingBookingData {
   hotelId?: string | number | null;
@@ -154,10 +157,12 @@ function ProcessOrderContent() {
   const [hasChildrenToggle, setHasChildrenToggle] = useState<boolean>(() => Number(childrenParam || 0) > 0);
   const [childrenCount, setChildrenCount] = useState<number>(() => Math.max(0, Number(childrenParam || 0)));
 
-  // Hotel add-on services & active promotions state
-  const [hotelServices, setHotelServices] = useState<RoomService[]>([]);
+  // Authoritative room tier services & active promotions state (chỉ lấy đúng dịch vụ được gắn cho hạng phòng này)
+  const [roomTierServices, setRoomTierServices] = useState<RoomAssignedService[]>([]);
+  const [roomServicesLoadError, setRoomServicesLoadError] = useState<string | null>(null);
+  const [roomServicesReloadTick, setRoomServicesReloadTick] = useState(0);
   const [activeCampaigns, setActiveCampaigns] = useState<Partial<PromotionCampaignItem>[]>([]);
-  const [selectedServiceQuantities, setSelectedServiceQuantities] = useState<Record<string, number>>({});
+  const [perRoomDesiredQuantities, setPerRoomDesiredQuantities] = useState<Record<string, number[]>>({});
   const [expiredPromoNotice, setExpiredPromoNotice] = useState<string | null>(null);
 
   // Guest details form state (user overrides on top of authenticated profile defaults)
@@ -412,59 +417,39 @@ function ProcessOrderContent() {
     };
   }, [bookingIdParam, isCustomerLoading, isCustomerAuthenticated, hotelIdParam, roomIdParam, checkInParam, checkOutParam, roomCountParam, totalGuestsParam]);
 
-  // 4. TẢI DỊCH VỤ ĐI KÈM CỦA KHÁCH SẠN & CHƯƠNG TRÌNH KHUYẾN MÃI ĐANG ACTIVE
+  // 4. TẢI ĐÚNG DANH MỤC QUYỀN LỢI & DỊCH VỤ BÁN THÊM CỦA HẠNG PHÒNG ĐÃ CHỌN (TUYỆT ĐỐI KHÔNG LẤY TOÀN BỘ DỊCH VỤ KHÁCH SẠN)
   useEffect(() => {
     const hid = bookingData?.hotelId;
-    if (!hid || bookingIdParam) return;
+    const rid = bookingData?.roomId;
+    if (!hid || !rid || bookingIdParam) return;
     let cancelled = false;
 
     Promise.all([
-      servicesApi.getRoomServices({ hotelId: Number(hid) }).catch(() => [] as RoomService[]),
+      roomsApi.getRoomServices(String(rid)),
       promotionsApi.getPublicActiveCampaigns(String(hid)).catch(() => [] as Partial<PromotionCampaignItem>[]),
-    ]).then(([svcs, camps]) => {
-      if (cancelled) return;
-      const rid = String(bookingData?.roomId || '');
-      const svcMap = new Map<string, RoomService>();
-      for (const s of Array.isArray(svcs) ? svcs : []) {
-        if (s.status === 'ACTIVE' && (!s.roomTypeId || String(s.roomTypeId) === rid)) {
-          svcMap.set(String(s.id), s);
-        }
-      }
-      for (const assigned of bookingData?.includedServices || []) {
-        const sid = String(assigned.id || '');
-        if (sid && !svcMap.has(sid)) {
-          svcMap.set(sid, {
-            id: Number(assigned.id),
-            categoryId: 0,
-            hotelId: Number(hid),
-            roomTypeId: Number(rid) || null,
-            name: assigned.name,
-            description: assigned.description || null,
-            unit: assigned.unit || 'lần',
-            basePrice: Number(assigned.basePrice || 0),
-            isComplimentary: Boolean(assigned.isComplimentary),
-            serviceType: (assigned.serviceType as RoomService['serviceType']) || 'ADD_ON',
-            quotaPerBooking: null,
-            quotaPerNight: null,
-            maxQuantity: null,
-            slaMinutes: 30,
-            capacityPerHour: null,
-            leadTimeHours: 0,
-            requiresApproval: false,
-            departmentOwner: null,
-            status: 'ACTIVE',
-            createdAt: '',
-          });
-        }
-      }
-      setHotelServices([...svcMap.values()]);
-      setActiveCampaigns(Array.isArray(camps) ? camps : []);
-    });
+    ])
+      .then(([assignedSvcs, camps]) => {
+        if (cancelled) return;
+        setRoomTierServices(Array.isArray(assignedSvcs) ? assignedSvcs : []);
+        setRoomServicesLoadError(null);
+        setActiveCampaigns(Array.isArray(camps) ? camps : []);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        // Mục 01.5.6 & 01.7: Lỗi tải quyền lợi phải báo lại và cho thử lại, không tự hiển thị toàn bộ dịch vụ thay thế
+        setRoomTierServices([]);
+        setRoomServicesLoadError(
+          extractErrorMessage(
+            err,
+            'Không thể tải quyền lợi và danh mục dịch vụ của hạng phòng. Vui lòng bấm Thử lại.',
+          ),
+        );
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [bookingData?.hotelId, bookingData?.roomId, bookingData?.includedServices, bookingIdParam]);
+  }, [bookingData?.hotelId, bookingData?.roomId, bookingIdParam, roomServicesReloadTick]);
 
   // Derived room quantity, adults, children & capacity checks
   const effectiveQty = Math.max(1, roomCountInput ?? (bookingData?.roomCount || Number(roomCountParam) || 1));
@@ -496,55 +481,6 @@ function ProcessOrderContent() {
     return null;
   }, [bookingData, effectiveAdults, effectiveChildren, effectiveTotalGuests, effectiveQty, maxAdultsTotal, maxChildrenExtra, maxCombinedCapacity]);
 
-  // Categorize services: complimentary/included vs selectable paid add-on services
-  const complimentaryServices = useMemo(() => {
-    const fromHotel = hotelServices.filter(
-      (s) => s.isComplimentary || s.serviceType === 'INCLUDED' || Number(s.basePrice || 0) <= 0,
-    );
-    if (fromHotel.length > 0) return fromHotel;
-    return (bookingData?.includedServices || [])
-      .filter((s) => s.isComplimentary || s.serviceType === 'INCLUDED' || Number(s.basePrice || 0) <= 0)
-      .map((s) => ({
-        id: s.id,
-        name: s.name,
-        description: s.description,
-        unit: s.unit,
-        basePrice: s.basePrice,
-        isComplimentary: true,
-        serviceType: 'INCLUDED' as const,
-      }));
-  }, [hotelServices, bookingData?.includedServices]);
-
-  const selectablePaidServices = useMemo(() => {
-    return hotelServices.filter(
-      (s) =>
-        !s.isComplimentary &&
-        s.serviceType !== 'INCLUDED' &&
-        s.serviceType !== 'OPERATIONAL' &&
-        Number(s.basePrice || 0) > 0,
-    );
-  }, [hotelServices]);
-
-  const selectedServicesPayload = useMemo(() => {
-    return Object.entries(selectedServiceQuantities)
-      .filter(([, qty]) => qty > 0)
-      .map(([serviceId, quantity]) => ({ serviceId, quantity }))
-      .sort((a, b) => a.serviceId.localeCompare(b.serviceId, 'en', { numeric: true }));
-  }, [selectedServiceQuantities]);
-
-  const updateServiceQuantity = (serviceId: string, maxAllowed: number, delta: number) => {
-    setSelectedServiceQuantities((prev) => {
-      const current = prev[serviceId] || 0;
-      const next = Math.max(0, Math.min(maxAllowed, current + delta));
-      if (next === 0) {
-        const rest = { ...prev };
-        delete rest[serviceId];
-        return rest;
-      }
-      return { ...prev, [serviceId]: next };
-    });
-  };
-
   // Dates
   const bookingCheckInAt = bookingData?.checkInAt;
   const bookingCheckOutAt = bookingData?.checkOutAt;
@@ -565,6 +501,111 @@ function ProcessOrderContent() {
     d.setHours(12, 0, 0, 0);
     return d;
   }, [bookingCheckOutAt, checkOutParam, checkInDateObj]);
+
+  const preliminaryNights = useMemo(
+    () => Math.max(1, Math.round((checkOutDateObj.getTime() - checkInDateObj.getTime()) / 86400000)),
+    [checkInDateObj, checkOutDateObj],
+  );
+
+  const getIncludedUnitsPerRoomForStay = (svc: RoomAssignedService, nightsCount: number): number => {
+    const mode =
+      svc.offerMode ||
+      (svc.isGlobalComplimentary
+        ? 'GLOBAL_INCLUDED'
+        : svc.isComplimentary
+          ? svc.includedQuantity && svc.includedQuantity > 0
+            ? 'INCLUDED_QUOTA'
+            : 'INCLUDED_ALL'
+          : 'PAID_ADDON');
+    if (mode !== 'INCLUDED_QUOTA' || !svc.includedQuantity) return 0;
+    return svc.quotaCycle === 'PER_STAY'
+      ? Number(svc.includedQuantity)
+      : Number(svc.includedQuantity) * Math.max(1, nightsCount);
+  };
+
+  // Phân nhóm rõ: 1) Quyền lợi đã bao gồm theo phòng (chung + riêng theo hạng), 2) Dịch vụ được phép mua thêm / mua vượt định mức
+  const complimentaryServices = useMemo(() => {
+    return roomTierServices.filter((s) => {
+      const mode =
+        s.offerMode ||
+        (s.isGlobalComplimentary
+          ? 'GLOBAL_INCLUDED'
+          : s.isComplimentary
+            ? 'INCLUDED_ALL'
+            : 'PAID_ADDON');
+      return mode !== 'PAID_ADDON';
+    });
+  }, [roomTierServices]);
+
+  const selectablePaidServices = useMemo(() => {
+    return roomTierServices.filter((s) => {
+      const unitPrice = Number(s.effectiveUnitPrice ?? s.basePrice ?? 0);
+      if (s.canPurchase !== undefined) {
+        return Boolean(s.canPurchase) && unitPrice > 0;
+      }
+      const mode = s.offerMode || (s.isComplimentary ? 'INCLUDED_ALL' : 'PAID_ADDON');
+      if (mode === 'PAID_ADDON') return unitPrice > 0;
+      if (mode === 'INCLUDED_QUOTA') return Boolean(s.allowExtraPurchase) && unitPrice > 0;
+      return false;
+    });
+  }, [roomTierServices]);
+
+  const getRoomQuantitiesForService = (svc: RoomAssignedService): number[] => {
+    const sid = String(svc.serviceId ?? svc.id);
+    const defaultPerRoom = getIncludedUnitsPerRoomForStay(svc, preliminaryNights);
+    const existing = perRoomDesiredQuantities[sid];
+    return Array.from({ length: effectiveQty }, (_, idx) => {
+      if (Array.isArray(existing) && existing[idx] !== undefined) {
+        return Math.max(0, existing[idx]);
+      }
+      return defaultPerRoom;
+    });
+  };
+
+  const updateRoomDesiredQuantity = (
+    svc: RoomAssignedService,
+    roomIndex: number,
+    maxPerRoom: number,
+    delta: number,
+  ) => {
+    const sid = String(svc.serviceId ?? svc.id);
+    const defaultPerRoom = getIncludedUnitsPerRoomForStay(svc, preliminaryNights);
+    setPerRoomDesiredQuantities((prev) => {
+      const currentArr = Array.from({ length: effectiveQty }, (_, idx) =>
+        prev[sid]?.[idx] !== undefined ? Math.max(0, prev[sid][idx]) : defaultPerRoom,
+      );
+      currentArr[roomIndex] = Math.max(0, Math.min(maxPerRoom, currentArr[roomIndex] + delta));
+      return { ...prev, [sid]: currentArr };
+    });
+  };
+
+  const selectedServicesPayload = useMemo<SelectedServiceSelectionPayload[]>(() => {
+    const items: SelectedServiceSelectionPayload[] = [];
+    for (const svc of selectablePaidServices) {
+      const sid = String(svc.serviceId ?? svc.id);
+      const defaultPerRoom = getIncludedUnitsPerRoomForStay(svc, preliminaryNights);
+      const quantities = Array.from({ length: effectiveQty }, (_, idx) =>
+        perRoomDesiredQuantities[sid]?.[idx] !== undefined
+          ? Math.max(0, perRoomDesiredQuantities[sid][idx])
+          : defaultPerRoom,
+      );
+      const hasChangeOrExtra = quantities.some((q) => q !== defaultPerRoom || q > defaultPerRoom);
+      if (!hasChangeOrExtra) continue;
+
+      if (effectiveQty === 1) {
+        items.push({
+          serviceId: sid,
+          totalQuantity: quantities[0],
+        });
+      } else {
+        items.push({
+          serviceId: sid,
+          roomQuantities: quantities,
+        });
+      }
+    }
+    return items.sort((a, b) => a.serviceId.localeCompare(b.serviceId, 'en', { numeric: true }));
+  }, [selectablePaidServices, perRoomDesiredQuantities, effectiveQty, preliminaryNights]);
 
   // 5. TỰ ĐỘNG TÍNH LẠI TỔNG TIỀN HÓA ĐƠN TỪ SERVER (PHÒNG + SỐ NGƯỜI + TRẺ EM + DỊCH VỤ ĐI KÈM + KHUYẾN MÃI PHÒNG & DỊCH VỤ)
   const [serverQuote, setServerQuote] = useState<PriceQuoteResponse | null>(null);
@@ -779,6 +820,14 @@ function ProcessOrderContent() {
       return;
     }
 
+    if (roomServicesLoadError) {
+      toast.error(
+        'Chưa tải được quyền lợi phòng',
+        'Vui lòng bấm Thử lại để tải đầy đủ quyền lợi hạng phòng trước khi thanh toán.',
+      );
+      return;
+    }
+
     if (quoteError || !serverQuote || roomBaseTotal <= 0) {
       toast.error(
         'Chưa thể xác nhận báo giá',
@@ -834,7 +883,15 @@ function ProcessOrderContent() {
     const effectiveRoomId = String(resolvedRoomIdValue).trim();
     const effectiveHotelId = String(resolvedHotelIdValue).trim();
     const quoteHashPart = serverQuote.priceHash || 'noquote';
-    const servicesKey = selectedServicesPayload.map((s) => `${s.serviceId}x${s.quantity}`).join(',');
+    const servicesKey = selectedServicesPayload
+      .map((s) =>
+        Array.isArray(s.roomQuantities)
+          ? `${s.serviceId}xR(${s.roomQuantities.join('|')})`
+          : s.totalQuantity !== undefined
+            ? `${s.serviceId}xT${s.totalQuantity}`
+            : `${s.serviceId}x${s.quantity}`,
+      )
+      .join(',');
     const idempotencyContext = `${effectiveHotelId}_${effectiveRoomId}_${effectiveCheckIn}_${effectiveCheckOut}_${effectiveQty}_a${effectiveAdults}_c${effectiveChildren}_${servicesKey}_${quoteHashPart}`;
 
     let stableIdempotencyKey = '';
@@ -1454,97 +1511,240 @@ function ProcessOrderContent() {
                 </div>
               )}
 
+              {/* Error loading room services -> fail-closed & allow retry */}
+              {roomServicesLoadError && (
+                <div className="mb-4 rounded-2xl border border-[#E8A700] bg-[#E8A700]/15 p-3.5 text-xs text-[#1E4752] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{roomServicesLoadError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRoomServicesReloadTick((t) => t + 1)}
+                    className="px-3 py-1.5 rounded-xl bg-[#1E4752] text-white font-bold text-xs cursor-pointer"
+                  >
+                    Thử tải lại
+                  </button>
+                </div>
+              )}
+
               {/* Complimentary / Included Room Services */}
               {complimentaryServices.length > 0 && (
                 <div className="mb-4">
                   <p className="text-xs font-bold text-[#1E4752] mb-2">
-                    Tiện ích & dịch vụ miễn phí đã bao gồm theo phòng:
+                    Quyền lợi miễn phí đã bao gồm trong giá phòng ({complimentaryServices.length} quyền lợi):
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {complimentaryServices.map((svc) => (
-                      <span
-                        key={svc.id}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E4752]/5 border border-[#1E4752]/15 px-3 py-1.5 text-xs font-semibold text-[#1E4752]"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#E8A700]" />
-                        {svc.name} (Miễn phí)
-                      </span>
-                    ))}
+                    {complimentaryServices.map((svc) => {
+                      const mode = svc.offerMode || 'INCLUDED_ALL';
+                      const isQuota = mode === 'INCLUDED_QUOTA' && svc.includedQuantity;
+                      const cycleText = svc.quotaCycle === 'PER_STAY' ? 'phòng/kỳ ở' : 'phòng/đêm';
+                      return (
+                        <span
+                          key={svc.id}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold text-[#1E4752] ${
+                            mode === 'GLOBAL_INCLUDED'
+                              ? 'bg-[#1E4752]/5 border-[#1E4752]/15'
+                              : 'bg-[#E8A700]/16 border-[#E8A700]/45 font-bold'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#E8A700] shrink-0" />
+                          <span>
+                            {svc.name}
+                            {isQuota
+                              ? ` · Đã gồm ${svc.includedQuantity} ${svc.unit}/${cycleText}`
+                              : mode === 'GLOBAL_INCLUDED'
+                                ? ' · Miễn phí chung'
+                                : ' · Đặc quyền hạng phòng'}
+                          </span>
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
-              {/* Paid Add-on Services Selector */}
+              {/* Paid Add-on & Quota Overage Services Selector */}
               {selectablePaidServices.length > 0 ? (
                 <div className="space-y-2.5">
                   <p className="text-xs font-bold text-[#1E4752]">
-                    Chọn thêm dịch vụ đi kèm tính gộp vào hóa đơn đặt phòng:
+                    Chọn tổng số suất sử dụng hoặc mua thêm dịch vụ cho hạng phòng này:
                   </p>
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     {selectablePaidServices.map((svc) => {
-                      const sid = String(svc.id);
-                      const qty = selectedServiceQuantities[sid] || 0;
-                      const maxAllowed =
+                      const sid = String(svc.serviceId ?? svc.id);
+                      const unitPrice = Number(svc.effectiveUnitPrice ?? svc.basePrice ?? 0);
+                      const includedPerRoom = getIncludedUnitsPerRoomForStay(svc, effectiveNights);
+                      const isQuotaMode = svc.offerMode === 'INCLUDED_QUOTA' && includedPerRoom > 0;
+                      const roomQuantities = getRoomQuantitiesForService(svc);
+                      const maxExtraPerRoom =
                         svc.maxQuantity && Number(svc.maxQuantity) > 0
-                          ? Number(svc.maxQuantity) * effectiveQty
+                          ? Number(svc.maxQuantity) * (svc.quotaCycle === 'PER_NIGHT' ? effectiveNights : 1)
                           : 20;
+                      const maxDesiredPerRoom = includedPerRoom + maxExtraPerRoom;
+
+                      const totalIncluded = includedPerRoom * effectiveQty;
+                      const totalDesired = roomQuantities.reduce((a, b) => a + b, 0);
+                      const totalPayableExtra = roomQuantities.reduce(
+                        (sum, q) => sum + Math.max(0, q - includedPerRoom),
+                        0,
+                      );
+                      const totalUnusedIncluded = roomQuantities.reduce(
+                        (sum, q) => sum + Math.max(0, includedPerRoom - q),
+                        0,
+                      );
                       const quotedLine = serverQuote?.serviceLines?.find((l) => l.serviceId === sid);
+
                       return (
                         <div
                           key={svc.id}
-                          className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 transition ${
-                            qty > 0
+                          className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
+                            totalPayableExtra > 0
                               ? 'border-[#E8A700] bg-[#E8A700]/8'
                               : 'border-[#1E4752]/15 bg-[#1E4752]/2'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs sm:text-sm font-bold text-[#1E4752]">{svc.name}</span>
-                              {svc.category?.name && (
-                                <span className="rounded-md bg-[#1E4752]/8 px-2 py-0.5 text-[10px] font-semibold text-[#1E4752]/75">
-                                  {svc.category.name}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs sm:text-sm font-bold text-[#1E4752]">
+                                  {svc.name}
                                 </span>
-                              )}
-                              {quotedLine && quotedLine.discountAmount > 0 && (
-                                <span className="rounded-md bg-[#E8A700] px-2 py-0.5 text-[10px] font-extrabold text-[#1E4752]">
-                                  Đã giảm {quotedLine.discountAmount.toLocaleString('vi-VN')}đ
-                                </span>
-                              )}
+                                {svc.category?.name && (
+                                  <span className="rounded-md bg-[#1E4752]/8 px-2 py-0.5 text-[10px] font-semibold text-[#1E4752]/75">
+                                    {svc.category.name}
+                                  </span>
+                                )}
+                                {isQuotaMode && (
+                                  <span className="rounded-md bg-[#1E4752] px-2 py-0.5 text-[10px] font-bold text-white">
+                                    Đã gồm {includedPerRoom} {svc.unit}/phòng ({totalIncluded} {svc.unit} miễn phí)
+                                  </span>
+                                )}
+                                {quotedLine && quotedLine.discountAmount > 0 && (
+                                  <span className="rounded-md bg-[#E8A700] px-2 py-0.5 text-[10px] font-extrabold text-[#1E4752]">
+                                    Đã giảm {quotedLine.discountAmount.toLocaleString('vi-VN')}đ trên phần mua thêm
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-[#1E4752]/75 mt-1 tabular-nums">
+                                {isQuotaMode ? (
+                                  <>
+                                    Giá mua vượt định mức:{' '}
+                                    <strong>{unitPrice.toLocaleString('vi-VN')} VND</strong> / {svc.unit || 'lần'}
+                                    {' · '}
+                                    <span>
+                                      Tổng chọn: <strong>{totalDesired}</strong> · Tính phí mua thêm:{' '}
+                                      <strong>{totalPayableExtra} {svc.unit}</strong>
+                                      {totalUnusedIncluded > 0
+                                        ? ` (Còn ${totalUnusedIncluded} ${svc.unit} miễn phí chưa dùng)`
+                                        : ''}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    Đơn giá bán thêm:{' '}
+                                    <strong>{unitPrice.toLocaleString('vi-VN')} VND</strong> / {svc.unit || 'lần'}
+                                  </>
+                                )}
+                              </p>
                             </div>
-                            <p className="text-xs text-[#1E4752]/75 mt-0.5 tabular-nums">
-                              Đơn giá: <strong>{Number(svc.basePrice).toLocaleString('vi-VN')} VND</strong> / {svc.unit || 'lần'}
-                            </p>
+
+                            {/* Single-room inline stepper */}
+                            {effectiveQty === 1 && (
+                              <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoomDesiredQuantity(svc, 0, maxDesiredPerRoom, -1)
+                                  }
+                                  disabled={roomQuantities[0] <= 0}
+                                  className="w-8 h-8 rounded-xl border border-[#1E4752]/20 bg-white flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                                >
+                                  <Minus className="w-3.5 h-3.5" />
+                                </button>
+                                <span className="w-8 text-center text-sm font-extrabold tabular-nums">
+                                  {roomQuantities[0]}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoomDesiredQuantity(svc, 0, maxDesiredPerRoom, 1)
+                                  }
+                                  disabled={roomQuantities[0] >= maxDesiredPerRoom}
+                                  className="w-8 h-8 rounded-xl border border-[#1E4752]/20 bg-white flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => updateServiceQuantity(sid, maxAllowed, -1)}
-                              disabled={qty <= 0}
-                              className="w-8 h-8 rounded-xl border border-[#1E4752]/20 bg-white flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
-                            >
-                              <Minus className="w-3.5 h-3.5" />
-                            </button>
-                            <span className="w-6 text-center text-sm font-extrabold tabular-nums">{qty}</span>
-                            <button
-                              type="button"
-                              onClick={() => updateServiceQuantity(sid, maxAllowed, 1)}
-                              disabled={qty >= maxAllowed}
-                              className="w-8 h-8 rounded-xl border border-[#1E4752]/20 bg-white flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+                          {/* Multi-room per-room steppers (Chống gộp/bù chéo định mức giữa các phòng — GH03) */}
+                          {effectiveQty > 1 && (
+                            <div className="pt-2 border-t border-[#1E4752]/10 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {roomQuantities.map((rq, rIdx) => {
+                                const rExtra = Math.max(0, rq - includedPerRoom);
+                                const rUnused = Math.max(0, includedPerRoom - rq);
+                                return (
+                                  <div
+                                    key={`${sid}-r-${rIdx}`}
+                                    className="flex items-center justify-between gap-2 rounded-xl bg-white/90 border border-[#1E4752]/12 px-3 py-2 text-xs"
+                                  >
+                                    <div className="tabular-nums">
+                                      <span className="font-bold text-[#1E4752] block">
+                                        Phòng {rIdx + 1}
+                                      </span>
+                                      <span className="text-[11px] text-[#1E4752]/70">
+                                        {isQuotaMode
+                                          ? rExtra > 0
+                                            ? `Đã gồm ${includedPerRoom} · Mua thêm ${rExtra}`
+                                            : `Đã gồm ${includedPerRoom}${rUnused > 0 ? ` (dư ${rUnused})` : ''}`
+                                          : rq > 0
+                                            ? `Mua thêm ${rq} ${svc.unit}`
+                                            : 'Chưa chọn'}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateRoomDesiredQuantity(svc, rIdx, maxDesiredPerRoom, -1)
+                                        }
+                                        disabled={rq <= 0}
+                                        className="w-7 h-7 rounded-lg border border-[#1E4752]/20 bg-white flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                                      >
+                                        <Minus className="w-3 h-3" />
+                                      </button>
+                                      <span className="w-6 text-center text-xs font-extrabold tabular-nums">
+                                        {rq}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateRoomDesiredQuantity(svc, rIdx, maxDesiredPerRoom, 1)
+                                        }
+                                        disabled={rq >= maxDesiredPerRoom}
+                                        className="w-7 h-7 rounded-lg border border-[#1E4752]/20 bg-white flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
+                                      >
+                                        <Plus className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-[#1E4752]/65 italic">
-                  Khách sạn hiện chưa mở bán thêm dịch vụ trả trước ngoài gói tiện ích phòng tiêu chuẩn.
-                </p>
+                !roomServicesLoadError && (
+                  <p className="text-xs text-[#1E4752]/65 italic">
+                    Hạng phòng này đã bao gồm trọn gói các quyền lợi theo tiêu chuẩn và không mở bán thêm mục phụ phí.
+                  </p>
+                )
               )}
             </div>
 
@@ -2076,7 +2276,7 @@ function ProcessOrderContent() {
               <button
                 type="button"
                 onClick={handleContinue}
-                disabled={isSubmitting || quoteLoading || Boolean(capacityError)}
+                disabled={isSubmitting || quoteLoading || Boolean(capacityError) || Boolean(roomServicesLoadError)}
                 className="w-full bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] active:scale-[0.985] disabled:opacity-60 text-white font-bold py-3.5 px-6 rounded-2xl text-sm sm:text-base shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isSubmitting ? (
@@ -2089,6 +2289,52 @@ function ProcessOrderContent() {
                 )}
               </button>
 
+              {bookingData?.hotelId && bookingData?.roomId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const count = Math.max(1, Number(roomCountInput ?? bookingData.roomCount ?? 1));
+                    const adults = Math.max(1, Number(adultsInput ?? bookingData.totalGuests ?? 2));
+                    const kids = hasChildrenToggle ? Math.max(0, childrenCount) : 0;
+                    writeInvoiceCart({
+                      hotelId: String(bookingData.hotelId),
+                      hotelName: bookingData.hotelName || 'Khách sạn Traveleke',
+                      hotelAddress: bookingData.hotelAddress,
+                      hotelStar: bookingData.hotelStar,
+                      hotelImage: bookingData.hotelImage,
+                      checkInTime: bookingData.checkInTime,
+                      checkOutTime: bookingData.checkOutTime,
+                      checkInAt: bookingData.checkInAt || checkInParam || new Date().toISOString(),
+                      checkOutAt: bookingData.checkOutAt || checkOutParam || new Date(Date.now() + 86400000).toISOString(),
+                      items: [
+                        {
+                          clientItemId: `line_${bookingData.roomId}_${Date.now()}`,
+                          roomId: String(bookingData.roomId),
+                          roomName: bookingData.roomName || 'Hạng phòng đã chọn',
+                          roomPrice: Number(bookingData.roomPrice || 0),
+                          roomCount: count,
+                          adultsCount: adults,
+                          childrenCount: kids,
+                          maxAdults: Math.max(1, Number(bookingData.maxAdults || 2)),
+                          maxChildren: Math.max(0, Number(bookingData.maxChildren || 0)),
+                          availableRooms: bookingData.availableRooms,
+                          bedCount: bookingData.bedCount,
+                          bedType: bookingData.bedType,
+                          includedServices: roomTierServices,
+                          perRoomDesiredQuantities,
+                        },
+                      ],
+                      updatedAt: new Date().toISOString(),
+                    });
+                    router.push(`/process-order?mode=cart&hotelId=${encodeURIComponent(String(bookingData.hotelId))}`);
+                  }}
+                  className="w-full mt-2.5 py-2.5 px-4 rounded-xl border border-[#1E4752]/25 bg-[#F8FAFB] hover:bg-[#1E4752]/[0.05] text-xs font-bold text-[#1E4752] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Gộp thêm loại phòng khác vào chung 1 hóa đơn này</span>
+                </button>
+              )}
+
               <p className="text-xs text-[#1E4752]/70 text-center mt-3 px-3 leading-relaxed">
                 Hệ thống tự động kiểm tra tồn kho phòng cuối cùng, chốt báo giá khuyến mãi và bảo vệ chống thanh toán trùng lặp qua cổng VNPay.
               </p>
@@ -2100,6 +2346,17 @@ function ProcessOrderContent() {
       <FooterCommon />
     </div>
   );
+}
+
+function ProcessOrderModeGate() {
+  const searchParams = useSearchParams();
+  const mode = searchParams.get('mode');
+  const hotelIdParam = searchParams.get('hotelId');
+
+  if (mode === 'cart') {
+    return <MultiRoomInvoiceCheckoutView hotelIdParam={hotelIdParam} />;
+  }
+  return <ProcessOrderContent />;
 }
 
 export default function ProcessOrderPage() {
@@ -2121,7 +2378,7 @@ export default function ProcessOrderPage() {
         </div>
       }
     >
-      <ProcessOrderContent />
+      <ProcessOrderModeGate />
     </Suspense>
   );
 }

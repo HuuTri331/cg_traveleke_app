@@ -1,17 +1,19 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Sparkles, CheckCircle2, RefreshCw, AlertCircle } from 'lucide-react';
+import { Sparkles, CheckCircle2, RefreshCw, AlertCircle, ShoppingBag } from 'lucide-react';
 import {
   promotionsApi,
   BookingBenefitFolioResponse,
 } from '@/services/api/promotions.api';
 import { servicesApi, ServiceRequest } from '@/services/api/services.api';
 import { Button } from '@/components/ui/Button';
+import { InStayServiceOrderModal } from './InStayServiceOrderModal';
 
 interface BookingBenefitPanelProps {
   bookingId: string | number;
   mode: 'STAFF' | 'CUSTOMER';
+  bookingStatus?: string;
 }
 
 type RefundChannel = 'VNPAY_PROVIDER' | 'BANK_TRANSFER_PROOF' | 'CASH_RECEIPT';
@@ -41,7 +43,11 @@ function extractErrMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProps) {
+export function BookingBenefitPanel({
+  bookingId,
+  mode,
+  bookingStatus,
+}: BookingBenefitPanelProps) {
   const [folio, setFolio] = useState<BookingBenefitFolioResponse | null>(null);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +58,13 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
   const [refundChannel, setRefundChannel] = useState<RefundChannel>('VNPAY_PROVIDER');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [isServiceOrderModalOpen, setIsServiceOrderModalOpen] = useState(false);
+
+  const effectiveBookingStatus =
+    bookingStatus || folio?.postPaymentSupportPreview?.bookingStatus || '';
+  const canOrderInStayServices =
+    !effectiveBookingStatus ||
+    ['PENDING', 'CONFIRMED', 'CHECKED_IN'].includes(effectiveBookingStatus);
 
   const loadFolio = useCallback(async () => {
     try {
@@ -80,11 +93,56 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
   const handleEvaluate = async () => {
     try {
       setSubmitting(true);
-      await promotionsApi.evaluateBookingBenefits(bookingId);
-      setNotice({ type: 'success', text: 'Đã quét và cập nhật quyền lợi khuyến mãi theo đêm cho đơn đặt phòng.' });
+      if (mode === 'STAFF') {
+        const res = await promotionsApi.settleBookingPostPaymentReward(bookingId);
+        if (res.newlySettledRewardAmount > 0) {
+          setNotice({
+            type: 'success',
+            text: `Đã xét bù trừ và cộng +${res.newlySettledRewardAmount.toLocaleString('vi-VN')} ₫ phần thưởng khuyến mãi vào số dư riêng của khách hàng (Hóa đơn gốc ${res.originalInvoicePaidAmount.toLocaleString('vi-VN')} ₫ giữ nguyên).`,
+          });
+        } else if (res.skipReason === 'STAY_OUTSIDE_PROMOTION_WINDOW') {
+          setNotice({
+            type: 'error',
+            text: 'Kỳ lưu trú / nhận phòng trong hóa đơn nằm ngoài thời gian diễn ra chương trình giảm giá — Không áp dụng và không xét bù bổ sung (0 ₫).',
+          });
+        } else if (res.skipReason === 'NO_MATCHING_PAID_ITEMS_FOR_ACTIVE_CAMPAIGNS') {
+          setNotice({
+            type: 'error',
+            text: 'Hóa đơn của khách không có hạng phòng thuộc chương trình giảm phòng hoặc khách không đặt mua kèm dịch vụ trả phí đang giảm giá — Không cộng bù (0 ₫).',
+          });
+        } else if (res.skipReason === 'NOT_PAID') {
+          setNotice({
+            type: 'error',
+            text: 'Đơn đặt phòng chưa hoàn tất thanh toán nên chưa thuộc diện xét bù hậu thanh toán.',
+          });
+        } else {
+          setNotice({
+            type: 'success',
+            text: 'Toàn bộ phần thưởng ưu đãi hợp lệ của đơn đã được cộng đầy đủ vào số dư riêng của khách hàng.',
+          });
+        }
+      } else {
+        const res = await promotionsApi.compensateInStayBooking(bookingId);
+        if (!res.eligible && res.skipReason === 'GUEST_NOT_IN_STAY_CHECKED_IN') {
+          setNotice({
+            type: 'error',
+            text: 'Khách hàng chưa làm thủ tục nhận phòng / chưa lưu trú thực tế tại phòng nên chưa tính cộng bù ưu đãi vào số dư.',
+          });
+        } else if (Number(res.totalCompensatedAmount || 0) > 0) {
+          setNotice({
+            type: 'success',
+            text: `Đã cộng bù ${Number(res.totalCompensatedAmount).toLocaleString('vi-VN')} ₫ giá trị giảm giá phát sinh trong kỳ lưu trú vào số dư khách hàng.`,
+          });
+        } else {
+          setNotice({
+            type: 'success',
+            text: 'Đã kiểm tra ưu đãi lưu trú: tất cả chương trình đủ điều kiện (phòng đang ở & dịch vụ trả phí đã dùng) đã được đồng bộ đầy đủ vào số dư.',
+          });
+        }
+      }
       await loadFolio();
     } catch (err: unknown) {
-      setNotice({ type: 'error', text: extractErrMessage(err, 'Không thể quét quyền lợi khuyến mãi') });
+      setNotice({ type: 'error', text: extractErrMessage(err, 'Không thể xét bù trừ ưu đãi lưu trú') });
     } finally {
       setSubmitting(false);
     }
@@ -225,15 +283,30 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h4 className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 text-xs sm:text-sm">
           <Sparkles className="w-4 h-4 text-amber-500" />
-          <span>Sổ quyền lợi khuyến mãi, hoàn tiền & cấn trừ dịch vụ</span>
+          <span>
+            {mode === 'CUSTOMER'
+              ? 'Số dư hoàn bù ưu đãi lưu trú & quyền lợi của bạn'
+              : 'Sổ số dư hoàn bù ưu đãi lưu trú, hoàn tiền & cấn trừ dịch vụ'}
+          </span>
         </h4>
-        <div className="flex items-center gap-2">
-          {mode === 'STAFF' && (
-            <Button size="sm" variant="outline" disabled={submitting} onClick={handleEvaluate}>
-              <RefreshCw className="w-3.5 h-3.5 mr-1" />
-              Quét ưu đãi đêm lưu trú
+        <div className="flex items-center gap-2 flex-wrap">
+          {canOrderInStayServices && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={submitting}
+              onClick={() => setIsServiceOrderModalOpen(true)}
+            >
+              <ShoppingBag className="w-3.5 h-3.5 mr-1" />
+              Mua thêm dịch vụ (Giảm ngay nếu có KM)
             </Button>
           )}
+          <Button size="sm" variant="outline" disabled={submitting} onClick={handleEvaluate}>
+            <RefreshCw className="w-3.5 h-3.5 mr-1" />
+            {mode === 'CUSTOMER'
+              ? 'Đồng bộ số dư ưu đãi đang ở'
+              : 'Xét bù trừ phần thưởng KM cho khách'}
+          </Button>
           <button
             type="button"
             onClick={loadFolio}
@@ -284,11 +357,21 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
               </span>
             </div>
             <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/60">
-              <span className="text-[11px] text-emerald-700 dark:text-emerald-300 block">Số dư dùng cho dịch vụ</span>
+              <span className="text-[11px] text-emerald-700 dark:text-emerald-300 block">
+                {mode === 'CUSTOMER' ? 'Số dư ưu đãi của bạn' : 'Số dư khách hàng (Bù & Cấn trừ)'}
+              </span>
               <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300 mt-0.5 block">
-                {Number(folio.availableServiceCredit || 0).toLocaleString('vi-VN')} ₫
+                {Number(
+                  folio.customerTotalAvailableBalance ?? folio.availableServiceCredit ?? 0,
+                ).toLocaleString('vi-VN')}{' '}
+                ₫
                 {folio.availableQuota > 0 ? ` • ${folio.availableQuota} suất` : ''}
               </span>
+              {Number(folio.inStayCompensatedGrantedTotal || 0) > 0 && (
+                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium block mt-0.5">
+                  Đã bù khi đang ở: +{Number(folio.inStayCompensatedGrantedTotal).toLocaleString('vi-VN')} ₫
+                </span>
+              )}
             </div>
             <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
               <span className="text-[11px] text-slate-600 dark:text-slate-400 block">Nghĩa vụ quyền lợi ròng</span>
@@ -303,6 +386,102 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
             </div>
           </div>
 
+          {folio.postPaymentSupportPreview &&
+            folio.postPaymentSupportPreview.totalSupplementarySupportAmount > 0 && (
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/70 space-y-2 tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-slate-900 dark:text-slate-100">
+                    Bảng tính xét bù ưu đãi diễn ra sau thanh toán (Không trừ hóa đơn gốc:{' '}
+                    {Number(
+                      folio.postPaymentSupportPreview.originalInvoicePaidAmount ||
+                        folio.originalEstimatedTotal ||
+                        0,
+                    ).toLocaleString('vi-VN')}{' '}
+                    ₫)
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold">
+                    Tổng hỗ trợ bổ sung: +
+                    {Number(
+                      folio.postPaymentSupportPreview.totalSupplementarySupportAmount,
+                    ).toLocaleString('vi-VN')}{' '}
+                    ₫
+                  </span>
+                </div>
+
+                {folio.postPaymentSupportPreview.roomNightSupportLines.map((line) => {
+                  const perNight =
+                    line.perNightSupportAmount ??
+                    (line.overlappingNightsCount > 0
+                      ? Math.round(line.supplementarySupportAmount / line.overlappingNightsCount)
+                      : 0);
+                  return (
+                    <div
+                      key={`rn-${line.campaignId}-${line.unitKey}`}
+                      className="p-2 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-800/60 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div>
+                        <span className="font-bold text-emerald-800 dark:text-emerald-300">
+                          [Luồng 1 · Giảm tiền phòng mỗi đêm]
+                        </span>{' '}
+                        Phòng đang thuê: <strong>{line.roomTypeName}</strong> ({line.quantity} phòng ×{' '}
+                        {line.overlappingNightsCount} đêm trùng đợt CT {line.campaignCode}
+                        {perNight > 0 ? ` · +${perNight.toLocaleString('vi-VN')} ₫/đêm` : ''})
+                      </div>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                        +{line.supplementarySupportAmount.toLocaleString('vi-VN')} ₫ (Dự kiến bù khi lưu trú)
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {folio.postPaymentSupportPreview.paidServiceSupportLines.map((line) => {
+                  const totalOrdered =
+                    line.totalOrderedQuantity ??
+                    line.includedFreeUnitsExcluded + line.paidQuantity;
+                  return (
+                    <div
+                      key={`ps-${line.campaignId}-${line.usageKey}`}
+                      className="p-2 rounded-lg bg-sky-50/60 dark:bg-sky-950/25 border border-sky-200/70 dark:border-sky-800/60 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div>
+                        <span className="font-bold text-sky-800 dark:text-sky-300">
+                          [Luồng 2 · Giảm dịch vụ trả phí thuộc phòng đang thuê]
+                        </span>{' '}
+                        Dịch vụ: <strong>{line.serviceName}</strong>
+                        {line.roomTypeName ? ` (thuộc phòng ${line.roomTypeName})` : ''} ·{' '}
+                        {line.includedFreeUnitsExcluded > 0
+                          ? `Khách đặt ${totalOrdered} vé, hạng phòng tặng miễn phí ${line.includedFreeUnitsExcluded} vé → Chỉ tính bù đúng ${line.paidQuantity} vé trả phí`
+                          : `Tính đủ trên ${line.paidQuantity} vé đã thanh toán`}{' '}
+                        · CT {line.campaignCode}
+                      </div>
+                      <span className="font-bold text-sky-700 dark:text-sky-300">
+                        +{line.supplementarySupportAmount.toLocaleString('vi-VN')} ₫ (Chờ xét bù vào số dư)
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {folio.postPaymentSupportPreview.creditedSupportItems.map((item) => (
+                  <div
+                    key={`cr-${item.accountId}`}
+                    className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                        {item.flowKind === 'ROOM_NIGHT_RENTAL'
+                          ? '[Luồng 1 · Đã bù tiền phòng mỗi đêm]'
+                          : '[Luồng 2 · Đã bù dịch vụ trả phí thuộc phòng đang thuê]'}
+                      </span>{' '}
+                      <span>{item.note}</span>
+                    </div>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                      +{item.grantedAmount.toLocaleString('vi-VN')} ₫ (Đã cộng số dư)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
           {folio.accounts?.map((acc) => (
             <div
               key={acc.id}
@@ -314,6 +493,11 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
                   <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-medium">
                     {ACCOUNT_STATUS_LABELS[acc.status] || acc.status}
                   </span>
+                  {acc.sourceType === 'IN_STAY_BALANCE_COMPENSATION' && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-semibold">
+                      Đã cộng vào số dư khách hàng
+                    </span>
+                  )}
                 </div>
                 <div className="tabular-nums text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                   Đã cấp: <strong className="text-slate-700 dark:text-slate-200">{Number(acc.grantedAmount).toLocaleString('vi-VN')} ₫</strong> • Đã dùng:{' '}
@@ -434,6 +618,23 @@ export function BookingBenefitPanel({ bookingId, mode }: BookingBenefitPanelProp
           )}
         </>
       )}
+
+      <InStayServiceOrderModal
+        isOpen={isServiceOrderModalOpen}
+        onClose={() => setIsServiceOrderModalOpen(false)}
+        bookingId={bookingId}
+        bookingCode={folio?.bookingCode}
+        onInvoiceCreated={(created) => {
+          setNotice({
+            type: 'success',
+            text:
+              created.directPromotionDiscountAmount > 0
+                ? `Đã tạo hóa đơn dịch vụ ${created.invoiceCode} (${created.serviceName}): giảm ngay -${created.directPromotionDiscountAmount.toLocaleString('vi-VN')} ₫ theo chương trình khuyến mãi lúc tạo hóa đơn. Thanh toán thực tế: ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`
+                : `Đã tạo và thanh toán hóa đơn dịch vụ ${created.invoiceCode} (${created.serviceName}): ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`,
+          });
+          void loadFolio();
+        }}
+      />
     </div>
   );
 }

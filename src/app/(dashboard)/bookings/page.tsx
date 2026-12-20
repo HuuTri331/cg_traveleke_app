@@ -18,9 +18,16 @@ import {
 } from '@/services/api/booking-assignment.api';
 import { PresenceTimeline } from '@/components/booking/PresenceTimeline';
 import { LateCheckInDialog } from '@/components/booking/LateCheckInDialog';
+import { EarlyCheckInDialog } from '@/components/booking/EarlyCheckInDialog';
+import { CheckInRoomIncidentDialog } from '@/components/booking/CheckInRoomIncidentDialog';
+import { ExpiredUnarrivedReleaseDialog } from '@/components/booking/ExpiredUnarrivedReleaseDialog';
+import { StaffLateArrivalNoticeDialog } from '@/components/booking/StaffLateArrivalNoticeDialog';
+import { OrderBatchCheckInModal } from '@/components/booking/OrderBatchCheckInModal';
+import { evaluateClientArrivalWindow } from '@/utils/late-arrival-window';
 import { TemporaryCoverageDialog } from '@/components/booking/TemporaryCoverageDialog';
 import { PermanentTransferDialog } from '@/components/booking/PermanentTransferDialog';
 import { BookingBenefitPanel } from '@/components/promotions/BookingBenefitPanel';
+import { PostPaymentRewardSettlementModal } from '@/components/promotions/PostPaymentRewardSettlementModal';
 import { bookingPresenceApi } from '@/services/api/booking-presence.api';
 import {
   guestConversationsApi,
@@ -64,6 +71,7 @@ import {
   RotateCcw,
   Plus,
   BellRing,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface AvailableStaffCandidate {
@@ -158,6 +166,12 @@ const STATUS_CONFIG: Record<
 
 export default function BookingsPage() {
   const [mainTab, setMainTab] = useState<'bookings' | 'cancellations' | 'activity_logs'>('bookings');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Bookings list states
   const [bookings, setBookings] = useState<AdminBookingItem[]>([]);
@@ -186,6 +200,15 @@ export default function BookingsPage() {
   const [selectedBookingDetail, setSelectedBookingDetail] = useState<AdminBookingDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [rewardModalState, setRewardModalState] = useState<{
+    isOpen: boolean;
+    focusBookingId: string | number | null;
+    focusBookingCode: string | null;
+  }>({
+    isOpen: false,
+    focusBookingId: null,
+    focusBookingCode: null,
+  });
 
   // Status Change Dialog
   const [statusActionModal, setStatusActionModal] = useState<{
@@ -309,8 +332,91 @@ export default function BookingsPage() {
     booking: null,
   });
 
+  // Batch Group Check-in Modal (Check-in hàng loạt các mã vé VE001..VE00N trong 1 Hóa đơn)
+  const [batchCheckInModal, setBatchCheckInModal] = useState<{
+    isOpen: boolean;
+    orderId: string;
+    orderCode: string;
+  }>({
+    isOpen: false,
+    orderId: '',
+    orderCode: '',
+  });
+
+  const handleOpenBatchCheckIn = (booking: AdminBookingItem | AdminBookingDetail) => {
+    setBatchCheckInModal({
+      isOpen: true,
+      orderId: booking.id,
+      orderCode: booking.bookingCode,
+    });
+  };
+
   const handleOpenLateCheckIn = (booking: AdminBookingItem | AdminBookingDetail) => {
     setLateCheckInModal({
+      isOpen: true,
+      booking,
+    });
+  };
+
+  // Modal Lễ tân Check-out thu hồi & hoàn trả phòng về trạng thái trống sau hạn chót 12:30 ngày cuối
+  const [expiredReleaseModal, setExpiredReleaseModal] = useState<{
+    isOpen: boolean;
+    booking: AdminBookingItem | AdminBookingDetail | null;
+  }>({
+    isOpen: false,
+    booking: null,
+  });
+
+  const handleOpenExpiredReleaseModal = (booking: AdminBookingItem | AdminBookingDetail) => {
+    setExpiredReleaseModal({
+      isOpen: true,
+      booking,
+    });
+  };
+
+  // Modal Lễ tân ghi nhận lịch khách hẹn tới nhận phòng muộn
+  const [staffLateNoticeModal, setStaffLateNoticeModal] = useState<{
+    isOpen: boolean;
+    booking: AdminBookingItem | AdminBookingDetail | null;
+  }>({
+    isOpen: false,
+    booking: null,
+  });
+
+  const handleOpenStaffLateNoticeModal = (booking: AdminBookingItem | AdminBookingDetail) => {
+    setStaffLateNoticeModal({
+      isOpen: true,
+      booking,
+    });
+  };
+
+  // Modal Check-in sớm (kiểm tra phòng luôn trống vs giãn cách 50 phút dọn dẹp sau khi khách trước Check-out)
+  const [earlyCheckInModal, setEarlyCheckInModal] = useState<{
+    isOpen: boolean;
+    booking: AdminBookingItem | AdminBookingDetail | null;
+  }>({
+    isOpen: false,
+    booking: null,
+  });
+
+  const handleOpenEarlyCheckInModal = (booking: AdminBookingItem | AdminBookingDetail) => {
+    setEarlyCheckInModal({
+      isOpen: true,
+      booking,
+    });
+  };
+
+  // Modal Báo cáo sự cố phòng cho Quản lý tạm hoãn xử lý triệt để & Bù trừ đổi phòng cùng hạng Check-in cho khách
+  const [roomIncidentModal, setRoomIncidentModal] = useState<{
+    isOpen: boolean;
+    booking: AdminBookingItem | AdminBookingDetail | null;
+  }>({
+    isOpen: false,
+    booking: null,
+  });
+
+  const handleOpenRoomIncidentModal = (booking: AdminBookingItem | AdminBookingDetail) => {
+    setRoomIncidentModal({
       isOpen: true,
       booking,
     });
@@ -827,7 +933,21 @@ export default function BookingsPage() {
         description="Điều phối nhận trả phòng, phân công nhân sự phụ trách, trao đổi khách hàng và xét duyệt hoàn tiền"
         items={[{ label: 'Vận hành lễ tân' }, { label: 'Đơn đặt phòng' }]}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Sparkles className="h-3.5 w-3.5 text-amber-500" />}
+              onClick={() =>
+                setRewardModalState({
+                  isOpen: true,
+                  focusBookingId: null,
+                  focusBookingCode: null,
+                })
+              }
+            >
+              Xét bù trừ ưu đãi KM
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -1036,6 +1156,7 @@ export default function BookingsPage() {
                         b.status === 'CANCELLED' ||
                         b.status === 'REJECTED' ||
                         b.status === 'CLOSED_NO_SHOW';
+                      const arrivalWin = evaluateClientArrivalWindow(b, new Date(nowMs));
 
                       return (
                         <tr
@@ -1077,9 +1198,26 @@ export default function BookingsPage() {
                             <div className="font-medium text-slate-800 dark:text-slate-200">
                               {b.hotelName || 'Khách sạn liên kết'}
                             </div>
+                            {b.roomSummaryLabel && (
+                              <div className="text-[11px] font-semibold text-brand-700 dark:text-brand-300 mt-0.5">
+                                {b.roomSummaryLabel}
+                              </div>
+                            )}
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                               {b.requestedRoomCount} phòng · {b.totalGuests} khách
                             </div>
+                            {b.ticketSummary && b.ticketSummary.totalTickets > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-300">
+                                  {b.ticketSummary.totalTickets} vé (VE001..VE{String(b.ticketSummary.totalTickets).padStart(3, '0')})
+                                </span>
+                                {b.ticketSummary.waitingCleaningCount > 0 && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                    Đã giao {b.ticketSummary.checkedInCount}/{b.ticketSummary.totalActiveTickets} · Chờ dọn {b.ticketSummary.waitingCleaningCount}p (50p)
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
 
                           {/* Phụ trách */}
@@ -1127,10 +1265,57 @@ export default function BookingsPage() {
                           {/* Lưu trú */}
                           <td className="px-4 py-3.5 tabular-nums whitespace-nowrap">
                             <div className="font-medium text-slate-700 dark:text-slate-300 inline-flex items-center gap-1">
-                              <span>{new Date(b.checkInAt).toLocaleDateString('vi-VN')}</span>
+                              <span>
+                                {new Date(b.checkInAt).toLocaleString('vi-VN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: 'numeric',
+                                })}
+                              </span>
                               <ArrowRight className="h-3 w-3 text-slate-400" />
-                              <span>{new Date(b.checkOutAt).toLocaleDateString('vi-VN')}</span>
+                              <span>
+                                {new Date(b.checkOutAt).toLocaleString('vi-VN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: 'numeric',
+                                })}
+                              </span>
                             </div>
+                            {arrivalWin.isBeforeCheckInTime && (
+                              <div className="mt-1">
+                                <Badge variant="info" size="sm">
+                                  {arrivalWin.badgeText}
+                                </Badge>
+                              </div>
+                            )}
+                            {arrivalWin.canLateCheckIn && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                <Badge variant="warning" size="sm">
+                                  {arrivalWin.badgeText}
+                                </Badge>
+                                <span className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+                                  (nhận tới{' '}
+                                  {arrivalWin.finalCutoffDate.toLocaleString('vi-VN', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                    day: '2-digit',
+                                    month: '2-digit',
+                                  })}
+                                  )
+                                </span>
+                              </div>
+                            )}
+                            {arrivalWin.canReleaseToVacant && (
+                              <div className="mt-1">
+                                <Badge variant="danger" size="sm">
+                                  {arrivalWin.badgeText}
+                                </Badge>
+                              </div>
+                            )}
                           </td>
 
                           {/* Tổng tiền */}
@@ -1194,71 +1379,313 @@ export default function BookingsPage() {
 
                               {b.status === 'PENDING' && (
                                 <>
-                                  <Button
-                                    variant="success"
-                                    size="sm"
-                                    leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
-                                    onClick={() => openStatusChangeDialog(b, 'CONFIRMED', 'Xác nhận')}
-                                  >
-                                    Xác nhận
-                                  </Button>
-                                  {b.paymentStatus === 'PAID' && (
+                                  {!arrivalWin.isBlockedPastCutoff && (
                                     <Button
-                                      variant="primary"
+                                      variant="success"
                                       size="sm"
-                                      leftIcon={<LogIn className="h-3.5 w-3.5" />}
-                                      onClick={() => handleOpenLateCheckIn(b)}
+                                      leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                                      onClick={() => openStatusChangeDialog(b, 'CONFIRMED', 'Xác nhận')}
                                     >
-                                      Nhận phòng
+                                      Xác nhận
                                     </Button>
                                   )}
-                                  <Button
-                                    variant="danger"
-                                    size="sm"
-                                    disabled={new Date() >= new Date(b.checkInAt)}
-                                    leftIcon={<Ban className="h-3.5 w-3.5" />}
-                                    onClick={() => handleOpenCancellationModal(b)}
-                                  >
-                                    Yêu cầu hủy
-                                  </Button>
+
+                                  {b.paymentStatus === 'PAID' && arrivalWin.canReleaseToVacant && (
+                                    <Button
+                                      variant="danger"
+                                      size="sm"
+                                      leftIcon={<CheckCheck className="h-3.5 w-3.5" />}
+                                      onClick={() => handleOpenExpiredReleaseModal(b)}
+                                    >
+                                      Check-out trả phòng trống
+                                    </Button>
+                                  )}
+
+                                  {b.paymentStatus === 'PAID' && arrivalWin.canLateCheckIn && (
+                                    <>
+                                      {b.requestedRoomCount > 1 ? (
+                                        <Button
+                                          variant="warning"
+                                          size="sm"
+                                          leftIcon={<Clock className="h-3.5 w-3.5" />}
+                                          onClick={() => handleOpenBatchCheckIn(b)}
+                                        >
+                                          Check-in đoàn trễ ({b.requestedRoomCount})
+                                        </Button>
+                                      ) : (
+                                        <>
+                                          <Button
+                                            variant="warning"
+                                            size="sm"
+                                            leftIcon={<Clock className="h-3.5 w-3.5" />}
+                                            onClick={() => handleOpenLateCheckIn(b)}
+                                          >
+                                            Check-in trễ / Nhận phòng muộn
+                                          </Button>
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            leftIcon={<BedDouble className="h-3.5 w-3.5" />}
+                                            onClick={() => handleOpenBatchCheckIn(b)}
+                                          >
+                                            Xếp phòng
+                                          </Button>
+                                        </>
+                                      )}
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        leftIcon={<BellRing className="h-3.5 w-3.5" />}
+                                        onClick={() => handleOpenStaffLateNoticeModal(b)}
+                                      >
+                                        Hẹn đến trễ
+                                      </Button>
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        leftIcon={<ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
+                                        onClick={() => handleOpenRoomIncidentModal(b)}
+                                      >
+                                        Sự cố / Đổi phòng
+                                      </Button>
+                                    </>
+                                  )}
+
+                                  {b.paymentStatus === 'PAID' && arrivalWin.canStandardCheckIn && (
+                                    <>
+                                      {arrivalWin.isBeforeCheckInTime ? (
+                                        <Button
+                                          variant="primary"
+                                          size="sm"
+                                          leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                                          onClick={() => handleOpenEarlyCheckInModal(b)}
+                                        >
+                                          Check-in sớm
+                                        </Button>
+                                      ) : (
+                                        <Button
+                                          variant="primary"
+                                          size="sm"
+                                          leftIcon={<LogIn className="h-3.5 w-3.5" />}
+                                          onClick={() => handleOpenBatchCheckIn(b)}
+                                        >
+                                          {b.requestedRoomCount > 1
+                                            ? `Check-in đoàn (${b.requestedRoomCount})`
+                                            : 'Nhận phòng'}
+                                        </Button>
+                                      )}
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        leftIcon={<ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
+                                        onClick={() => handleOpenRoomIncidentModal(b)}
+                                      >
+                                        Sự cố / Đổi phòng
+                                      </Button>
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        leftIcon={<BellRing className="h-3.5 w-3.5" />}
+                                        onClick={() => handleOpenStaffLateNoticeModal(b)}
+                                      >
+                                        Hẹn đến trễ
+                                      </Button>
+                                    </>
+                                  )}
+
+                                  {!arrivalWin.isBlockedPastCutoff && (
+                                    <Button
+                                      variant="danger"
+                                      size="sm"
+                                      disabled={new Date(nowMs) >= new Date(b.checkInAt)}
+                                      leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                      onClick={() => handleOpenCancellationModal(b)}
+                                    >
+                                      Yêu cầu hủy
+                                    </Button>
+                                  )}
                                 </>
                               )}
 
                               {b.status === 'CONFIRMED' && (
                                 <>
-                                  <Button
-                                    variant="primary"
-                                    size="sm"
-                                    leftIcon={<LogIn className="h-3.5 w-3.5" />}
-                                    onClick={() => handleOpenLateCheckIn(b)}
-                                  >
-                                    Nhận phòng
-                                  </Button>
-                                  <Button
-                                    variant="danger"
-                                    size="sm"
-                                    disabled={new Date() >= new Date(b.checkInAt)}
-                                    leftIcon={<Ban className="h-3.5 w-3.5" />}
-                                    onClick={() => handleOpenCancellationModal(b)}
-                                  >
-                                    Yêu cầu hủy
-                                  </Button>
+                                  {arrivalWin.canReleaseToVacant ? (
+                                    <Button
+                                      variant="danger"
+                                      size="sm"
+                                      leftIcon={<CheckCheck className="h-3.5 w-3.5" />}
+                                      onClick={() => handleOpenExpiredReleaseModal(b)}
+                                    >
+                                      Check-out trả phòng trống
+                                    </Button>
+                                  ) : arrivalWin.canLateCheckIn ? (
+                                    <>
+                                      {b.requestedRoomCount > 1 ? (
+                                        <Button
+                                          variant="warning"
+                                          size="sm"
+                                          leftIcon={<Clock className="h-3.5 w-3.5" />}
+                                          onClick={() => handleOpenBatchCheckIn(b)}
+                                        >
+                                          Check-in đoàn trễ ({b.requestedRoomCount})
+                                        </Button>
+                                      ) : (
+                                        <>
+                                          <Button
+                                            variant="warning"
+                                            size="sm"
+                                            leftIcon={<Clock className="h-3.5 w-3.5" />}
+                                            onClick={() => handleOpenLateCheckIn(b)}
+                                          >
+                                            Check-in trễ / Nhận phòng muộn
+                                          </Button>
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            leftIcon={<BedDouble className="h-3.5 w-3.5" />}
+                                            onClick={() => handleOpenBatchCheckIn(b)}
+                                          >
+                                            Xếp phòng
+                                          </Button>
+                                        </>
+                                      )}
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        leftIcon={<BellRing className="h-3.5 w-3.5" />}
+                                        onClick={() => handleOpenStaffLateNoticeModal(b)}
+                                      >
+                                        Hẹn đến trễ
+                                      </Button>
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        leftIcon={<ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
+                                        onClick={() => handleOpenRoomIncidentModal(b)}
+                                      >
+                                        Sự cố / Đổi phòng
+                                      </Button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      {arrivalWin.isBeforeCheckInTime ? (
+                                        <>
+                                          <Button
+                                            variant="primary"
+                                            size="sm"
+                                            leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                                            onClick={() => handleOpenEarlyCheckInModal(b)}
+                                          >
+                                            Check-in sớm
+                                          </Button>
+                                          {b.requestedRoomCount > 1 && (
+                                            <Button
+                                              variant="outline"
+                                              size="sm"
+                                              leftIcon={<LogIn className="h-3.5 w-3.5" />}
+                                              onClick={() => handleOpenBatchCheckIn(b)}
+                                            >
+                                              Check-in đoàn ({b.requestedRoomCount})
+                                            </Button>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <Button
+                                          variant="primary"
+                                          size="sm"
+                                          leftIcon={<LogIn className="h-3.5 w-3.5" />}
+                                          onClick={() => handleOpenBatchCheckIn(b)}
+                                        >
+                                          {b.requestedRoomCount > 1
+                                            ? `Check-in đoàn (${b.requestedRoomCount})`
+                                            : 'Nhận phòng'}
+                                        </Button>
+                                      )}
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        leftIcon={<ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
+                                        onClick={() => handleOpenRoomIncidentModal(b)}
+                                      >
+                                        Sự cố / Đổi phòng
+                                      </Button>
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        leftIcon={<BellRing className="h-3.5 w-3.5" />}
+                                        onClick={() => handleOpenStaffLateNoticeModal(b)}
+                                      >
+                                        Hẹn đến trễ
+                                      </Button>
+                                      <Button
+                                        variant="danger"
+                                        size="sm"
+                                        disabled={new Date(nowMs) >= new Date(b.checkInAt)}
+                                        leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                        onClick={() => handleOpenCancellationModal(b)}
+                                      >
+                                        Yêu cầu hủy
+                                      </Button>
+                                    </>
+                                  )}
                                 </>
                               )}
 
                               {b.status === 'NO_SHOW' &&
-                                (new Date() < new Date(b.checkOutAt) ? (
+                                (arrivalWin.canReleaseToVacant ? (
                                   <Button
-                                    variant="warning"
+                                    variant="danger"
                                     size="sm"
-                                    leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
-                                    onClick={() => handleOpenLateCheckIn(b)}
+                                    leftIcon={<CheckCheck className="h-3.5 w-3.5" />}
+                                    onClick={() => handleOpenExpiredReleaseModal(b)}
                                   >
-                                    Nhận phòng muộn
+                                    Check-out trả phòng trống
                                   </Button>
                                 ) : (
-                                  <Badge variant="neutral">Đã hết kỳ</Badge>
+                                  <>
+                                    <Button
+                                      variant="warning"
+                                      size="sm"
+                                      leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                                      onClick={() =>
+                                        b.requestedRoomCount > 1
+                                          ? handleOpenBatchCheckIn(b)
+                                          : handleOpenLateCheckIn(b)
+                                      }
+                                    >
+                                      {b.requestedRoomCount > 1
+                                        ? `Check-in đoàn muộn (${b.requestedRoomCount})`
+                                        : 'Check-in trễ / Nhận phòng muộn'}
+                                    </Button>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      leftIcon={<ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
+                                      onClick={() => handleOpenRoomIncidentModal(b)}
+                                    >
+                                      Sự cố / Đổi phòng
+                                    </Button>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      leftIcon={<BellRing className="h-3.5 w-3.5" />}
+                                      onClick={() => handleOpenStaffLateNoticeModal(b)}
+                                    >
+                                      Hẹn đến trễ
+                                    </Button>
+                                  </>
                                 ))}
+
+                              {b.ticketSummary && b.ticketSummary.waitingCleaningCount > 0 && (
+                                <Button
+                                  variant="warning"
+                                  size="sm"
+                                  leftIcon={<Clock className="h-3.5 w-3.5" />}
+                                  onClick={() => handleOpenBatchCheckIn(b)}
+                                >
+                                  Giao tiếp phòng chờ dọn ({b.ticketSummary.waitingCleaningCount})
+                                </Button>
+                              )}
 
                               {b.status === 'CHECKED_IN' && (
                                 <Button
@@ -1272,6 +1699,26 @@ export default function BookingsPage() {
                                   Trả phòng
                                 </Button>
                               )}
+
+                              {(b.paymentStatus === 'PAID' ||
+                                b.status === 'CONFIRMED' ||
+                                b.status === 'CHECKED_IN') &&
+                                !isClosed && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    leftIcon={<Sparkles className="h-3.5 w-3.5 text-amber-500" />}
+                                    onClick={() =>
+                                      setRewardModalState({
+                                        isOpen: true,
+                                        focusBookingId: b.id,
+                                        focusBookingCode: b.bookingCode,
+                                      })
+                                    }
+                                  >
+                                    Xét bù trừ KM
+                                  </Button>
+                                )}
                             </div>
                           </td>
                         </tr>
@@ -1912,27 +2359,106 @@ export default function BookingsPage() {
                   >
                     Dòng thời gian hiện diện
                   </Button>
-                  {selectedBookingDetail.status === 'NO_SHOW' &&
-                    new Date() < new Date(selectedBookingDetail.checkOutAt) && (
-                      <Button
-                        size="sm"
-                        variant="warning"
-                        leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
-                        onClick={() => handleOpenLateCheckIn(selectedBookingDetail)}
-                      >
-                        Tiếp nhận khách đến muộn
-                      </Button>
-                    )}
-                  {selectedBookingDetail.status === 'CONFIRMED' && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      leftIcon={<LogIn className="h-3.5 w-3.5" />}
-                      onClick={() => handleOpenLateCheckIn(selectedBookingDetail)}
-                    >
-                      Nhận phòng tại quầy
-                    </Button>
-                  )}
+                  {(() => {
+                    const detailWin = evaluateClientArrivalWindow(
+                      selectedBookingDetail,
+                      new Date(nowMs),
+                    );
+                    if (detailWin.canReleaseToVacant) {
+                      return (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          leftIcon={<CheckCheck className="h-3.5 w-3.5" />}
+                          onClick={() => handleOpenExpiredReleaseModal(selectedBookingDetail)}
+                        >
+                          Check-out hoàn trả phòng về trống (Quá 12:30)
+                        </Button>
+                      );
+                    }
+                    if (detailWin.canLateCheckIn) {
+                      return (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="warning"
+                            leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                            onClick={() =>
+                              selectedBookingDetail.requestedRoomCount > 1
+                                ? handleOpenBatchCheckIn(selectedBookingDetail)
+                                : handleOpenLateCheckIn(selectedBookingDetail)
+                            }
+                          >
+                            {selectedBookingDetail.requestedRoomCount > 1
+                              ? `Check-in đoàn trễ (${selectedBookingDetail.requestedRoomCount} phòng)`
+                              : 'Check-in trễ / Nhận phòng muộn'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            leftIcon={<ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
+                            onClick={() => handleOpenRoomIncidentModal(selectedBookingDetail)}
+                          >
+                            Báo sự cố phòng / Đổi phòng cùng hạng
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            leftIcon={<BellRing className="h-3.5 w-3.5" />}
+                            onClick={() => handleOpenStaffLateNoticeModal(selectedBookingDetail)}
+                          >
+                            Ghi nhận hẹn tới trễ
+                          </Button>
+                        </>
+                      );
+                    }
+                    if (detailWin.canStandardCheckIn) {
+                      return (
+                        <>
+                          {detailWin.isBeforeCheckInTime ? (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                              onClick={() => handleOpenEarlyCheckInModal(selectedBookingDetail)}
+                            >
+                              Check-in sớm (Kiểm tra 50p vệ sinh)
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              leftIcon={<LogIn className="h-3.5 w-3.5" />}
+                              onClick={() =>
+                                selectedBookingDetail.requestedRoomCount > 1
+                                  ? handleOpenBatchCheckIn(selectedBookingDetail)
+                                  : handleOpenLateCheckIn(selectedBookingDetail)
+                              }
+                            >
+                              Nhận phòng tại quầy
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            leftIcon={<ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
+                            onClick={() => handleOpenRoomIncidentModal(selectedBookingDetail)}
+                          >
+                            Báo sự cố phòng / Đổi phòng cùng hạng
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            leftIcon={<BellRing className="h-3.5 w-3.5" />}
+                            onClick={() => handleOpenStaffLateNoticeModal(selectedBookingDetail)}
+                          >
+                            Ghi nhận hẹn tới trễ
+                          </Button>
+                        </>
+                      );
+                    }
+                    return null;
+                  })()}
                 </div>
               </div>
 
@@ -2059,56 +2585,147 @@ export default function BookingsPage() {
 
             {/* Quick Actions inside modal */}
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2">
-              {selectedBookingDetail.status === 'PENDING' && (
-                <>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => {
-                      setIsDetailModalOpen(false);
-                      openStatusChangeDialog(selectedBookingDetail, 'CONFIRMED', 'Xác nhận');
-                    }}
-                  >
-                    Xác nhận đơn
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={new Date() >= new Date(selectedBookingDetail.checkInAt)}
-                    onClick={() => {
-                      setIsDetailModalOpen(false);
-                      handleOpenCancellationModal(selectedBookingDetail);
-                    }}
-                  >
-                    Yêu cầu hủy & hoàn tiền
-                  </Button>
-                </>
-              )}
+              {(() => {
+                const detailWin = evaluateClientArrivalWindow(
+                  selectedBookingDetail,
+                  new Date(nowMs),
+                );
 
-              {selectedBookingDetail.status === 'CONFIRMED' && (
-                <>
+                if (detailWin.canReleaseToVacant) {
+                  return (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      leftIcon={<CheckCheck className="h-3.5 w-3.5" />}
+                      onClick={() => handleOpenExpiredReleaseModal(selectedBookingDetail)}
+                    >
+                      Check-out thu hồi & Hoàn trả phòng về trạng thái trống
+                    </Button>
+                  );
+                }
+
+                return (
+                  <>
+                    {selectedBookingDetail.status === 'PENDING' && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => {
+                            setIsDetailModalOpen(false);
+                            openStatusChangeDialog(selectedBookingDetail, 'CONFIRMED', 'Xác nhận');
+                          }}
+                        >
+                          Xác nhận đơn
+                        </Button>
+                        {detailWin.canLateCheckIn && (
+                          <Button
+                            size="sm"
+                            variant="warning"
+                            onClick={() =>
+                              selectedBookingDetail.requestedRoomCount > 1
+                                ? handleOpenBatchCheckIn(selectedBookingDetail)
+                                : handleOpenLateCheckIn(selectedBookingDetail)
+                            }
+                          >
+                            Check-in trễ / Nhận phòng muộn
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={new Date(nowMs) >= new Date(selectedBookingDetail.checkInAt)}
+                          onClick={() => {
+                            setIsDetailModalOpen(false);
+                            handleOpenCancellationModal(selectedBookingDetail);
+                          }}
+                        >
+                          Yêu cầu hủy & hoàn tiền
+                        </Button>
+                      </>
+                    )}
+
+                    {selectedBookingDetail.status === 'CONFIRMED' && (
+                      <>
+                        {detailWin.canLateCheckIn ? (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="warning"
+                              onClick={() =>
+                                selectedBookingDetail.requestedRoomCount > 1
+                                  ? handleOpenBatchCheckIn(selectedBookingDetail)
+                                  : handleOpenLateCheckIn(selectedBookingDetail)
+                              }
+                            >
+                              {selectedBookingDetail.requestedRoomCount > 1
+                                ? `Check-in đoàn trễ (${selectedBookingDetail.requestedRoomCount} phòng)`
+                                : 'Check-in trễ / Nhận phòng muộn'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleOpenBatchCheckIn(selectedBookingDetail)}
+                            >
+                              Xếp buồng & Check-in đoàn
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onClick={() => {
+                                handleOpenBatchCheckIn(selectedBookingDetail);
+                              }}
+                            >
+                              Check-in đoàn / Nhận phòng tại quầy
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={new Date(nowMs) >= new Date(selectedBookingDetail.checkInAt)}
+                              onClick={() => {
+                                setIsDetailModalOpen(false);
+                                handleOpenCancellationModal(selectedBookingDetail);
+                              }}
+                            >
+                              Yêu cầu hủy & hoàn tiền
+                            </Button>
+                          </>
+                        )}
+                      </>
+                    )}
+
+                    {selectedBookingDetail.status === 'NO_SHOW' && detailWin.canLateCheckIn && (
+                      <Button
+                        size="sm"
+                        variant="warning"
+                        onClick={() =>
+                          selectedBookingDetail.requestedRoomCount > 1
+                            ? handleOpenBatchCheckIn(selectedBookingDetail)
+                            : handleOpenLateCheckIn(selectedBookingDetail)
+                        }
+                      >
+                        Khôi phục & Nhận phòng muộn
+                      </Button>
+                    )}
+                  </>
+                );
+              })()}
+
+              {selectedBookingDetail.ticketSummary &&
+                selectedBookingDetail.ticketSummary.waitingCleaningCount > 0 && (
                   <Button
                     size="sm"
-                    variant="primary"
+                    variant="warning"
                     onClick={() => {
-                      handleOpenLateCheckIn(selectedBookingDetail);
+                      handleOpenBatchCheckIn(selectedBookingDetail);
                     }}
                   >
-                    Nhận phòng tại quầy
+                    Giao tiếp {selectedBookingDetail.ticketSummary.waitingCleaningCount} phòng chờ dọn (50p)
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={new Date() >= new Date(selectedBookingDetail.checkInAt)}
-                    onClick={() => {
-                      setIsDetailModalOpen(false);
-                      handleOpenCancellationModal(selectedBookingDetail);
-                    }}
-                  >
-                    Yêu cầu hủy & hoàn tiền
-                  </Button>
-                </>
-              )}
+                )}
 
               {selectedBookingDetail.status === 'CHECKED_IN' && (
                 <Button
@@ -2984,11 +3601,30 @@ export default function BookingsPage() {
         </div>
       </Modal>
 
+      {/* Batch Group Check-in Modal (1 Hóa đơn -> Check-in hàng loạt các mã vé VE001..VE00N & đệm vệ sinh 50 phút) */}
+      <OrderBatchCheckInModal
+        isOpen={batchCheckInModal.isOpen}
+        orderId={batchCheckInModal.orderId}
+        orderCode={batchCheckInModal.orderCode}
+        onClose={() => setBatchCheckInModal((prev) => ({ ...prev, isOpen: false }))}
+        onCompleted={(msg) => {
+          fetchBookings();
+          if (selectedBookingDetail && selectedBookingDetail.id === batchCheckInModal.orderId) {
+            handleOpenDetail(batchCheckInModal.orderId);
+          }
+          setActionNotice({
+            type: 'success',
+            message: msg,
+          });
+        }}
+      />
+
       {/* Late Check-in / Arrival Dialog */}
       <LateCheckInDialog
         isOpen={lateCheckInModal.isOpen}
         onClose={() => setLateCheckInModal((prev) => ({ ...prev, isOpen: false }))}
         booking={lateCheckInModal.booking}
+        onSwitchToReleaseVacant={(bk) => handleOpenExpiredReleaseModal(bk)}
         onSuccess={(updatedBooking) => {
           fetchBookings();
           if (selectedBookingDetail && selectedBookingDetail.id === updatedBooking.id) {
@@ -2997,6 +3633,90 @@ export default function BookingsPage() {
           setActionNotice({
             type: 'success',
             message: `Xác nhận nhận phòng thành công cho đơn #${updatedBooking.bookingCode}.`,
+          });
+        }}
+      />
+
+      {/* Post-12:30 Cutoff Receptionist Release-to-Vacant Checkout Dialog */}
+      <ExpiredUnarrivedReleaseDialog
+        isOpen={expiredReleaseModal.isOpen}
+        onClose={() => setExpiredReleaseModal((prev) => ({ ...prev, isOpen: false }))}
+        booking={expiredReleaseModal.booking}
+        onReleasedSuccess={(msg) => {
+          fetchBookings();
+          if (
+            selectedBookingDetail &&
+            expiredReleaseModal.booking &&
+            selectedBookingDetail.id === expiredReleaseModal.booking.id
+          ) {
+            handleOpenDetail(expiredReleaseModal.booking.id);
+          }
+          setActionNotice({
+            type: 'success',
+            message: msg,
+          });
+        }}
+      />
+
+      {/* Staff Late Arrival Notice Dialog */}
+      <StaffLateArrivalNoticeDialog
+        isOpen={staffLateNoticeModal.isOpen}
+        onClose={() => setStaffLateNoticeModal((prev) => ({ ...prev, isOpen: false }))}
+        booking={staffLateNoticeModal.booking}
+        onSavedSuccess={(msg) => {
+          fetchBookings();
+          if (
+            selectedBookingDetail &&
+            staffLateNoticeModal.booking &&
+            selectedBookingDetail.id === staffLateNoticeModal.booking.id
+          ) {
+            handleOpenDetail(staffLateNoticeModal.booking.id);
+          }
+          setActionNotice({
+            type: 'success',
+            message: msg,
+          });
+        }}
+      />
+
+      {/* Early Check-in Dialog (Vacant room immediate vs Post-Checkout 50-minute Cleaning Buffer) */}
+      <EarlyCheckInDialog
+        isOpen={earlyCheckInModal.isOpen}
+        onClose={() => setEarlyCheckInModal((prev) => ({ ...prev, isOpen: false }))}
+        booking={earlyCheckInModal.booking}
+        onCompleted={(msg) => {
+          fetchBookings();
+          if (
+            selectedBookingDetail &&
+            earlyCheckInModal.booking &&
+            selectedBookingDetail.id === earlyCheckInModal.booking.id
+          ) {
+            handleOpenDetail(earlyCheckInModal.booking.id);
+          }
+          setActionNotice({
+            type: 'success',
+            message: msg,
+          });
+        }}
+      />
+
+      {/* Check-in Room Incident -> Manager Hold & Thorough Remediation -> Same-Tier Substitute Room Swap & Check-in */}
+      <CheckInRoomIncidentDialog
+        isOpen={roomIncidentModal.isOpen}
+        onClose={() => setRoomIncidentModal((prev) => ({ ...prev, isOpen: false }))}
+        booking={roomIncidentModal.booking}
+        onUpdated={(msg) => {
+          fetchBookings();
+          if (
+            selectedBookingDetail &&
+            roomIncidentModal.booking &&
+            selectedBookingDetail.id === roomIncidentModal.booking.id
+          ) {
+            handleOpenDetail(roomIncidentModal.booking.id);
+          }
+          setActionNotice({
+            type: 'success',
+            message: msg,
           });
         }}
       />
@@ -3064,6 +3784,25 @@ export default function BookingsPage() {
           </div>
         </div>
       </Modal>
+      {/* Modal Xét Bù Trừ Phần Thưởng Khuyến Mãi (Quản lý & Nhân viên Lễ tân) */}
+      <PostPaymentRewardSettlementModal
+        isOpen={rewardModalState.isOpen}
+        onClose={() =>
+          setRewardModalState({
+            isOpen: false,
+            focusBookingId: null,
+            focusBookingCode: null,
+          })
+        }
+        focusBookingId={rewardModalState.focusBookingId}
+        focusBookingCode={rewardModalState.focusBookingCode}
+        onSettled={() => {
+          fetchBookings();
+          if (selectedBookingDetail) {
+            handleOpenDetail(selectedBookingDetail.id);
+          }
+        }}
+      />
     </div>
   );
 }

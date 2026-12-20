@@ -13,6 +13,7 @@ import {
   Eye,
   FileText,
   MessageSquare,
+  ShoppingBag,
   Sparkles,
   Star,
   XCircle,
@@ -32,8 +33,10 @@ import {
 } from '@/services/api/guest-conversations.api';
 import { StaffRatingForm } from '@/components/booking/StaffRatingForm';
 import { BookingBenefitPanel } from '@/components/promotions/BookingBenefitPanel';
+import { InStayServiceOrderModal } from '@/components/promotions/InStayServiceOrderModal';
 import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
 import { getSocket, REALTIME_EVENTS, RealtimeBookingStatusChanged } from '@/lib/socket';
+import { evaluateClientArrivalWindow } from '@/utils/late-arrival-window';
 
 const BACKEND_URL =
   'http://localhost:3001';
@@ -122,6 +125,7 @@ export default function BookingHistory() {
 
   // Đợt 5: Modal đánh giá nhân viên phục vụ theo từng giai đoạn (1-5 sao)
   const [ratingModalBooking, setRatingModalBooking] = useState<BookingHistoryType | null>(null);
+  const [serviceOrderBooking, setServiceOrderBooking] = useState<BookingHistoryType | null>(null);
 
   // Modal xem chi tiết đơn đặt phòng khi click vào Mã đơn hàng
   const [detailModal, setDetailModal] = useState<{
@@ -442,7 +446,24 @@ export default function BookingHistory() {
             </div>
           ))}
         </section>
-        <Footer />
+        {serviceOrderBooking && (
+        <InStayServiceOrderModal
+          isOpen={Boolean(serviceOrderBooking)}
+          onClose={() => setServiceOrderBooking(null)}
+          bookingId={serviceOrderBooking.id}
+          bookingCode={serviceOrderBooking.bookingCode}
+          onInvoiceCreated={(created) => {
+            toast.success(
+              'Đã tạo hóa đơn dịch vụ mới',
+              created.directPromotionDiscountAmount > 0
+                ? `${created.serviceName} (${created.invoiceCode}): đã giảm ngay -${created.directPromotionDiscountAmount.toLocaleString('vi-VN')} ₫ theo chương trình khuyến mãi. Thực thu: ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`
+                : `${created.serviceName} (${created.invoiceCode}): ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`,
+            );
+          }}
+        />
+      )}
+
+      <Footer />
       </div>
     );
   }
@@ -462,7 +483,24 @@ export default function BookingHistory() {
             </Link>
           </div>
         </section>
-        <Footer />
+        {serviceOrderBooking && (
+        <InStayServiceOrderModal
+          isOpen={Boolean(serviceOrderBooking)}
+          onClose={() => setServiceOrderBooking(null)}
+          bookingId={serviceOrderBooking.id}
+          bookingCode={serviceOrderBooking.bookingCode}
+          onInvoiceCreated={(created) => {
+            toast.success(
+              'Đã tạo hóa đơn dịch vụ mới',
+              created.directPromotionDiscountAmount > 0
+                ? `${created.serviceName} (${created.invoiceCode}): đã giảm ngay -${created.directPromotionDiscountAmount.toLocaleString('vi-VN')} ₫ theo chương trình khuyến mãi. Thực thu: ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`
+                : `${created.serviceName} (${created.invoiceCode}): ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`,
+            );
+          }}
+        />
+      )}
+
+      <Footer />
       </div>
     );
   }
@@ -604,10 +642,73 @@ export default function BookingHistory() {
 
                       <div className="mt-4">
                         <p className="font-bold text-[#1E4752]">
-                          {booking.roomName ??
+                          {booking.roomSummaryLabel ||
+                            booking.roomName ||
                             `Room ${booking.roomId}`}
                         </p>
                       </div>
+
+                      {Array.isArray(booking.orderTickets) && booking.orderTickets.length > 0 && (
+                        <div className="mt-3 rounded-2xl border border-[#1E4752]/15 bg-[#1E4752]/[0.025] p-3.5 space-y-2 tabular-nums">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-[#1E4752]">
+                              Danh sách mã vé thuộc hóa đơn ({booking.orderTickets.length} vé):
+                            </span>
+                            {booking.ticketSummary && booking.ticketSummary.waitingCleaningCount > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[11px]">
+                                <Clock className="w-3 h-3" />
+                                Đã nhận {booking.ticketSummary.checkedInCount}/{booking.ticketSummary.totalActiveTickets} · Chờ dọn {booking.ticketSummary.waitingCleaningCount} phòng (50 phút)
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {booking.orderTickets.map((tk) => (
+                              <div
+                                key={tk.id}
+                                className="flex items-center justify-between gap-2 rounded-xl bg-white border border-[#1E4752]/12 px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 font-bold text-[#1E4752]">
+                                    <span className="px-1.5 py-0.5 rounded bg-[#1E4752] text-[#E8A700] font-mono text-[11px]">
+                                      {tk.ticketLabel}
+                                    </span>
+                                    <span className="truncate">{tk.roomTypeName}</span>
+                                    {tk.allocatedRoomNumber && (
+                                      <span className="text-[11px] font-mono text-emerald-700">
+                                        (P.{tk.allocatedRoomNumber})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-[#1E4752]/70 mt-0.5">
+                                    Phân bổ: {Number(tk.allocatedPayableAmount || 0).toLocaleString('vi-VN')} ₫
+                                  </div>
+                                </div>
+                                <span
+                                  className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    tk.ticketStatus === 'CHECKED_IN'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : tk.ticketStatus === 'ARRIVED_WAITING_CLEANING'
+                                        ? 'bg-amber-100 text-amber-900'
+                                        : tk.ticketStatus === 'CHECKED_OUT'
+                                          ? 'bg-slate-200 text-slate-700'
+                                          : 'bg-[#1E4752]/10 text-[#1E4752]'
+                                  }`}
+                                >
+                                  {tk.ticketStatus === 'CHECKED_IN'
+                                    ? 'Đã nhận phòng'
+                                    : tk.ticketStatus === 'ARRIVED_WAITING_CLEANING'
+                                      ? 'Chờ dọn (50p)'
+                                      : tk.ticketStatus === 'CHECKED_OUT'
+                                        ? 'Đã trả phòng'
+                                        : tk.ticketStatus === 'CANCELLED'
+                                          ? 'Đã hủy'
+                                          : 'Chờ nhận'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {/* P2-02: Hiển thị lễ tân / bộ phận hiện hành đang chịu trách nhiệm hỗ trợ đơn đặt phòng */}
                       {booking.responsibleContact && (
@@ -683,87 +784,160 @@ export default function BookingHistory() {
                         </div>
                       </div>
 
-                      {/* BANNERS FOR PRESENCE (NO_SHOW, CLOSED_NO_SHOW, CHECKED_IN) */}
-                      {(booking.status === 'CONFIRMED' || booking.status === 'PENDING') &&
-                        booking.paymentStatus === 'PAID' &&
-                        !booking.actualCheckInAt &&
-                        new Date() < new Date(booking.checkOutAt) && (
-                          <div className="mt-4 rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/4 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div className="space-y-1">
-                              <h4 className="font-bold text-[#1E4752] text-xs flex items-center gap-1.5">
-                                <Clock className="w-3.5 h-3.5 text-[#1E4752]" />
-                                <span>Kế hoạch nhận phòng</span>
-                              </h4>
-                              {booking.lateArrivalExpectedAt ? (
-                                <p className="text-xs text-[#1E4752]/80 tabular-nums">
-                                  Bạn đã báo dự kiến đến lúc: <strong>{formatDate(booking.lateArrivalExpectedAt)}</strong>
-                                  {booking.lateArrivalNote ? ` ("${booking.lateArrivalNote}")` : ''}.
-                                </p>
-                              ) : (
-                                <p className="text-xs text-[#1E4752]/80">
-                                  Nếu bạn dự kiến đến muộn sau giờ nhận phòng tiêu chuẩn, hãy gửi thông báo để khách sạn chuẩn bị chu đáo nhất.
-                                </p>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLateNoticeModal({
-                                  isOpen: true,
-                                  booking,
-                                  expectedArrivalAt: toLocalDatetimeInput(booking.lateArrivalExpectedAt || booking.checkInAt),
-                                  note: booking.lateArrivalNote || '',
-                                  submitting: false,
-                                });
-                              }}
-                              className="shrink-0 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white shadow-2xs transition cursor-pointer"
-                            >
-                              {booking.lateArrivalExpectedAt ? 'Cập nhật giờ đến' : 'Báo dự kiến đến muộn'}
-                            </button>
-                          </div>
-                        )}
+                      {/* BANNERS FOR PRESENCE (BEFORE 14:00 KEEP SCHEDULE, 14:01 -> 12:30 FINAL DAY LATE CHECK-IN, >12:30 BLOCKED) */}
+                      {(() => {
+                        const custArrivalWin = evaluateClientArrivalWindow(
+                          booking,
+                          new Date(nowMs),
+                        );
 
-                      {booking.status === 'NO_SHOW' && (
-                        <div className="mt-4 rounded-xl border border-[#E8A700]/45 bg-[#E8A700]/12 p-4">
-                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                            <div className="space-y-1">
-                              <h4 className="font-bold text-[#1E4752] text-sm flex items-center gap-1.5">
-                                <Building2 className="w-4 h-4 text-[#1E4752]" />
-                                <span>Khách sạn đang tiếp tục giữ phòng cho bạn</span>
-                              </h4>
-                              <p className="text-xs text-[#1E4752]/80 leading-relaxed tabular-nums">
-                                Đơn đặt phòng của bạn đã thanh toán và được bảo đảm suất phòng cho đến hạn trả phòng (<strong>{formatDate(booking.checkOutAt)}</strong>). Khi đến khách sạn, bạn chỉ cần xuất trình mã <strong>{booking.bookingCode}</strong> tại quầy lễ tân để làm thủ tục nhận phòng.
-                              </p>
-                              {booking.lateArrivalExpectedAt && (
-                                <p className="mt-2 text-xs text-[#1E4752] bg-white/80 rounded-md p-2 border border-[#E8A700]/40 flex items-center gap-1.5 tabular-nums">
-                                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                        if (
+                          (booking.status === 'CONFIRMED' || booking.status === 'PENDING') &&
+                          booking.paymentStatus === 'PAID' &&
+                          !booking.actualCheckInAt
+                        ) {
+                          if (custArrivalWin.isBlockedPastCutoff) {
+                            return (
+                              <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-xs text-rose-900">
+                                <p className="font-bold flex items-center gap-1.5">
+                                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
                                   <span>
-                                    Bạn đã thông báo dự kiến đến lúc: <strong>{formatDate(booking.lateArrivalExpectedAt)}</strong>
-                                    {booking.lateArrivalNote ? ` ("${booking.lateArrivalNote}")` : ''}
+                                    Đã quá hạn chót nhận phòng ({formatDate(custArrivalWin.finalCutoffDate.toISOString())})
                                   </span>
                                 </p>
-                              )}
-                            </div>
-                            {new Date() < new Date(booking.checkOutAt) && (
+                                <p className="mt-1">
+                                  Đơn đặt phòng đã vượt quá 12:30 ngày lưu trú hạn chót mà chưa có lượt nhận phòng nên hệ thống đã khóa thủ tục nhận phòng và chuyển quầy lễ tân thu hồi hoàn trả phòng trống.
+                                </p>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div className="mt-4 rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/4 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="space-y-1">
+                                <h4 className="font-bold text-[#1E4752] text-xs flex items-center gap-1.5">
+                                  <Clock className="w-3.5 h-3.5 text-[#1E4752]" />
+                                  <span>
+                                    {custArrivalWin.isBeforeCheckInTime
+                                      ? 'Đang giữ nguyên lịch đặt phòng của bạn'
+                                      : custArrivalWin.isLateArrival
+                                        ? `Đang mở Check-in trễ (+${custArrivalWin.formattedDelay}) — Giữ phòng tới 12:30 ngày cuối`
+                                        : 'Đã tới giờ nhận phòng tiêu chuẩn'}
+                                  </span>
+                                </h4>
+                                {booking.lateArrivalExpectedAt ? (
+                                  <p className="text-xs text-[#1E4752]/80 tabular-nums">
+                                    Bạn đã báo dự kiến đến lúc:{' '}
+                                    <strong>{formatDate(booking.lateArrivalExpectedAt)}</strong>
+                                    {booking.lateArrivalNote ? ` ("${booking.lateArrivalNote}")` : ''}.
+                                  </p>
+                                ) : (
+                                  <p className="text-xs text-[#1E4752]/80 tabular-nums">
+                                    Phòng của bạn luôn được giữ cho tới hạn chót{' '}
+                                    <strong>
+                                      {formatDate(custArrivalWin.finalCutoffDate.toISOString())}
+                                    </strong>
+                                    . Nếu tới trễ (16:00, 22:00 hoặc sáng hôm sau), bạn có thể báo trước để lễ tân đón tiếp chu đáo.
+                                  </p>
+                                )}
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => {
                                   setLateNoticeModal({
                                     isOpen: true,
                                     booking,
-                                    expectedArrivalAt: toLocalDatetimeInput(booking.lateArrivalExpectedAt),
+                                    expectedArrivalAt: toLocalDatetimeInput(
+                                      booking.lateArrivalExpectedAt || booking.checkInAt,
+                                    ),
                                     note: booking.lateArrivalNote || '',
                                     submitting: false,
                                   });
                                 }}
-                                className="shrink-0 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#E8A700] hover:bg-[#d99b00] text-[#1E4752] shadow-2xs transition cursor-pointer"
+                                className="shrink-0 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white shadow-2xs transition cursor-pointer"
                               >
-                                {booking.lateArrivalExpectedAt ? 'Cập nhật giờ đến' : 'Báo dự kiến đến muộn'}
+                                {booking.lateArrivalExpectedAt
+                                  ? 'Cập nhật giờ đến trễ'
+                                  : 'Báo dự kiến Check-in trễ'}
                               </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
+                            </div>
+                          );
+                        }
+
+                        if (booking.status === 'NO_SHOW') {
+                          return (
+                            <div className="mt-4 rounded-xl border border-[#E8A700]/45 bg-[#E8A700]/12 p-4">
+                              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                                <div className="space-y-1">
+                                  <h4 className="font-bold text-[#1E4752] text-sm flex items-center gap-1.5">
+                                    <Building2 className="w-4 h-4 text-[#1E4752]" />
+                                    <span>
+                                      {custArrivalWin.isBlockedPastCutoff
+                                        ? 'Đã quá hạn chót 12:30 ngày lưu trú cuối — Đã khóa nhận phòng'
+                                        : 'Khách sạn vẫn đang giữ phòng để bạn Check-in muộn'}
+                                    </span>
+                                  </h4>
+                                  <p className="text-xs text-[#1E4752]/80 leading-relaxed tabular-nums">
+                                    {custArrivalWin.isBlockedPastCutoff ? (
+                                      <>
+                                        Đã qua hạn chót nhận phòng (
+                                        <strong>
+                                          {formatDate(custArrivalWin.finalCutoffDate.toISOString())}
+                                        </strong>
+                                        ) mà chưa có lượt nhận phòng nên hệ thống đã khóa nhận phòng và chuyển quầy lễ tân hoàn trả phòng trống.
+                                      </>
+                                    ) : (
+                                      <>
+                                        Đơn đặt phòng đã thanh toán của bạn được bảo lưu suất phòng cho đến hạn chót{' '}
+                                        <strong>
+                                          {formatDate(custArrivalWin.finalCutoffDate.toISOString())}
+                                        </strong>
+                                        . Khi tới khách sạn, bạn vẫn được làm thủ tục nhận phòng muộn bằng mã{' '}
+                                        <strong>{booking.bookingCode}</strong>.
+                                      </>
+                                    )}
+                                  </p>
+                                  {booking.lateArrivalExpectedAt && (
+                                    <p className="mt-2 text-xs text-[#1E4752] bg-white/80 rounded-md p-2 border border-[#E8A700]/40 flex items-center gap-1.5 tabular-nums">
+                                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                                      <span>
+                                        Bạn đã thông báo dự kiến đến lúc:{' '}
+                                        <strong>{formatDate(booking.lateArrivalExpectedAt)}</strong>
+                                        {booking.lateArrivalNote
+                                          ? ` ("${booking.lateArrivalNote}")`
+                                          : ''}
+                                      </span>
+                                    </p>
+                                  )}
+                                </div>
+                                {!custArrivalWin.isBlockedPastCutoff && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLateNoticeModal({
+                                        isOpen: true,
+                                        booking,
+                                        expectedArrivalAt: toLocalDatetimeInput(
+                                          booking.lateArrivalExpectedAt,
+                                        ),
+                                        note: booking.lateArrivalNote || '',
+                                        submitting: false,
+                                      });
+                                    }}
+                                    className="shrink-0 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#E8A700] hover:bg-[#d99b00] text-[#1E4752] shadow-2xs transition cursor-pointer"
+                                  >
+                                    {booking.lateArrivalExpectedAt
+                                      ? 'Cập nhật giờ đến trễ'
+                                      : 'Báo dự kiến Check-in trễ'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return null;
+                      })()}
 
                       {booking.status === 'CLOSED_NO_SHOW' && (
                         <div className="mt-4 rounded-xl border border-[#1E4752]/15 bg-[#1E4752]/4 p-3 text-xs text-[#1E4752]/75">
@@ -821,7 +995,11 @@ export default function BookingHistory() {
                         )}
 
                         {isPaidOrder && (
-                          <BookingBenefitPanel bookingId={booking.id} mode="CUSTOMER" />
+                          <BookingBenefitPanel
+                            bookingId={booking.id}
+                            bookingStatus={booking.status}
+                            mode="CUSTOMER"
+                          />
                         )}
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <div className="flex items-center gap-2">
@@ -881,6 +1059,20 @@ export default function BookingHistory() {
                                 >
                                   <MessageSquare className="w-3.5 h-3.5" />
                                   <span>Liên hệ / Hỗ trợ</span>
+                                </button>
+                              )}
+
+                            {isPaidOrder &&
+                              (booking.status === 'PENDING' ||
+                                booking.status === 'CONFIRMED' ||
+                                booking.status === 'CHECKED_IN') && (
+                                <button
+                                  type="button"
+                                  onClick={() => setServiceOrderBooking(booking)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#1E4752] text-white hover:bg-[#16363f] transition cursor-pointer"
+                                >
+                                  <ShoppingBag className="w-3.5 h-3.5 text-[#E8A700]" />
+                                  <span>Mua thêm dịch vụ phòng</span>
                                 </button>
                               )}
 
@@ -1034,7 +1226,16 @@ export default function BookingHistory() {
                   type="datetime-local"
                   value={lateNoticeModal.expectedArrivalAt}
                   min={lateNoticeModal.booking ? toLocalDatetimeInput(lateNoticeModal.booking.checkInAt) : undefined}
-                  max={lateNoticeModal.booking ? toLocalDatetimeInput(lateNoticeModal.booking.checkOutAt) : undefined}
+                  max={
+                    lateNoticeModal.booking
+                      ? toLocalDatetimeInput(
+                          new Date(
+                            new Date(lateNoticeModal.booking.checkOutAt).getTime() +
+                              30 * 60 * 1000,
+                          ).toISOString(),
+                        )
+                      : undefined
+                  }
                   onChange={(e) => setLateNoticeModal((prev) => ({ ...prev, expectedArrivalAt: e.target.value }))}
                   className="w-full rounded-xl border border-[#1E4752]/20 p-2.5 text-xs text-[#1E4752] focus:outline-none focus:ring-2 focus:ring-[#E8A700]/45"
                 />
@@ -1267,17 +1468,38 @@ export default function BookingHistory() {
                     </p>
                     <div className="divide-y divide-[#1E4752]/10">
                       {(detailModal.detail.serviceSnapshots || []).map((snap) => {
-                        const isFree = Boolean(snap.isComplimentary) || Number(snap.basePrice || 0) === 0;
+                        const paidQty = Number(snap.quantity || 0);
+                        const netPaid = Number(snap.totalAmount ?? 0);
+                        const unitPrice = Number(snap.unitPrice ?? snap.basePrice ?? 0);
+                        const discountAmt = Number(snap.discountAmount ?? 0);
+                        const includedQty = Number(snap.quotaIncluded ?? 0);
+                        const isPureFree =
+                          paidQty === 0 &&
+                          (Boolean(snap.isComplimentary) || netPaid === 0 || Number(snap.basePrice || 0) === 0);
                         return (
                           <div key={`snap-${snap.id}`} className="py-2 flex items-start justify-between gap-3 text-xs">
                             <div>
-                              <p className="font-semibold text-[#1E4752]">{snap.serviceName}</p>
+                              <p className="font-semibold text-[#1E4752]">
+                                {snap.serviceName}
+                                {snap.offerMode === 'INCLUDED_QUOTA' && includedQty > 0
+                                  ? ` (Đã gồm ${includedQty} ${snap.unit || 'suất'}${paidQty > 0 ? ` + mua thêm ${paidQty}` : ''})`
+                                  : paidQty > 0
+                                    ? ` (Mua thêm ×${paidQty} ${snap.unit || 'lần'})`
+                                    : ''}
+                              </p>
+                              {paidQty > 0 && discountAmt > 0 && (
+                                <p className="text-[11px] text-[#1E4752]/75 mt-0.5 tabular-nums">
+                                  Gốc: {(unitPrice * paidQty).toLocaleString('vi-VN')} ₫ · Đã giảm: -{discountAmt.toLocaleString('vi-VN')} ₫ · Thực thu: {netPaid.toLocaleString('vi-VN')} ₫
+                                </p>
+                              )}
                               {snap.note && <p className="text-[11px] text-[#1E4752]/70 mt-0.5">{snap.note}</p>}
                             </div>
                             <span className="shrink-0 font-bold tabular-nums">
-                              {isFree
-                                ? 'Miễn phí đi kèm'
-                                : `${Number(snap.basePrice || 0).toLocaleString('vi-VN')} ₫ / ${snap.unit || 'lần'}`}
+                              {isPureFree
+                                ? 'Đã bao gồm (0 ₫)'
+                                : paidQty > 0
+                                  ? `${netPaid.toLocaleString('vi-VN')} ₫`
+                                  : `${unitPrice.toLocaleString('vi-VN')} ₫ / ${snap.unit || 'lần'}`}
                             </span>
                           </div>
                         );
@@ -1347,6 +1569,23 @@ export default function BookingHistory() {
             )}
           </div>
         </div>
+      )}
+
+      {serviceOrderBooking && (
+        <InStayServiceOrderModal
+          isOpen={Boolean(serviceOrderBooking)}
+          onClose={() => setServiceOrderBooking(null)}
+          bookingId={serviceOrderBooking.id}
+          bookingCode={serviceOrderBooking.bookingCode}
+          onInvoiceCreated={(created) => {
+            toast.success(
+              'Đã tạo hóa đơn dịch vụ mới',
+              created.directPromotionDiscountAmount > 0
+                ? `${created.serviceName} (${created.invoiceCode}): đã giảm ngay -${created.directPromotionDiscountAmount.toLocaleString('vi-VN')} ₫ theo chương trình khuyến mãi. Thực thu: ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`
+                : `${created.serviceName} (${created.invoiceCode}): ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`,
+            );
+          }}
+        />
       )}
 
       <Footer />

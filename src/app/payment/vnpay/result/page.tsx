@@ -17,6 +17,7 @@ import FooterCommon from '@/components/common/FooterCommon';
 import { useToast } from '@/components/ui/Toast';
 import { apiClient } from '@/services/api/client';
 import { bookingApi } from '@/services/api/booking.api';
+import { clearInvoiceCart } from '@/utils/invoice-cart-storage';
 
 interface PaymentStatusPayload {
   bookingId?: string;
@@ -127,6 +128,7 @@ function PaymentResultContent() {
         if (pStatus === 'PAID' && (!hStatus || hStatus === 'COMMITTED')) {
           setPaymentStatus('PAID');
           if (typeof window !== 'undefined') {
+            clearInvoiceCart();
             sessionStorage.removeItem('traveleke_pending_order');
             sessionStorage.removeItem('traveleke_order_cutoff');
             sessionStorage.removeItem('traveleke_checkout_idempotency_key');

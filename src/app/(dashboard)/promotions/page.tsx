@@ -17,6 +17,7 @@ import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { PostPaymentRewardSettlementModal } from '@/components/promotions/PostPaymentRewardSettlementModal';
 import NotFound from '@/app/not-found';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { hotelsApi } from '@/services/api/hotels.api';
@@ -29,6 +30,7 @@ import {
   HotelPromotionEligibilityCatalog,
   HotelPromotionCatalogRoom,
   HotelPromotionCatalogService,
+  PostPaymentSupportCampaignPreview,
 } from '@/services/api/promotions.api';
 
 type RoomSelectionMode = 'ALL_ROOMS' | 'SELECTED_ROOMS';
@@ -56,14 +58,14 @@ function todayLocalDateStr(): string {
 function defaultStartDateTimeLocal(): string {
   const d = new Date();
   d.setDate(d.getDate() + 1);
-  d.setHours(8, 0, 0, 0);
+  d.setHours(0, 0, 0, 0);
   return toLocalDateTimeInputValue(d);
 }
 
 function defaultEndDateTimeLocal(): string {
   const d = new Date();
   d.setDate(d.getDate() + 4);
-  d.setHours(22, 0, 0, 0);
+  d.setHours(23, 59, 0, 0);
   return toLocalDateTimeInputValue(d);
 }
 
@@ -91,6 +93,27 @@ interface StaffHotelItem {
 interface AggregatedRoomService extends HotelPromotionCatalogService {
   includedInRoomIds: string[];
   includedInRoomNames: string[];
+  roomTierRuleLabels: string[];
+}
+
+function isPromotionEligiblePaidService(svc: HotelPromotionCatalogService): boolean {
+  const price = Number(
+    svc.paidUnitPrice ?? svc.effectiveUnitPrice ?? svc.basePrice ?? svc.catalogBasePrice ?? 0,
+  );
+  if (svc.eligibleForServicePromotion !== undefined) {
+    return Boolean(svc.eligibleForServicePromotion) && price > 0;
+  }
+  const mode = String(svc.offerMode || '').toUpperCase();
+  if (Boolean(svc.isGlobalComplimentary) || mode === 'GLOBAL_INCLUDED' || mode === 'NOT_OFFERED') {
+    return false;
+  }
+  if (mode === 'INCLUDED_ALL') {
+    return Boolean(svc.isFreeAllOnThisLuxuryTier) || (price > 0 && !Boolean(svc.isCatalogComplimentary));
+  }
+  if (mode === 'INCLUDED_QUOTA') {
+    return (svc.allowExtraPurchase === true || !Boolean(svc.isCatalogComplimentary)) && price > 0;
+  }
+  return !svc.isComplimentary && svc.canPurchase !== false && price > 0;
 }
 
 const BENEFIT_LABELS: Record<string, string> = {
@@ -212,8 +235,27 @@ export default function PromotionsManagementPage() {
   const [formMode, setFormMode] = useState<'create' | 'edit'>('create');
   const [editingCampaign, setEditingCampaign] = useState<PromotionCampaignItem | null>(null);
 
-  // Modal xem chi tiết nhanh (cho Nhân viên & Quản lý)
+  // Modal xem chi tiết nhanh (cho Nhân viên & Quản lý) + bảng tính xét bù cho đơn đã thanh toán trước
   const [detailCampaign, setDetailCampaign] = useState<PromotionCampaignItem | null>(null);
+  const [detailSupportPreview, setDetailSupportPreview] =
+    useState<PostPaymentSupportCampaignPreview | null>(null);
+  const [loadingSupportPreview, setLoadingSupportPreview] = useState(false);
+  const [rewardQueueOpen, setRewardQueueOpen] = useState(false);
+  const [rewardFocusBookingId, setRewardFocusBookingId] = useState<string | null>(null);
+
+  const openDetailModal = async (c: PromotionCampaignItem) => {
+    setDetailCampaign(c);
+    setDetailSupportPreview(null);
+    try {
+      setLoadingSupportPreview(true);
+      const preview = await promotionsApi.getCampaignPostPaymentSupportPreview(c.id);
+      setDetailSupportPreview(preview);
+    } catch {
+      setDetailSupportPreview(null);
+    } finally {
+      setLoadingSupportPreview(false);
+    }
+  };
 
   // Lựa chọn kiểu chương trình tách biệt: ROOM_RENTAL vs ROOM_SERVICE
   const [promotionKind, setPromotionKind] = useState<PromotionProgramKind>('ROOM_RENTAL');
@@ -399,13 +441,63 @@ export default function PromotionsManagementPage() {
     )[0];
   }, [activeSelectedRooms]);
 
-  // Hợp nhất toàn bộ dịch vụ CÓ THU PHÍ của khách sạn (mọi phòng có dịch vụ này cộng vào đơn sẽ được tính giảm giá)
+  // Hợp nhất CÁC DỊCH VỤ TRẢ TIỀN (> 0₫) thuộc các loại phòng tương ứng đang được chọn:
+  // - Bao gồm cả dịch vụ như Buffet / Spa mà ở hạng phòng cao cấp (Suite) có tặng sẵn 1..N suất đầu miễn phí và các suất sau mua thêm trả phí,
+  //   còn ở hạng phòng như Deluxe thì thu phí ngay từ suất thứ 1.
+  // - Chỉ loại bỏ các dịch vụ miễn phí mặc định hoàn toàn (Wi-Fi, Dọn phòng, Nước uống, Phòng chờ riêng 0đ).
   const billableRoomServices: AggregatedRoomService[] = useMemo(() => {
     const map = new Map<string, AggregatedRoomService>();
-    for (const room of catalogRooms) {
-      for (const svc of room.services || []) {
-        if (svc.isComplimentary || Number(svc.basePrice || 0) <= 0) continue;
+    for (const room of activeSelectedRooms) {
+      const candidateSvcs = room.paidServices || room.services || [];
+      for (const svc of candidateSvcs) {
+        if (!isPromotionEligiblePaidService(svc)) {
+          continue;
+        }
         const sid = String(svc.id);
+        const unitPrice = Number(svc.paidUnitPrice ?? svc.effectiveUnitPrice ?? svc.basePrice ?? 0);
+        const freeQty = Number(svc.includedFreeUnits ?? svc.includedQuantity ?? 0);
+        const isQuotaWithFreeFirst =
+          Boolean(svc.hasTierSponsoredFreeQuota) ||
+          (String(svc.offerMode || '').toUpperCase() === 'INCLUDED_QUOTA' && freeQty > 0);
+        const tierLabel = isQuotaWithFreeFirst
+          ? `${room.name} (tặng ${freeQty} ${svc.unit} đầu, giảm các ${svc.unit} mua thêm)`
+          : `${room.name} (giảm từ ${svc.unit} thứ 1)`;
+
+        const existing = map.get(sid);
+        if (existing) {
+          if (unitPrice > 0 && unitPrice < existing.basePrice) {
+            existing.basePrice = unitPrice;
+          }
+          if (!existing.includedInRoomIds.includes(String(room.id))) {
+            existing.includedInRoomIds.push(String(room.id));
+            existing.includedInRoomNames.push(room.name);
+            existing.roomTierRuleLabels.push(tierLabel);
+          }
+        } else {
+          map.set(sid, {
+            ...svc,
+            id: sid,
+            basePrice: unitPrice,
+            includedInRoomIds: [String(room.id)],
+            includedInRoomNames: [room.name],
+            roomTierRuleLabels: [tierLabel],
+          });
+        }
+      }
+    }
+    return [...map.values()];
+  }, [activeSelectedRooms]);
+
+  // Danh sách các dịch vụ miễn phí / mặc định hoàn toàn trên các phòng đã chọn (hiển thị khóa không cho chọn)
+  const excludedComplimentaryServices: AggregatedRoomService[] = useMemo(() => {
+    const paidIds = new Set(billableRoomServices.map((s) => String(s.id)));
+    const map = new Map<string, AggregatedRoomService>();
+    for (const room of activeSelectedRooms) {
+      const rawList = room.excludedComplimentaryServices || room.services || [];
+      for (const svc of rawList) {
+        const sid = String(svc.id);
+        if (paidIds.has(sid)) continue;
+        if (isPromotionEligiblePaidService(svc)) continue;
         const existing = map.get(sid);
         if (existing) {
           if (!existing.includedInRoomIds.includes(String(room.id))) {
@@ -416,15 +508,16 @@ export default function PromotionsManagementPage() {
           map.set(sid, {
             ...svc,
             id: sid,
-            basePrice: Number(svc.basePrice || 0),
+            basePrice: 0,
             includedInRoomIds: [String(room.id)],
             includedInRoomNames: [room.name],
+            roomTierRuleLabels: [],
           });
         }
       }
     }
     return [...map.values()];
-  }, [catalogRooms]);
+  }, [activeSelectedRooms, billableRoomServices]);
 
   // Danh sách các gói dịch vụ đang thực sự được áp dụng giảm giá (khi promotionKind === 'ROOM_SERVICE')
   const activeSelectedServices = useMemo(() => {
@@ -471,8 +564,8 @@ export default function PromotionsManagementPage() {
       const validSvcSet = new Set<string>();
       for (const r of catalogRooms) {
         if (nextRoomSet.has(String(r.id))) {
-          for (const s of r.services || []) {
-            if (!s.isComplimentary && Number(s.basePrice || 0) > 0) {
+          for (const s of r.paidServices || r.services || []) {
+            if (isPromotionEligiblePaidService(s)) {
               validSvcSet.add(String(s.id));
             }
           }
@@ -523,13 +616,15 @@ export default function PromotionsManagementPage() {
     if (!canManage) return;
     const kind = resolveCampaignKind(c);
     const pkg = c.packageConfig;
+    const scopedAllocatedRooms = Array.isArray(pkg?.allocatedRoomIds)
+      ? pkg.allocatedRoomIds.map(String)
+      : [];
     const resolvedRoomMode: RoomSelectionMode =
-      kind === 'ROOM_SERVICE'
-        ? 'ALL_ROOMS'
-        : pkg?.roomSelectionMode ||
-          (c.targetScope === 'ALL_ROOMS' || c.targetScope === 'ALL_SERVICES'
-            ? 'ALL_ROOMS'
-            : 'SELECTED_ROOMS');
+      pkg?.roomSelectionMode ||
+      (scopedAllocatedRooms.length > 0 ||
+      (Array.isArray(c.targetRoomIds) && c.targetRoomIds.length > 0)
+        ? 'SELECTED_ROOMS'
+        : 'ALL_ROOMS');
     const resolvedSvcMode: ServiceSelectionMode =
       pkg?.serviceSelectionMode === 'ALL_ROOM_SERVICES' || c.targetScope === 'ALL_SERVICES'
         ? 'ALL_ROOM_SERVICES'
@@ -568,6 +663,8 @@ export default function PromotionsManagementPage() {
     setSelectedRoomIds(
       Array.isArray(c.targetRoomIds) && c.targetRoomIds.length > 0
         ? c.targetRoomIds.map(String)
+        : scopedAllocatedRooms.length > 0
+        ? scopedAllocatedRooms
         : resolvedRoomMode === 'ALL_ROOMS'
         ? catalogRooms.map((r) => String(r.id))
         : [],
@@ -645,11 +742,14 @@ export default function PromotionsManagementPage() {
     }
 
     if (promotionKind === 'ROOM_SERVICE') {
+      if (activeSelectedRooms.length === 0) {
+        return 'Chương trình giảm giá dịch vụ bắt buộc phải chọn ít nhất 1 loại phòng tương ứng.';
+      }
       if (billableRoomServices.length === 0) {
-        return 'Khách sạn hiện chưa có gói dịch vụ có thu phí nào (> 0₫) để tạo chương trình giảm giá dịch vụ.';
+        return 'Các loại phòng đã chọn chỉ có dịch vụ miễn phí mặc định, không có dịch vụ trả phí nào (> 0₫) để tạo chương trình giảm giá dịch vụ.';
       }
       if (activeSelectedServices.length === 0) {
-        return 'Chương trình giảm giá dịch vụ bắt buộc phải chọn ít nhất 1 loại dịch vụ áp dụng.';
+        return 'Chương trình giảm giá dịch vụ bắt buộc phải chọn ít nhất 1 dịch vụ có trả phí áp dụng.';
       }
       if (useCustomServiceHours && serviceStartHour >= serviceEndHour) {
         return 'Giờ bắt đầu áp dụng gói dịch vụ phải nhỏ hơn giờ kết thúc.';
@@ -723,7 +823,7 @@ export default function PromotionsManagementPage() {
     const payload = {
       name: name.trim(),
       promotionKind,
-      roomSelectionMode: isRoomRental ? roomSelectionMode : ('ALL_ROOMS' as const),
+      roomSelectionMode,
       applyRoomDiscount: isRoomRental,
       applyServiceDiscount: !isRoomRental,
       serviceSelectionMode: isRoomRental ? ('NONE' as const) : serviceSelectionMode,
@@ -735,8 +835,7 @@ export default function PromotionsManagementPage() {
           ? ('ALL_ROOMS' as const)
           : ('ROOM_IDS' as const)
         : ('SERVICE_IDS' as const),
-      targetRoomIds:
-        isRoomRental && roomSelectionMode === 'SELECTED_ROOMS' ? selectedRoomIds : undefined,
+      targetRoomIds: roomSelectionMode === 'SELECTED_ROOMS' ? selectedRoomIds : undefined,
       targetServiceIds: effectiveTargetServiceIds,
       stayStartDate:
         formMode === 'edit' && editingMeta?.hasStarted
@@ -761,7 +860,11 @@ export default function PromotionsManagementPage() {
       retroactiveMode,
       packageConfig: {
         promotionKind,
-        roomSelectionMode: isRoomRental ? roomSelectionMode : ('ALL_ROOMS' as const),
+        roomSelectionMode,
+        allocatedRoomIds:
+          !isRoomRental && roomSelectionMode === 'SELECTED_ROOMS'
+            ? selectedRoomIds
+            : undefined,
         applyRoomDiscount: isRoomRental,
         applyServiceDiscount: !isRoomRental,
         serviceSelectionMode: isRoomRental ? ('NONE' as const) : serviceSelectionMode,
@@ -843,7 +946,7 @@ export default function PromotionsManagementPage() {
       await promotionsApi.activateCampaign(id);
       setNotice({
         type: 'success',
-        text: `Đã kích hoạt chiến dịch #${id} và đồng bộ quyền lợi các đơn hợp lệ.`,
+        text: `Đã kích hoạt chiến dịch #${id} và tự động cộng bù giá trị giảm vào số dư các khách hàng đang lưu trú thực tế tại phòng / có dùng dịch vụ trả phí hợp lệ.`,
       });
       await fetchHotelData();
     } catch (err: unknown) {
@@ -851,6 +954,29 @@ export default function PromotionsManagementPage() {
         type: 'error',
         text: extractErrMsg(err, 'Chặn kích hoạt do xung đột chồng chương trình'),
       });
+    }
+  };
+
+  const handleCompensateInStayHotel = async () => {
+    if (!hotelId || !canManage) return;
+    try {
+      setSubmitting(true);
+      const res = await promotionsApi.compensateInStayHotel(hotelId);
+      setNotice({
+        type: 'success',
+        text:
+          res.totalCompensatedAmount > 0
+            ? `Đã quét ${res.evaluatedInStayBookings} đơn đang lưu trú thực tế: cộng bù ${res.totalCompensatedAmount.toLocaleString('vi-VN')} ₫ vào số dư của ${res.compensatedBookingsCount} đơn đủ điều kiện.`
+            : `Đã quét ${res.evaluatedInStayBookings} đơn đang lưu trú thực tế: chưa phát sinh khoản giảm giá mới cần bù thêm vào số dư khách hàng.`,
+      });
+      await fetchHotelData();
+    } catch (err: unknown) {
+      setNotice({
+        type: 'error',
+        text: extractErrMsg(err, 'Không thể đồng bộ bù số dư ưu đãi khách đang ở'),
+      });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -890,17 +1016,24 @@ export default function PromotionsManagementPage() {
   const renderCampaignSummary = (c: PromotionCampaignItem) => {
     const meta = resolveCampaignEditMeta(c, canManage);
     const pkg = c.packageConfig;
+    const effectiveRoomIds =
+      Array.isArray(c.targetRoomIds) && c.targetRoomIds.length > 0
+        ? c.targetRoomIds
+        : Array.isArray(pkg?.allocatedRoomIds)
+        ? pkg.allocatedRoomIds
+        : [];
     const isRoomModeAll =
       pkg?.roomSelectionMode === 'ALL_ROOMS' ||
       c.targetScope === 'ALL_ROOMS' ||
-      c.targetScope === 'ALL_SERVICES';
+      (c.targetScope === 'ALL_SERVICES' && effectiveRoomIds.length === 0) ||
+      effectiveRoomIds.length === 0;
 
     const roomSummary = isRoomModeAll
       ? `Tất cả loại phòng (${catalogRooms.length || 'toàn khách sạn'})`
-      : `${(c.targetRoomIds || []).length} loại phòng: ${(c.targetRoomIds || [])
+      : `${effectiveRoomIds.length} loại phòng: ${effectiveRoomIds
           .map((id) => roomNameMap.get(String(id)) || `#${id}`)
           .slice(0, 3)
-          .join(', ')}${(c.targetRoomIds || []).length > 3 ? '…' : ''}`;
+          .join(', ')}${effectiveRoomIds.length > 3 ? '…' : ''}`;
 
     const serviceSummary =
       meta.kind === 'ROOM_SERVICE'
@@ -976,7 +1109,26 @@ export default function PromotionsManagementPage() {
                   onClick={() => openCreateModal('ROOM_SERVICE')}
                   leftIcon={<Sparkles className="w-4 h-4 text-sky-600 dark:text-sky-400" />}
                 >
-                  + Giảm giá dịch vụ phòng
+                  + Giảm giá dịch vụ trả phí
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setRewardFocusBookingId(null);
+                    setRewardQueueOpen(true);
+                  }}
+                  disabled={submitting || loading}
+                >
+                  Xét bù trừ thưởng KM
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleCompensateInStayHotel}
+                  disabled={submitting || loading}
+                >
+                  Bù số dư khách đang ở
                 </Button>
               </>
             )}
@@ -1255,7 +1407,7 @@ export default function PromotionsManagementPage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => setDetailCampaign(c)}
+                            onClick={() => void openDetailModal(c)}
                             leftIcon={<Eye className="w-3.5 h-3.5" />}
                           >
                             Xem
@@ -1443,6 +1595,74 @@ export default function PromotionsManagementPage() {
                 <div className="text-slate-500 dark:text-slate-400">
                   {BENEFIT_LABELS[detailCampaign.benefitKind] || detailCampaign.benefitKind}
                 </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-slate-900 dark:text-slate-100">
+                    Xét bù ưu đãi cho khách đã thanh toán trước (Không trừ hóa đơn gốc)
+                  </div>
+                  {detailSupportPreview && (
+                    <Badge variant="success" size="sm">
+                      Tổng hỗ trợ bổ sung:{' '}
+                      {detailSupportPreview.totalCampaignSupplementarySupportAmount.toLocaleString(
+                        'vi-VN',
+                      )}{' '}
+                      ₫
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {meta.kind === 'ROOM_RENTAL'
+                    ? 'Luồng 1 (Độc lập): Chỉ xét bù giảm giá tiền thuê phòng mỗi đêm cho đúng loại phòng khách đang thuê có đêm lưu trú trùng đợt chương trình.'
+                    : 'Luồng 2 (Độc lập): Chỉ xét bù giảm giá cho các dịch vụ CÓ TRẢ PHÍ (> 0 ₫) đang có trong chính loại phòng khách đang thuê và khách thực sự đã trả tiền trước khi chương trình diễn ra.'}
+                </div>
+
+                {loadingSupportPreview ? (
+                  <div className="h-12 w-full rounded-lg ops-skeleton" />
+                ) : detailSupportPreview && detailSupportPreview.bookings.length > 0 ? (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {detailSupportPreview.bookings.map((b) => (
+                      <div
+                        key={b.bookingId}
+                        className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-900 dark:text-slate-100">
+                            Đơn {b.bookingCode}
+                          </span>{' '}
+                          <span className="text-slate-500">
+                            (Hóa đơn gốc giữ nguyên:{' '}
+                            {b.originalInvoicePaidAmount.toLocaleString('vi-VN')} ₫ ·{' '}
+                            {b.bookingStatus})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                            Hỗ trợ bù: +{b.totalBookingSupportAmount.toLocaleString('vi-VN')} ₫
+                          </span>
+                          {b.additionalCalculatedSupportAmount > 0 && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setRewardFocusBookingId(b.bookingId);
+                                setRewardQueueOpen(true);
+                              }}
+                            >
+                              Xét bù trừ
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Hiện chưa có đơn đã thanh toán trước nào phát sinh khoản chênh lệch cần bù thêm cho chương trình này.
+                  </div>
+                )}
               </div>
 
               {meta.lockReason && (
@@ -1741,23 +1961,88 @@ export default function PromotionsManagementPage() {
                   )}
                 </>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="font-bold text-slate-900 dark:text-slate-100">
-                      3. Chọn các loại dịch vụ được giảm giá (Ít nhất 1 gói dịch vụ) *
+                      3. Chọn loại phòng tương ứng &amp; dịch vụ CÓ TRẢ PHÍ được giảm giá *
                     </div>
                     <Badge variant="info" size="sm">
-                      {activeSelectedServices.length}/{billableRoomServices.length} gói dịch vụ
+                      {activeSelectedServices.length}/{billableRoomServices.length} dịch vụ trả phí
                     </Badge>
                   </div>
 
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                    Bất kỳ loại dịch vụ nào được chọn giảm giá bên dưới thì <strong>mọi phòng trong khách sạn có dịch vụ này cộng vào đơn</strong> đều được tự động tính giảm giá theo tỷ lệ hoặc số tiền mặc định.
-                  </p>
+                  <div className="p-2.5 rounded-lg bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/70 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed space-y-1">
+                    <div>
+                      <strong>Ràng buộc dịch vụ trả phí:</strong> Chỉ áp dụng cho các dịch vụ bản chất là dịch vụ trả tiền (&gt; 0 ₫); không áp dụng cho tiện ích miễn phí mặc định hoàn toàn (Wi-Fi, dọn phòng, nước uống, phòng chờ 0 ₫).
+                    </div>
+                    <div>
+                      <strong>Quy tắc phân tầng (VD: Suite vs Deluxe cho Buffet / Spa):</strong> Nếu hạng phòng cao cấp (như <em>Suite</em>) có tặng sẵn 1 suất miễn phí đầu và các suất sau phải mua, dịch vụ đó <strong>vẫn được phép tạo chương trình giảm giá</strong> — hệ thống tự miễn phí suất tặng đầu của Suite và áp giảm giá cho các suất mua thêm; phòng không tặng suất miễn phí (như <em>Deluxe</em>) sẽ giảm ngay từ suất thứ 1.
+                    </div>
+                  </div>
+
+                  {/* Cho phép lọc phạm vi loại phòng tương ứng của chương trình giảm giá dịch vụ */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setRoomSelectionMode('ALL_ROOMS')}
+                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                        roomSelectionMode === 'ALL_ROOMS'
+                          ? 'border-sky-600 bg-sky-50/60 dark:bg-sky-950/30 text-slate-900 dark:text-slate-100'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <div className="font-semibold">
+                        Áp dụng cho tất cả loại phòng ({catalogRooms.length})
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRoomSelectionMode('SELECTED_ROOMS')}
+                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                        roomSelectionMode === 'SELECTED_ROOMS'
+                          ? 'border-sky-600 bg-sky-50/60 dark:bg-sky-950/30 text-slate-900 dark:text-slate-100'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <div className="font-semibold">
+                        Chọn loại phòng tương ứng cụ thể (≥ 1 phòng)
+                      </div>
+                    </button>
+                  </div>
+
+                  {roomSelectionMode === 'SELECTED_ROOMS' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 max-h-36 overflow-y-auto pr-1">
+                      {catalogRooms.map((room) => {
+                        const checked = selectedRoomIds.includes(String(room.id));
+                        return (
+                          <label
+                            key={room.id}
+                            className={`flex items-center gap-2 p-2 rounded-lg border transition-colors ${
+                              isFormHardLocked ? 'cursor-not-allowed' : 'cursor-pointer'
+                            } ${
+                              checked
+                                ? 'border-sky-500 bg-sky-50/40 dark:bg-sky-950/25'
+                                : 'border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleRoom(String(room.id))}
+                              className="rounded border-slate-300 dark:border-slate-700"
+                            />
+                            <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {room.name}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {billableRoomServices.length === 0 ? (
                     <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
-                      Khách sạn hiện chưa có gói dịch vụ có thu phí nào (&gt; 0 ₫).
+                      Các loại phòng đã chọn hiện chỉ có dịch vụ miễn phí mặc định, chưa có dịch vụ có trả phí nào (&gt; 0 ₫) để tạo chương trình giảm giá.
                     </div>
                   ) : (
                     <>
@@ -1772,7 +2057,7 @@ export default function PromotionsManagementPage() {
                           }`}
                         >
                           <div className="font-semibold">
-                            Tất cả dịch vụ thu phí của khách sạn ({billableRoomServices.length})
+                            Tất cả dịch vụ TRẢ PHÍ của phòng đã chọn ({billableRoomServices.length})
                           </div>
                         </button>
                         <button
@@ -1785,7 +2070,7 @@ export default function PromotionsManagementPage() {
                           }`}
                         >
                           <div className="font-semibold">
-                            Chọn từng loại dịch vụ cụ thể (≥ 1 dịch vụ)
+                            Chọn từng dịch vụ TRẢ PHÍ cụ thể (≥ 1 dịch vụ)
                           </div>
                         </button>
                       </div>
@@ -1816,10 +2101,10 @@ export default function PromotionsManagementPage() {
                                     {svc.name}
                                   </div>
                                   <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                    Giá gốc: {svc.basePrice.toLocaleString('vi-VN')} ₫ / {svc.unit}
+                                    Đơn giá trả phí: {svc.basePrice.toLocaleString('vi-VN')} ₫ / {svc.unit}
                                   </div>
-                                  <div className="text-[10px] text-sky-700 dark:text-sky-300 truncate mt-0.5">
-                                    Áp dụng cho mọi phòng cộng thêm ({svc.includedInRoomNames.join(', ')})
+                                  <div className="text-[10px] text-sky-700 dark:text-sky-300 mt-0.5 leading-snug">
+                                    {svc.roomTierRuleLabels.join(' · ')}
                                   </div>
                                 </div>
                               </label>
@@ -1870,6 +2155,28 @@ export default function PromotionsManagementPage() {
                         )}
                       </div>
                     </>
+                  )}
+
+                  {excludedComplimentaryServices.length > 0 && (
+                    <div className="p-2.5 rounded-lg bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <span>
+                          Đã loại trừ {excludedComplimentaryServices.length} dịch vụ miễn phí / mặc định có sẵn (không áp dụng giảm giá):
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {excludedComplimentaryServices.map((freeSvc) => (
+                          <span
+                            key={freeSvc.id}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] text-slate-500 dark:text-slate-400"
+                          >
+                            <span>{freeSvc.name}</span>
+                            <span className="text-slate-400 dark:text-slate-500">(Miễn phí mặc định)</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
@@ -2047,6 +2354,22 @@ export default function PromotionsManagementPage() {
           </div>
         </form>
       </Modal>
+
+      <PostPaymentRewardSettlementModal
+        isOpen={rewardQueueOpen}
+        onClose={() => {
+          setRewardQueueOpen(false);
+          setRewardFocusBookingId(null);
+        }}
+        hotelId={hotelId}
+        focusBookingId={rewardFocusBookingId}
+        onSettled={() => {
+          void fetchHotelData();
+          if (detailCampaign) {
+            void openDetailModal(detailCampaign);
+          }
+        }}
+      />
     </div>
   );
 }

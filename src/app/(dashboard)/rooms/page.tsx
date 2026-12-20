@@ -9,12 +9,13 @@ import { RoomCreateModal } from '@/features/rooms/components/RoomCreateModal';
 import { RoomEditModal } from '@/features/rooms/components/RoomEditModal';
 import { RoomDetailModal } from '@/features/rooms/components/RoomDetailModal';
 import { RoomGalleryModal } from '@/features/rooms/components/RoomGalleryModal';
+import { EarlyCheckInFeePolicyModal } from '@/components/booking/EarlyCheckInFeePolicyModal';
 import { useRooms } from '@/features/rooms/hooks/useRooms';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { hotelStaffApi } from '@/services/api/hotel-staff.api';
 import { Room, RoomStatus } from '@/types/room';
 import { roomsApi } from '@/services/api/rooms.api';
-import { Plus, RefreshCw } from 'lucide-react';
+import { Coins, Plus, RefreshCw } from 'lucide-react';
 
 interface StaffAssignmentItem {
   staffUserId?: string | number;
@@ -108,6 +109,12 @@ export default function RoomsPage() {
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Room | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [earlyFeePolicyOpen, setEarlyFeePolicyOpen] = useState(false);
+  const activePolicyHotelId = String(
+    selectedHotelId || manageableHotels[0]?.id || hotels[0]?.id || '',
+  );
+  const activePolicyHotelName =
+    hotels.find((h) => String(h.id) === activePolicyHotelId)?.name || undefined;
 
   const handleOpenDetail = (room: Room) => {
     setSelectedRoom(room);
@@ -176,6 +183,16 @@ export default function RoomsPage() {
             >
               Làm mới
             </Button>
+            {activePolicyHotelId && (
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<Coins className="h-3.5 w-3.5 text-amber-600" />}
+                onClick={() => setEarlyFeePolicyOpen(true)}
+              >
+                Quy định phí Check-in sớm
+              </Button>
+            )}
             {canCreateAny && (
               <Button
                 variant="primary"
@@ -243,6 +260,16 @@ export default function RoomsPage() {
         onClose={() => setGalleryModalOpen(false)}
         onSuccess={refresh}
       />
+
+      {activePolicyHotelId && (
+        <EarlyCheckInFeePolicyModal
+          isOpen={earlyFeePolicyOpen}
+          onClose={() => setEarlyFeePolicyOpen(false)}
+          hotelId={activePolicyHotelId}
+          hotelName={activePolicyHotelName}
+          onSaved={(msg) => showSuccessToast('Đã cập nhật quy định phí Check-in sớm', msg)}
+        />
+      )}
 
       <Modal
         isOpen={!!deleteTarget}

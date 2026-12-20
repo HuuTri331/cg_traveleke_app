@@ -1,16 +1,39 @@
 import { apiClient } from './client';
+import type { OrderTicketItem, OrderTicketSummary } from './orders-checkin.api';
+
+export interface CheckoutRoomLineItemPayload {
+  clientItemId?: string;
+  roomId: string;
+  roomCount: number;
+  adultsCount?: number;
+  childrenCount?: number;
+  totalGuests?: number;
+  guestNames?: string[];
+  selectedServices?: Array<{
+    serviceId: string;
+    quantity?: number;
+    totalQuantity?: number;
+    roomQuantities?: number[];
+  }>;
+}
 
 export interface CreateBookingData {
-  roomId: string;
+  roomId?: string;
   hotelId?: string;
   userId?: string;
   checkInAt: string;
   checkOutAt: string;
-  totalGuests: number;
+  totalGuests?: number;
   adultsCount?: number;
   childrenCount?: number;
-  selectedServices?: Array<{ serviceId: string; quantity: number }>;
-  roomCount: number;
+  selectedServices?: Array<{
+    serviceId: string;
+    quantity?: number;
+    totalQuantity?: number;
+    roomQuantities?: number[];
+  }>;
+  roomCount?: number;
+  items?: CheckoutRoomLineItemPayload[];
   contactName: string;
   contactEmail: string;
   contactPhone: string;
@@ -44,6 +67,18 @@ export interface BookingPaymentGateStatus {
   canRetryExpiredPayment?: boolean;
 }
 
+export interface BookingInvoiceLineItem {
+  id: string;
+  bookingId: string;
+  roomId: string;
+  roomName?: string;
+  roomImage?: string | null;
+  quantity: number;
+  pricePerNight: string;
+  nights: number;
+  subtotal: string;
+}
+
 export interface BookingHistory {
   id: string;
   bookingCode: string;
@@ -62,6 +97,10 @@ export interface BookingHistory {
   createdAt: string;
   roomId: string;
   roomName?: string;
+  roomSummaryLabel?: string;
+  bookingLines?: BookingInvoiceLineItem[];
+  orderTickets?: OrderTicketItem[];
+  ticketSummary?: OrderTicketSummary | null;
   roomImage?: string | null;
   hotelName?: string;
   hotelAddress?: string;
@@ -151,6 +190,11 @@ export interface AdminBookingItem {
   assignmentStatus?: 'ASSIGNMENT_PENDING' | 'ASSIGNED' | 'UNASSIGNED_CRITICAL' | string;
   assignmentReason?: string;
   assignmentVersion?: number;
+  roomName?: string;
+  roomSummaryLabel?: string;
+  bookingLines?: BookingInvoiceLineItem[];
+  orderTickets?: OrderTicketItem[];
+  ticketSummary?: OrderTicketSummary | null;
 }
 
 export interface BookingStatusLogItem {
@@ -171,8 +215,17 @@ export interface BookingDetailServiceSnapshot {
   categoryName?: string | null;
   unit?: string;
   basePrice?: string | number;
+  unitPrice?: string | number;
+  quantity?: number;
+  discountAmount?: string | number;
+  totalAmount?: string | number;
   isComplimentary?: boolean | number;
+  offerMode?: 'GLOBAL_INCLUDED' | 'INCLUDED_ALL' | 'INCLUDED_QUOTA' | 'PAID_ADDON' | string | null;
+  benefitSource?: 'HOTEL_COMMON' | 'ROOM_TIER' | string | null;
+  quotaCycle?: 'PER_NIGHT' | 'PER_STAY' | 'UNLIMITED' | string | null;
   quotaIncluded?: number | null;
+  quotaUsed?: number | null;
+  quotaPerNight?: number | null;
   status?: string;
   note?: string | null;
 }

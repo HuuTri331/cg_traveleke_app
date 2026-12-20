@@ -12,7 +12,11 @@ import { RoomServicesPicker } from './RoomServicesPicker';
 import { BED_TYPES, ROOM_STATUS_OPTIONS } from '@/lib/constants';
 import { slugify } from '@/lib/utils';
 import { roomsApi } from '@/services/api/rooms.api';
-import { CreateRoomInput, RoomStatus } from '@/types/room';
+import {
+  CreateRoomInput,
+  RoomServiceTierAssignmentInput,
+  RoomStatus,
+} from '@/types/room';
 import { Hotel } from '@/types/hotel';
 import { BedDouble, Users, DollarSign } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
@@ -51,7 +55,20 @@ export function RoomCreateModal({
   const [newFiles, setNewFiles] = useState<File[]>([]);
   const [primaryNewIndex, setPrimaryNewIndex] = useState<number>(0);
   const [autoSlug, setAutoSlug] = useState(true);
-  const [selectedServiceIds, setSelectedServiceIds] = useState<number[]>([]);
+  const [serviceAssignments, setServiceAssignments] = useState<RoomServiceTierAssignmentInput[]>([]);
+  const [policyValidation, setPolicyValidation] = useState<{
+    isValid: boolean;
+    includedCount: number;
+    minRequired: 2 | 3;
+    missingCount: number;
+    paidAddonCount: number;
+  }>({
+    isValid: false,
+    includedCount: 0,
+    minRequired: 3,
+    missingCount: 3,
+    paidAddonCount: 0,
+  });
 
   const [formData, setFormData] = useState<CreateRoomInput>({
     hotelId:
@@ -114,7 +131,7 @@ export function RoomCreateModal({
       setNewFiles([]);
       setPrimaryNewIndex(0);
       setAutoSlug(true);
-      setSelectedServiceIds([]);
+      setServiceAssignments([]);
     });
     return () => {
       cancelled = true;
@@ -144,10 +161,10 @@ export function RoomCreateModal({
       error('Không hợp lệ', 'Số lượng giường tối đa là 2 giường.');
       return;
     }
-    if (!selectedServiceIds || selectedServiceIds.length === 0) {
+    if (!policyValidation.isValid) {
       error(
-        'Thiếu dịch vụ trong phòng',
-        'Khi tạo mới loại phòng, bắt buộc phải chọn ít nhất 1 dịch vụ trong phòng (dịch vụ đi kèm miễn phí hoặc gói dịch vụ phải trả thêm tiền).',
+        'Chưa đủ quyền lợi đã bao gồm tối thiểu',
+        `Hạng phòng hiện mới có ${policyValidation.includedCount}/${policyValidation.minRequired} dịch vụ đã bao gồm (còn thiếu ${policyValidation.missingCount} quyền lợi; dịch vụ bán thêm không tính vào mức tối thiểu).`,
       );
       return;
     }
@@ -164,7 +181,7 @@ export function RoomCreateModal({
         availableRooms: Number(formData.availableRooms),
         bedCount: Number(formData.bedCount),
         roomSize: formData.roomSize ? Number(formData.roomSize) : null,
-        serviceIds: selectedServiceIds,
+        serviceAssignments,
       });
 
       // Batch upload all selected images for this room
@@ -205,9 +222,21 @@ export function RoomCreateModal({
           <Select
             label="Thuộc Khách sạn *"
             value={formData.hotelId}
-            onChange={(e) =>
-              setFormData((prev) => ({ ...prev, hotelId: Number(e.target.value) }))
-            }
+            onChange={(e) => {
+              const nextHotelId = Number(e.target.value);
+              if (
+                nextHotelId !== Number(formData.hotelId) &&
+                serviceAssignments.length > 0 &&
+                typeof window !== 'undefined'
+              ) {
+                const ok = window.confirm(
+                  'Đổi khách sạn sẽ xóa các quyền lợi riêng đang chọn để nạp lại đúng danh mục và chính sách dịch vụ của khách sạn mới. Tiếp tục?',
+                );
+                if (!ok) return;
+                setServiceAssignments([]);
+              }
+              setFormData((prev) => ({ ...prev, hotelId: nextHotelId }));
+            }}
             options={hotels.map((h) => ({ value: h.id, label: `${h.name} (#${h.id})` }))}
             required
           />
@@ -378,14 +407,13 @@ export function RoomCreateModal({
           helperText="Tải tối đa 5 ảnh cho phòng nghỉ. Bấm vào biểu tượng ngôi sao để chọn ảnh làm đại diện chính."
         />
 
-        {/* Hàng 9: Dịch vụ & Tiện ích kèm theo phòng (Miễn phí mặc định & Có phí) */}
+        {/* Hàng 9: Quyền lợi theo hạng phòng & Dịch vụ bán thêm */}
         <RoomServicesPicker
-          selectedServiceIds={selectedServiceIds}
-          onChange={setSelectedServiceIds}
-          defaultCheckComplimentary={true}
+          assignments={serviceAssignments}
+          onChangeAssignments={setServiceAssignments}
           hotelId={formData.hotelId}
           required={true}
-          helperNotice="Bắt buộc có ít nhất 1 dịch vụ trong phòng (dịch vụ miễn phí đi kèm hoặc gói dịch vụ phải trả thêm tiền)."
+          onValidityChange={setPolicyValidation}
         />
 
         {/* Hàng 10: Mô tả */}
