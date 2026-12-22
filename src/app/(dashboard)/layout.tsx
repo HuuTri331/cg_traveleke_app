@@ -8,14 +8,7 @@ import { Header } from '@/components/dashboard/Header';
 import NotFound from '@/app/not-found';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
-import { hotelStaffApi } from '@/services/api/hotel-staff.api';
 import { cn } from '@/lib/utils';
-
-interface StaffAssignmentGuardRow {
-  staffUserId?: string | number;
-  status?: string;
-  staffRole?: string;
-}
 
 export default function DashboardLayout({
   children,
@@ -26,15 +19,44 @@ export default function DashboardLayout({
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mounted, setMounted] = useState(false);
-  const { isLoading, isAuthenticated, isAdmin, user } = useAuth();
+  const {
+    isLoading,
+    isAuthenticated,
+    isAdmin,
+    isHotelManager,
+    isReceptionist,
+    defaultLandingRoute,
+    user,
+  } = useAuth();
   const { isCustomerAuthenticated } = useCustomerAuth();
 
   const isPromotionsRoute =
     pathname === '/promotions' || Boolean(pathname?.startsWith('/promotions/'));
 
-  const [promoManagerState, setPromoManagerState] = useState<
-    'idle' | 'checking' | 'allowed' | 'blocked'
-  >('idle');
+  const isDashboardRoot = pathname === '/dashboard';
+
+  const isStaffPerformanceRoute =
+    pathname === '/staff-performance' ||
+    Boolean(pathname?.startsWith('/staff-performance/'));
+
+  const isManagerOrAdminOnlyRoute =
+    pathname === '/hotel-statistics' ||
+    Boolean(pathname?.startsWith('/hotel-statistics/')) ||
+    isStaffPerformanceRoute ||
+    pathname === '/kpi-management' ||
+    Boolean(pathname?.startsWith('/kpi-management/')) ||
+    pathname === '/staff-requests/management' ||
+    Boolean(pathname?.startsWith('/staff-requests/management/')) ||
+    pathname === '/top-searched-hotels' ||
+    Boolean(pathname?.startsWith('/top-searched-hotels/'));
+
+  const isAdminOnlyRoute =
+    pathname === '/staff' ||
+    Boolean(pathname?.startsWith('/staff/')) ||
+    pathname === '/hotel-staff' ||
+    Boolean(pathname?.startsWith('/hotel-staff/')) ||
+    pathname === '/staff-skills' ||
+    Boolean(pathname?.startsWith('/staff-skills/'));
 
   useEffect(() => {
     let active = true;
@@ -50,7 +72,6 @@ export default function DashboardLayout({
     if (!mounted || isLoading) return;
 
     if (!isAuthenticated || user?.role === 'CUSTOMER') {
-      // Bất kỳ khách hàng hoặc người truy cập trái phép nào cố tình gõ đường dẫn /promotions đều trả về 404 Not Found
       if (isPromotionsRoute) {
         return;
       }
@@ -59,43 +80,49 @@ export default function DashboardLayout({
       } else {
         router.replace('/login');
       }
-    }
-  }, [mounted, isLoading, isAuthenticated, isCustomerAuthenticated, isPromotionsRoute, user, router]);
-
-  useEffect(() => {
-    if (!mounted || isLoading || !isPromotionsRoute) return;
-    if (!isAuthenticated || user?.role === 'CUSTOMER') return;
-    if (isAdmin) {
-      Promise.resolve().then(() => setPromoManagerState('allowed'));
       return;
     }
 
-    let active = true;
-    Promise.resolve().then(async () => {
-      if (!active) return;
-      setPromoManagerState('checking');
-      try {
-        const res = await hotelStaffApi.getAll();
-        if (!active) return;
-        const rows = Array.isArray(res.data) ? (res.data as StaffAssignmentGuardRow[]) : [];
-        const hasManagerRole = rows.some((s) => {
-          const roleUpper = String(s.staffRole || '').toUpperCase();
-          return (
-            String(s.staffUserId) === String(user?.id) &&
-            s.status === 'ACTIVE' &&
-            (roleUpper === 'MANAGER' || roleUpper === 'QUAN_LY')
-          );
-        });
-        setPromoManagerState(hasManagerRole ? 'allowed' : 'blocked');
-      } catch {
-        if (active) setPromoManagerState('blocked');
-      }
-    });
+    // 1. Khi đăng nhập vào /dashboard:
+    // - Nhân viên lễ tân -> vào thẳng trang Quản lý khách hàng (/customers)
+    // - Quản lý khách sạn -> vào thẳng trang Thống kê dữ liệu của khách sạn đó (/hotel-statistics)
+    if (isDashboardRoot && !isAdmin) {
+      router.replace(isHotelManager ? '/hotel-statistics' : '/customers');
+      return;
+    }
 
-    return () => {
-      active = false;
-    };
-  }, [mounted, isLoading, isPromotionsRoute, isAuthenticated, isAdmin, user?.id, user?.role]);
+    // 2. Chặn các route chỉ dành cho Admin hệ thống
+    if (isAdminOnlyRoute && !isAdmin) {
+      router.replace(defaultLandingRoute);
+      return;
+    }
+
+    // 3. Chặn nhân viên lễ tân truy cập các route quản lý khách sạn
+    // (Nếu cố vào /staff-performance của quản lý sẽ đưa thẳng về trang /profile cá nhân của chính nhân viên đó)
+    if (isManagerOrAdminOnlyRoute && isReceptionist) {
+      if (isStaffPerformanceRoute) {
+        router.replace('/profile');
+      } else {
+        router.replace('/customers');
+      }
+    }
+  }, [
+    mounted,
+    isLoading,
+    isAuthenticated,
+    isCustomerAuthenticated,
+    isPromotionsRoute,
+    isDashboardRoot,
+    isAdminOnlyRoute,
+    isManagerOrAdminOnlyRoute,
+    isStaffPerformanceRoute,
+    isAdmin,
+    isHotelManager,
+    isReceptionist,
+    defaultLandingRoute,
+    user,
+    router,
+  ]);
 
   if (!mounted || isLoading) {
     return (
@@ -140,21 +167,25 @@ export default function DashboardLayout({
     return null;
   }
 
-  if (isPromotionsRoute && !isAdmin) {
-    if (promoManagerState === 'idle' || promoManagerState === 'checking') {
-      return (
-        <div className="min-h-dvh bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
-          <div className="h-64 w-full max-w-lg rounded-2xl ops-skeleton" />
-        </div>
-      );
-    }
-    if (promoManagerState === 'blocked') {
-      return (
-        <div className="min-h-dvh bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
-          <NotFound />
-        </div>
-      );
-    }
+  if (isPromotionsRoute && !isAdmin && !isHotelManager) {
+    return (
+      <div className="min-h-dvh bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
+        <NotFound />
+      </div>
+    );
+  }
+
+  // Tránh nháy nội dung trước khi router.replace hoàn tất chuyển hướng vai trò
+  if (
+    (isDashboardRoot && !isAdmin) ||
+    (isAdminOnlyRoute && !isAdmin) ||
+    (isManagerOrAdminOnlyRoute && isReceptionist)
+  ) {
+    return (
+      <div className="min-h-dvh bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="h-64 w-full max-w-lg rounded-2xl ops-skeleton" />
+      </div>
+    );
   }
 
   return (

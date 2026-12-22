@@ -90,7 +90,7 @@ export function PresenceTimeline({ bookingId }: PresenceTimelineProps) {
       case 'NO_SHOW_MARKED':
         return {
           icon: <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />,
-          title: 'Đánh dấu khách vắng mặt (No-show)',
+          title: 'Đánh dấu khách vắng mặt chưa nhận phòng',
           bgColor: 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60',
           textColor: 'text-amber-800 dark:text-amber-300',
         };
@@ -118,7 +118,7 @@ export function PresenceTimeline({ bookingId }: PresenceTimelineProps) {
       default:
         return {
           icon: <Clock className="h-3.5 w-3.5 text-slate-500" />,
-          title: type,
+          title: 'Ghi nhận sự kiện lưu trú',
           bgColor: 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700',
           textColor: 'text-slate-700 dark:text-slate-300',
         };

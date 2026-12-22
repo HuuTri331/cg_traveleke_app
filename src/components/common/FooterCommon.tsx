@@ -56,7 +56,7 @@ export default function FooterCommon() {
             </div>
             <div>
               <h4 className="text-sm font-bold text-white">Giữ phòng tức thì</h4>
-              <p className="text-xs text-white/75">Khóa phòng chống đặt trùng 15 phút</p>
+              <p className="text-xs text-white/75">Khóa phòng chống đặt trùng 20 phút</p>
             </div>
           </div>
         </div>

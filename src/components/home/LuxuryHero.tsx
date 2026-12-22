@@ -74,7 +74,7 @@ export default function LuxuryHero({
               <div className="flex items-start gap-3">
                 <Clock className="w-5 h-5 text-[#E8A700] shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-sm font-bold text-white tabular-nums">Giữ phòng độc quyền 15 phút</p>
+                  <p className="text-sm font-bold text-white tabular-nums">Giữ phòng độc quyền 20 phút</p>
                   <p className="text-xs text-white/75 mt-0.5">
                     Chống đặt trùng ngay cả khi chỉ còn duy nhất 1 phòng trống.
                   </p>

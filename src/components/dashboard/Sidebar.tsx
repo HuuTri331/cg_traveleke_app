@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
+  BarChart3,
   Building2,
   BedDouble,
   Layers,
@@ -27,18 +28,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { hotelStaffApi } from '@/services/api/hotel-staff.api';
 import { cn } from '@/lib/utils';
 
 export interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
-}
-
-interface StaffAssignmentLite {
-  staffUserId?: string | number;
-  status?: string;
-  staffRole?: string;
 }
 
 interface SidebarMenuItem {
@@ -50,46 +44,69 @@ interface SidebarMenuItem {
 
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const pathname = usePathname();
-  const { user, isAdmin } = useAuth();
-  const [isHotelManager, setIsHotelManager] = React.useState(false);
-
-  React.useEffect(() => {
-    const checkManagerRole = async () => {
-      if (isAdmin) {
-        setIsHotelManager(true);
-        return;
-      }
-      if (!user?.id) return;
-      try {
-        const res = await hotelStaffApi.getAll();
-        if (res.data && Array.isArray(res.data)) {
-          const hasManagerRole = (res.data as StaffAssignmentLite[]).some(
-            (s) =>
-              String(s.staffUserId) === String(user.id) &&
-              s.status === 'ACTIVE' &&
-              (s.staffRole === 'MANAGER' || s.staffRole === 'QUAN_LY'),
-          );
-          setIsHotelManager(hasManagerRole);
-        }
-      } catch {
-        setIsHotelManager(false);
-      }
-    };
-    void checkManagerRole();
-  }, [user?.id, isAdmin]);
+  const {
+    user,
+    isAdmin,
+    isHotelManager,
+    isReceptionist,
+    defaultLandingRoute,
+  } = useAuth();
 
   const canManageHotel = isAdmin || isHotelManager;
 
+  const roleBadgeText = isAdmin
+    ? 'Admin'
+    : isHotelManager
+      ? 'Quản lý KS'
+      : 'Lễ tân';
+
+  const roleFullLabel = isAdmin
+    ? 'Quản trị viên hệ thống'
+    : isHotelManager
+      ? 'Quản lý khách sạn'
+      : 'Nhân viên lễ tân';
+
   const menuSections: { title: string; items: SidebarMenuItem[] }[] = [
     {
-      title: 'Điều hành trực nhật',
+      title: isReceptionist
+        ? 'Quầy lễ tân & khách hàng'
+        : isHotelManager
+          ? 'Thống kê & điều hành khách sạn'
+          : 'Điều hành trực nhật',
       items: [
-        {
-          label: 'Tổng quan hệ thống',
-          href: '/dashboard',
-          icon: <LayoutDashboard className="h-4.5 w-4.5" />,
-          exact: true,
-        },
+        ...(isAdmin
+          ? [
+              {
+                label: 'Tổng quan hệ thống',
+                href: '/dashboard',
+                icon: <LayoutDashboard className="h-4.5 w-4.5" />,
+                exact: true,
+              },
+            ]
+          : []),
+        ...(canManageHotel
+          ? [
+              {
+                label: 'Thống kê dữ liệu khách sạn',
+                href: '/hotel-statistics',
+                icon: <BarChart3 className="h-4.5 w-4.5" />,
+              },
+              {
+                label: 'Thống kê hiệu suất nhân viên',
+                href: '/staff-performance',
+                icon: <Users className="h-4.5 w-4.5" />,
+              },
+            ]
+          : []),
+        ...(isReceptionist
+          ? [
+              {
+                label: 'Quản lý khách hàng',
+                href: '/customers',
+                icon: <UserCheck className="h-4.5 w-4.5" />,
+              },
+            ]
+          : []),
         {
           label: 'Điều hành hôm nay',
           href: '/today',
@@ -126,6 +143,11 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       title: 'Nhân sự, KPI & phê duyệt',
       items: [
         {
+          label: 'Hồ sơ & hiệu suất của tôi',
+          href: '/profile',
+          icon: <UserCheck className="h-4.5 w-4.5" />,
+        },
+        {
           label: 'KPI của tôi',
           href: '/my-kpi',
           icon: <Award className="h-4.5 w-4.5" />,
@@ -135,6 +157,11 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
           href: '/staff-requests',
           icon: <CalendarOff className="h-4.5 w-4.5" />,
           exact: true,
+        },
+        {
+          label: 'Đề xuất & duyệt hạn mức',
+          href: '/approvals',
+          icon: <ShieldCheck className="h-4.5 w-4.5" />,
         },
         ...(canManageHotel
           ? [
@@ -153,11 +180,6 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
                 href: '/promotions',
                 icon: <Sparkles className="h-4.5 w-4.5" />,
               },
-              {
-                label: 'Xét duyệt hạn mức',
-                href: '/approvals',
-                icon: <ShieldCheck className="h-4.5 w-4.5" />,
-              },
             ]
           : []),
       ],
@@ -165,11 +187,15 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
     {
       title: 'Danh mục lưu trú',
       items: [
-        {
-          label: 'Khách hàng',
-          href: '/customers',
-          icon: <UserCheck className="h-4.5 w-4.5" />,
-        },
+        ...(!isReceptionist
+          ? [
+              {
+                label: 'Khách hàng',
+                href: '/customers',
+                icon: <UserCheck className="h-4.5 w-4.5" />,
+              },
+            ]
+          : []),
         {
           label: 'Khách sạn',
           href: '/hotels',
@@ -190,11 +216,15 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
           href: '/services',
           icon: <Sparkles className="h-4.5 w-4.5" />,
         },
-        {
-          label: 'Xu hướng tìm kiếm',
-          href: '/top-searched-hotels',
-          icon: <TrendingUp className="h-4.5 w-4.5" />,
-        },
+        ...(canManageHotel
+          ? [
+              {
+                label: 'Xu hướng tìm kiếm',
+                href: '/top-searched-hotels',
+                icon: <TrendingUp className="h-4.5 w-4.5" />,
+              },
+            ]
+          : []),
       ],
     },
     ...(isAdmin
@@ -239,7 +269,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
         )}
       >
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-          <Link href="/dashboard" className="flex items-center gap-3 group">
+          <Link href={defaultLandingRoute} className="flex items-center gap-3 group">
             <div className="flex h-9.5 w-9.5 items-center justify-center rounded-xl bg-brand-600 text-[#E8A700] font-display font-bold text-lg shadow-2xs">
               T
             </div>
@@ -251,10 +281,12 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
                     'text-[10px] px-1.5 py-0.5 rounded-md font-semibold',
                     isAdmin
                       ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
-                      : 'bg-brand-50 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300',
+                      : isHotelManager
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        : 'bg-brand-50 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300',
                   )}
                 >
-                  {isAdmin ? 'Admin' : 'Staff'}
+                  {roleBadgeText}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -334,7 +366,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
                 <ShieldCheck className="h-3 w-3 text-brand-600 dark:text-brand-400 shrink-0" />
-                <span>{isAdmin ? 'Quản trị viên' : 'Nhân viên vận hành'}</span>
+                <span>{roleFullLabel}</span>
               </p>
             </div>
           </Link>

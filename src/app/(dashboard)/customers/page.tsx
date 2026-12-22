@@ -417,26 +417,28 @@ export default function CustomersManagementPage() {
                             <Eye className="h-4 w-4" />
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => handleToggleStatus(customer)}
-                            disabled={isUpdating}
-                            className={cn(
-                              'rounded-lg p-1.5 transition cursor-pointer',
-                              customer.status === 'ACTIVE'
-                                ? 'text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30 dark:hover:text-red-400'
-                                : 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800',
-                            )}
-                            title={customer.status === 'ACTIVE' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}
-                          >
-                            {isUpdating ? (
-                              <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
-                            ) : customer.status === 'ACTIVE' ? (
-                              <Lock className="h-4 w-4" />
-                            ) : (
-                              <Unlock className="h-4 w-4" />
-                            )}
-                          </button>
+                          {currentUser?.role === 'ADMIN' && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleStatus(customer)}
+                              disabled={isUpdating}
+                              className={cn(
+                                'rounded-lg p-1.5 transition cursor-pointer',
+                                customer.status === 'ACTIVE'
+                                  ? 'text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30 dark:hover:text-red-400'
+                                  : 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800',
+                              )}
+                              title={customer.status === 'ACTIVE' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}
+                            >
+                              {isUpdating ? (
+                                <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+                              ) : customer.status === 'ACTIVE' ? (
+                                <Lock className="h-4 w-4" />
+                              ) : (
+                                <Unlock className="h-4 w-4" />
+                              )}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

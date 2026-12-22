@@ -286,7 +286,7 @@ function ProcessOrderContent() {
       setSecondsLeft(remaining);
       if (remaining <= 0) {
         clearInterval(timer);
-        if (bookingIdParam && existingOrderGate) {
+        if (bookingIdParam) {
           setExistingOrderGate((prev) =>
             prev
               ? {
@@ -298,18 +298,32 @@ function ProcessOrderContent() {
                 }
               : prev,
           );
+          bookingApi
+            .getPaymentStatus(bookingIdParam)
+            .then((fresh) => setExistingOrderGate(fresh))
+            .catch(() => {});
+          toast.warning(
+            'Đã hết thời hạn thanh toán 20 phút',
+            'Đơn hàng đã hết hạn giữ chỗ. Bạn có thể bấm "Thanh toán lại" ngay bên dưới.',
+          );
         } else {
-          alert('Đã hết thời hạn giữ phòng tạm thời. Vui lòng chọn lại phòng.');
-          router.push('/hotels_home');
+          if (typeof window !== 'undefined') {
+            sessionStorage.removeItem('traveleke_order_cutoff');
+          }
+          toast.warning(
+            'Đã quá thời hạn giữ chỗ 20 phút',
+            'Phiên giữ hạn thanh toán 20 phút đã hết hạn. Vui lòng kiểm tra tại Đơn hàng của tôi để Thanh toán lại hoặc chọn lại phòng.',
+          );
+          router.push('/booking-history');
         }
       }
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [bookingIdParam, existingOrderGate, router]);
+  }, [bookingIdParam, existingOrderGate, router, toast]);
 
   const timerDisplay = useMemo(() => {
-    if (secondsLeft === null) return '15:00';
+    if (secondsLeft === null) return '20:00';
     const mins = Math.floor(secondsLeft / 60);
     const secs = secondsLeft % 60;
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
@@ -1169,6 +1183,63 @@ function ProcessOrderContent() {
                   </Link>
                 </div>
               </div>
+            ) : existingOrderGate.cancellationStatus === 'PENDING' &&
+              existingOrderGate.bookingStatus !== 'CANCELLED' ? (
+              <div className="text-center">
+                <div className="w-14 h-14 rounded-2xl bg-[#E8A700]/20 text-[#1E4752] flex items-center justify-center mx-auto mb-4">
+                  <Clock className="w-7 h-7" />
+                </div>
+                <span className="inline-block rounded-full bg-[#E8A700]/25 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#1E4752] mb-2">
+                  Chờ xác nhận hủy
+                </span>
+                <h1 className="font-display text-2xl font-bold text-[#1E4752] mb-2">
+                  Đơn hàng {existingOrderGate.bookingCode} đang chờ lễ tân xác nhận hủy
+                </h1>
+                <p className="text-sm text-[#1E4752]/80 leading-relaxed mb-4">
+                  Quý khách đã gửi yêu cầu hủy đơn đặt phòng này. Trong thời gian chờ nhân viên lễ tân khách sạn phản hồi xác nhận hủy đơn, cổng thanh toán tạm khóa để tránh thanh toán nhầm.
+                </p>
+                {existingOrderGate.cancellationReason && (
+                  <div className="rounded-2xl border border-[#1E4752]/15 bg-[#1E4752]/4 p-4 text-left text-xs text-[#1E4752] leading-relaxed mb-6">
+                    <span className="font-bold">Lý do hủy đã gửi:</span>{' '}
+                    <span>{existingOrderGate.cancellationReason}</span>
+                  </div>
+                )}
+                <Link
+                  href="/booking-history"
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#1E4752] px-6 py-3 text-sm font-bold text-white hover:bg-[#E8A700] hover:text-[#1E4752] transition"
+                >
+                  Theo dõi trạng thái tại Đơn hàng của tôi
+                </Link>
+              </div>
+            ) : existingOrderGate.bookingStatus === 'CANCELLED' ? (
+              <div className="text-center">
+                <div className="w-14 h-14 rounded-2xl bg-[#1E4752]/10 text-[#1E4752] flex items-center justify-center mx-auto mb-4">
+                  <AlertTriangle className="w-7 h-7 text-[#E8A700]" />
+                </div>
+                <span className="inline-block rounded-full bg-[#1E4752]/10 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#1E4752] mb-2">
+                  Đã hủy bỏ
+                </span>
+                <h1 className="font-display text-2xl font-bold text-[#1E4752] mb-2">
+                  Đơn đặt phòng {existingOrderGate.bookingCode} đã được hủy bỏ
+                </h1>
+                <p className="text-sm text-[#1E4752]/75 leading-relaxed mb-6">
+                  Hóa đơn đặt phòng này đã được xác nhận hủy bỏ và hoàn trả phòng trống cùng dịch vụ đi kèm. Quý khách có thể kiểm tra thông tin đối chiếu tại mục Đơn hàng của tôi hoặc đặt đơn mới.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-3 justify-center">
+                  <Link
+                    href="/booking-history"
+                    className="inline-flex items-center justify-center rounded-2xl bg-[#1E4752] px-6 py-3 text-sm font-bold text-white hover:bg-[#E8A700] hover:text-[#1E4752] transition"
+                  >
+                    Xem đối chiếu tại Đơn hàng của tôi
+                  </Link>
+                  <Link
+                    href="/hotels_home"
+                    className="inline-flex items-center justify-center rounded-2xl border border-[#1E4752]/20 px-5 py-3 text-sm font-bold text-[#1E4752] hover:bg-[#1E4752]/5 transition"
+                  >
+                    Đặt phòng mới
+                  </Link>
+                </div>
+              </div>
             ) : existingOrderGate.canResumePayment ? (
               <div className="text-center">
                 <div className="w-14 h-14 rounded-2xl bg-[#E8A700]/20 text-[#1E4752] flex items-center justify-center mx-auto mb-4">
@@ -1189,14 +1260,22 @@ function ProcessOrderContent() {
                     {Number(existingOrderGate.estimatedTotal).toLocaleString('vi-VN')} VND
                   </strong>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleResumeOrRetryExistingOrder}
-                  disabled={resumingExistingOrder}
-                  className="lux-press w-full rounded-2xl bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] py-3.5 px-6 text-sm font-extrabold text-white transition cursor-pointer disabled:opacity-60"
-                >
-                  {resumingExistingOrder ? 'Đang kết nối cổng VNPay...' : 'Tiếp tục hoàn tất thanh toán ngay'}
-                </button>
+                <div className="flex flex-col gap-3">
+                  <button
+                    type="button"
+                    onClick={handleResumeOrRetryExistingOrder}
+                    disabled={resumingExistingOrder}
+                    className="lux-press w-full rounded-2xl bg-[#1E4752] hover:bg-[#E8A700] hover:text-[#1E4752] py-3.5 px-6 text-sm font-extrabold text-white transition cursor-pointer disabled:opacity-60"
+                  >
+                    {resumingExistingOrder ? 'Đang kết nối cổng VNPay...' : 'Tiếp tục hoàn tất thanh toán ngay'}
+                  </button>
+                  <Link
+                    href="/booking-history"
+                    className="inline-flex items-center justify-center rounded-2xl border border-[#1E4752]/20 py-3 px-5 text-xs sm:text-sm font-bold text-[#1E4752] hover:bg-[#1E4752]/5 transition"
+                  >
+                    Về Đơn hàng của tôi (hoặc Hủy đơn đặt nhầm)
+                  </Link>
+                </div>
               </div>
             ) : existingOrderGate.canRetryExpiredPayment ? (
               <div className="text-center">
@@ -1204,14 +1283,66 @@ function ProcessOrderContent() {
                   <RotateCcw className="w-7 h-7 text-[#E8A700]" />
                 </div>
                 <span className="inline-block rounded-full bg-[#1E4752]/10 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#1E4752] mb-2">
-                  Đơn hàng hết hạn thanh toán
+                  Đã hết hạn thanh toán (20 phút)
                 </span>
                 <h1 className="font-display text-2xl font-bold text-[#1E4752] mb-2">
-                  Mở lại lượt thanh toán cho đơn {existingOrderGate.bookingCode}
+                  Thanh toán lại cho đơn {existingOrderGate.bookingCode}
                 </h1>
-                <p className="text-sm text-[#1E4752]/75 leading-relaxed mb-6">
-                  Phiên thanh toán 15 phút trước đó của đơn hàng đã hết hạn. Quý khách có thể bấm nút bên dưới để hệ thống kiểm tra lại phòng trống và mở lượt thanh toán mới cho đơn này.
+                <p className="text-sm text-[#1E4752]/75 leading-relaxed mb-4">
+                  Phiên giữ hạn thanh toán 20 phút trước đó đã hết hạn. Quý khách có thể bấm <strong>Thanh toán lại</strong> bên dưới để mở lượt thanh toán VNPay 20 phút mới cho phòng và các dịch vụ trả phí đi kèm (nếu có).
                 </p>
+
+                {existingOrderGate.retryPricing?.hasAuthoritativeLines && (
+                  <div className="rounded-2xl border border-[#1E4752]/15 bg-[#1E4752]/[0.03] p-4 mb-5 text-left text-xs space-y-2 tabular-nums">
+                    <div className="flex justify-between">
+                      <span className="text-[#1E4752]/75">Tiền phòng ban đầu khi đặt:</span>
+                      <span className="font-bold text-[#1E4752]">
+                        {existingOrderGate.retryPricing.roomBaseTotal.toLocaleString('vi-VN')} ₫
+                      </span>
+                    </div>
+
+                    {existingOrderGate.retryPricing.paidServiceLines.length > 0 && (
+                      <div className="space-y-1 pt-1 border-t border-[#1E4752]/10">
+                        <span className="text-[#1E4752]/75 block font-semibold">
+                          Dịch vụ trả phí mua kèm trong hóa đơn:
+                        </span>
+                        {existingOrderGate.retryPricing.paidServiceLines.map((sl) => (
+                          <div key={String(sl.snapshotId)} className="flex justify-between pl-2">
+                            <span>
+                              • {sl.serviceName} × {sl.quantity} {sl.unit}
+                            </span>
+                            <span className="font-semibold">
+                              {sl.baseGrossAmount.toLocaleString('vi-VN')} ₫
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Chỉ hiển thị ưu đãi nếu chương trình giảm giá hiện VẪN CÒN hiệu lực; nếu đã hết hiệu lực thì ẩn hoàn toàn! */}
+                    {existingOrderGate.retryPricing.discountTotal > 0 &&
+                      existingOrderGate.retryPricing.activeCampaigns.length > 0 && (
+                        <div className="pt-1.5 border-t border-[#1E4752]/10 space-y-1 text-emerald-700 font-bold">
+                          {existingOrderGate.retryPricing.activeCampaigns.map((ac) => (
+                            <div key={ac.campaignId} className="flex justify-between">
+                              <span>Ưu đãi đang áp dụng ({ac.name || ac.code}):</span>
+                              <span>-{ac.discountAmount.toLocaleString('vi-VN')} ₫</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                    <div className="pt-2 border-t border-[#1E4752]/15 flex items-center justify-between text-sm">
+                      <span className="font-bold text-[#1E4752]">
+                        Tổng thanh toán lại (VNPay 20 phút):
+                      </span>
+                      <strong className="text-base font-extrabold text-[#1E4752]">
+                        {existingOrderGate.retryPricing.payableTotal.toLocaleString('vi-VN')} ₫
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-col sm:flex-row gap-3">
                   <button
                     type="button"
@@ -1219,13 +1350,13 @@ function ProcessOrderContent() {
                     disabled={resumingExistingOrder}
                     className="lux-press flex-1 rounded-2xl bg-[#E8A700] hover:bg-[#E8A700]/90 py-3.5 px-6 text-sm font-extrabold text-[#1E4752] transition cursor-pointer disabled:opacity-60"
                   >
-                    {resumingExistingOrder ? 'Đang mở lượt thanh toán mới...' : 'Thanh toán lại đơn hàng này'}
+                    {resumingExistingOrder ? 'Đang mở lượt thanh toán 20 phút mới...' : 'Thanh toán lại đơn hàng này'}
                   </button>
                   <Link
                     href="/booking-history"
                     className="inline-flex items-center justify-center rounded-2xl border border-[#1E4752]/20 px-5 py-3.5 text-sm font-bold text-[#1E4752] hover:bg-[#1E4752]/5 transition"
                   >
-                    Về danh sách đơn
+                    Về danh sách / Hủy đơn
                   </Link>
                 </div>
               </div>
@@ -1977,7 +2108,7 @@ function ProcessOrderContent() {
                   </div>
                   <div>
                     <span className="text-xs font-bold text-[#1E4752] block">
-                      Khóa phòng chống đặt trùng 15 phút
+                      Khóa phòng chống đặt trùng 20 phút
                     </span>
                     <span className="text-xs-plus text-[#1E4752]/80 font-medium block">
                       Hiện còn {bookingData.availableRooms || 1} phòng trống

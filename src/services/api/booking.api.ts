@@ -1,5 +1,7 @@
 import { apiClient } from './client';
 import type { OrderTicketItem, OrderTicketSummary } from './orders-checkin.api';
+import type { InStayServiceInvoiceItem } from './in-stay-service-orders.api';
+import type { BundledPaidServiceItem } from './prebooked-bundled-services.api';
 
 export interface CheckoutRoomLineItemPayload {
   clientItemId?: string;
@@ -44,6 +46,47 @@ export interface CreateBookingData {
   priceHash?: string;
 }
 
+export interface RetryServiceLinePreview {
+  snapshotId: string | number;
+  serviceId: string;
+  serviceName: string;
+  unit: string;
+  quantity: number;
+  baseUnitPrice: number;
+  baseGrossAmount: number;
+  discountAmount: number;
+  payableAmount: number;
+  activeCampaignId: string | null;
+  activeCampaignCode: string | null;
+  activeCampaignName: string | null;
+}
+
+export interface RetryPricingPreview {
+  hasAuthoritativeLines: boolean;
+  roomBaseTotal: number;
+  roomDiscountTotal: number;
+  roomPayableTotal: number;
+  servicesGrossTotal: number;
+  servicesDiscountTotal: number;
+  servicesPayableTotal: number;
+  originalGrossTotal: number;
+  discountTotal: number;
+  previousPayableTotal: number;
+  payableTotal: number;
+  promotionChanged: boolean;
+  hadExpiredPromotionsRemoved: boolean;
+  expiredCampaignCodes: string[];
+  activeCampaigns: Array<{
+    campaignId: string;
+    code: string;
+    name: string;
+    version: number;
+    benefitKind: string;
+    discountAmount: number;
+  }>;
+  paidServiceLines: RetryServiceLinePreview[];
+}
+
 export interface BookingPaymentGateStatus {
   bookingId: string;
   bookingCode: string;
@@ -59,12 +102,16 @@ export interface BookingPaymentGateStatus {
   holdExpiresAt: string | null;
   paymentCutoffAt: string | null;
   estimatedTotal: number;
+  retryPricing?: RetryPricingPreview | null;
   latestAttemptNo: number;
   vnpTransactionNo: string | null;
   paidAt?: string | null;
   isAlreadyPaid?: boolean;
   canResumePayment?: boolean;
   canRetryExpiredPayment?: boolean;
+  cancellationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | string | null;
+  cancellationRequestId?: string | null;
+  cancellationReason?: string | null;
 }
 
 export interface BookingInvoiceLineItem {
@@ -101,6 +148,9 @@ export interface BookingHistory {
   bookingLines?: BookingInvoiceLineItem[];
   orderTickets?: OrderTicketItem[];
   ticketSummary?: OrderTicketSummary | null;
+  inStayServiceInvoices?: InStayServiceInvoiceItem[];
+  bundledPaidServices?: BundledPaidServiceItem[];
+  retryPricing?: RetryPricingPreview | null;
   roomImage?: string | null;
   hotelName?: string;
   hotelAddress?: string;
@@ -115,10 +165,24 @@ export interface BookingHistory {
   holdStatus?: string | null;
   actualCheckInAt?: string | null;
   actualCheckOutAt?: string | null;
+  lateCheckInRecoveredAt?: string | null;
   noShowAt?: string | null;
   noShowClosedAt?: string | null;
   lateArrivalExpectedAt?: string | null;
   lateArrivalNote?: string | null;
+  cancelledAt?: string | null;
+  cancellationRequestId?: string | null;
+  cancellationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | string | null;
+  cancellationReason?: string | null;
+  cancellationRequesterType?: 'CUSTOMER' | 'STAFF' | 'ADMIN' | string | null;
+  cancellationRequestedBy?: string | null;
+  cancellationRequestedByName?: string | null;
+  cancellationReviewedBy?: string | null;
+  cancellationReviewedByName?: string | null;
+  cancellationReviewedAt?: string | null;
+  cancellationReviewNote?: string | null;
+  cancellationRefundAmount?: string | number | null;
+  cancellationRequestedAt?: string | null;
   responsibleContact?: {
     publicName: string;
     roleLabel: string;
@@ -195,6 +259,21 @@ export interface AdminBookingItem {
   bookingLines?: BookingInvoiceLineItem[];
   orderTickets?: OrderTicketItem[];
   ticketSummary?: OrderTicketSummary | null;
+  inStayServiceInvoices?: InStayServiceInvoiceItem[];
+  bundledPaidServices?: BundledPaidServiceItem[];
+  retryPricing?: RetryPricingPreview | null;
+  cancellationRequestId?: string | null;
+  cancellationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | string | null;
+  cancellationReason?: string | null;
+  cancellationRequesterType?: 'CUSTOMER' | 'STAFF' | 'ADMIN' | string | null;
+  cancellationRequestedBy?: string | null;
+  cancellationRequestedByName?: string | null;
+  cancellationReviewedBy?: string | null;
+  cancellationReviewedByName?: string | null;
+  cancellationReviewedAt?: string | null;
+  cancellationReviewNote?: string | null;
+  cancellationRefundAmount?: string | number | null;
+  cancellationRequestedAt?: string | null;
 }
 
 export interface BookingStatusLogItem {
@@ -286,7 +365,6 @@ export interface DashboardStatistics {
   estimatedGrossBookingValue?: number;
   bookedSales?: number;
   realizedRevenue?: number;
-  directFrontDeskSales?: number;
   websiteSales?: number;
   monthlyBookings: number;
   monthlyRevenue: number;
@@ -299,11 +377,6 @@ export interface StaffPerformanceData {
     email?: string;
     role?: string;
     phone?: string;
-  };
-  directSales: {
-    bookingsCount: number;
-    netAmount: number;
-    cancelledAmount: number;
   };
   operations: {
     totalHandledBookings: number;
@@ -471,30 +544,6 @@ export const bookingApi = {
     data: { staffUserId: string; note?: string }
   ): Promise<{ success: boolean; message: string; data?: unknown }> => {
     const response = await apiClient.patch(`/bookings/${bookingId}/reassign`, data);
-    return response.data;
-  },
-
-  // ===============================
-  // LỄ TÂN TẠO ĐƠN TRỰC TIẾP (Walk-in / Phone)
-  // (Section 02.14, 16.1, 17.2, 17.3)
-  // ===============================
-  createFrontDeskBooking: async (
-    data: {
-      roomId: string;
-      checkInAt: string;
-      checkOutAt: string;
-      totalGuests: number;
-      roomCount: number;
-      contactName: string;
-      contactEmail: string;
-      contactPhone: string;
-      bookingSource: 'WALK_IN' | 'PHONE';
-      specialRequest?: string;
-      note?: string;
-      callReference?: string;
-    }
-  ): Promise<{ message: string; data: unknown }> => {
-    const response = await apiClient.post('/bookings/front-desk', data);
     return response.data;
   },
 

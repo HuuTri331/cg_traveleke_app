@@ -8,6 +8,11 @@ import {
 } from '@/services/api/promotions.api';
 import { servicesApi, ServiceRequest } from '@/services/api/services.api';
 import { Button } from '@/components/ui/Button';
+import {
+  translateBenefitStatusVi,
+  translateRefundModeVi,
+  translateServiceRequestStatusVi,
+} from '@/utils/status-labels-vi';
 import { InStayServiceOrderModal } from './InStayServiceOrderModal';
 
 interface BookingBenefitPanelProps {
@@ -62,9 +67,7 @@ export function BookingBenefitPanel({
 
   const effectiveBookingStatus =
     bookingStatus || folio?.postPaymentSupportPreview?.bookingStatus || '';
-  const canOrderInStayServices =
-    !effectiveBookingStatus ||
-    ['PENDING', 'CONFIRMED', 'CHECKED_IN'].includes(effectiveBookingStatus);
+  const canOrderInStayServices = effectiveBookingStatus === 'CHECKED_IN';
 
   const loadFolio = useCallback(async () => {
     try {
@@ -223,7 +226,7 @@ export function BookingBenefitPanel({
       case 'FAILED':
         return 'Thất bại';
       default:
-        return status || 'Đang xử lý';
+        return translateBenefitStatusVi(status);
     }
   };
 
@@ -298,7 +301,7 @@ export function BookingBenefitPanel({
               onClick={() => setIsServiceOrderModalOpen(true)}
             >
               <ShoppingBag className="w-3.5 h-3.5 mr-1" />
-              Mua thêm dịch vụ (Giảm ngay nếu có KM)
+              Đặt mua sử dụng dịch vụ phòng
             </Button>
           )}
           <Button size="sm" variant="outline" disabled={submitting} onClick={handleEvaluate}>
@@ -334,7 +337,10 @@ export function BookingBenefitPanel({
         <>
           {mode === 'STAFF' && folio.isDemoMode !== false && (
             <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 font-medium flex flex-wrap items-center justify-between gap-2">
-              <span>Chế độ đối soát hoàn tiền: {folio.refundProviderMode || 'MOCK'}</span>
+              <span>
+                Chế độ đối soát hoàn tiền:{' '}
+                {translateRefundModeVi(folio.refundProviderMode)}
+              </span>
               {Number(folio.simulatedRefundedAmount || 0) > 0 && (
                 <span className="tabular-nums font-semibold">
                   Đã mô phỏng hoàn: {Number(folio.simulatedRefundedAmount).toLocaleString('vi-VN')} ₫
@@ -491,7 +497,8 @@ export function BookingBenefitPanel({
                 <div className="font-semibold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-1.5">
                   <span>{acc.note || BENEFIT_KIND_LABELS[acc.benefitKind] || `Quyền lợi #${acc.id}`}</span>
                   <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-medium">
-                    {ACCOUNT_STATUS_LABELS[acc.status] || acc.status}
+                    {ACCOUNT_STATUS_LABELS[acc.status] ||
+                      translateBenefitStatusVi(acc.status)}
                   </span>
                   {acc.sourceType === 'IN_STAY_BALANCE_COMPENSATION' && (
                     <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-semibold">
@@ -591,7 +598,9 @@ export function BookingBenefitPanel({
                         : Number(r.totalPrice || 0);
                     return (
                       <option key={r.id} value={String(r.id)}>
-                        #{r.id} - {r.serviceName} (Còn thu: {due.toLocaleString('vi-VN')} ₫ - {r.status})
+                        #{r.id} - {r.serviceName} (Còn thu:{' '}
+                        {due.toLocaleString('vi-VN')} ₫ -{' '}
+                        {translateServiceRequestStatusVi(r.status)})
                       </option>
                     );
                   })}
@@ -627,10 +636,7 @@ export function BookingBenefitPanel({
         onInvoiceCreated={(created) => {
           setNotice({
             type: 'success',
-            text:
-              created.directPromotionDiscountAmount > 0
-                ? `Đã tạo hóa đơn dịch vụ ${created.invoiceCode} (${created.serviceName}): giảm ngay -${created.directPromotionDiscountAmount.toLocaleString('vi-VN')} ₫ theo chương trình khuyến mãi lúc tạo hóa đơn. Thanh toán thực tế: ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`
-                : `Đã tạo và thanh toán hóa đơn dịch vụ ${created.invoiceCode} (${created.serviceName}): ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`,
+            text: `Đã ghi nhận hóa đơn dịch vụ ${created.invoiceCode} — Đang chờ nhân viên lễ tân kiểm tra & xác nhận sang trạng thái Sẵn sàng đáp ứng.`,
           });
           void loadFolio();
         }}

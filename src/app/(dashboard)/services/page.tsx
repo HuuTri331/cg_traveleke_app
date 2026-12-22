@@ -26,6 +26,12 @@ import {
   Wrench,
   Lock,
   Unlock,
+  ShoppingBag,
+  Clock,
+  Ban,
+  CreditCard,
+  Check,
+  MailCheck,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useToast } from '@/components/ui/Toast';
@@ -43,6 +49,15 @@ import {
   ServiceStats,
   ServicePolicyImpactPreview,
 } from '@/services/api/services.api';
+import {
+  inStayServiceOrdersApi,
+  InStayServiceInvoiceItem,
+} from '@/services/api/in-stay-service-orders.api';
+import {
+  prebookedBundledServicesApi,
+  BundledPaidServiceItem,
+} from '@/services/api/prebooked-bundled-services.api';
+import { getSocket, REALTIME_EVENTS } from '@/lib/socket';
 
 interface ManagedHotelOption {
   id: number;
@@ -734,14 +749,23 @@ export default function ServicesManagementPage() {
 
   const [roleChecked, setRoleChecked] = useState(false);
   const [hotelOptions, setHotelOptions] = useState<ManagedHotelOption[]>([]);
+  const [isHotelManagerRole, setIsHotelManagerRole] = useState(false);
   const [selectedHotelId, setSelectedHotelId] = useState<number | 'ALL'>('ALL');
 
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [roomServices, setRoomServices] = useState<RoomService[]>([]);
+  const [serviceOrders, setServiceOrders] = useState<InStayServiceInvoiceItem[]>([]);
+  const [bundledServices, setBundledServices] = useState<BundledPaidServiceItem[]>([]);
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>('ALL');
+  const [bundledPhaseFilter, setBundledPhaseFilter] = useState<string>('ALL');
+  const [actingOrderId, setActingOrderId] = useState<string | null>(null);
+  const [actingBundledKey, setActingBundledKey] = useState<string | null>(null);
   const [stats, setStats] = useState<ServiceStats | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const [activeTab, setActiveTab] = useState<'categories' | 'services'>('services');
+  const [activeTab, setActiveTab] = useState<
+    'orders' | 'bundled' | 'categories' | 'services'
+  >('orders');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<number | 'ALL'>('ALL');
 
@@ -765,7 +789,8 @@ export default function ServicesManagementPage() {
             ? res.data.map((h) => ({ id: Number(h.id), name: h.name }))
             : [];
           setHotelOptions(list);
-          setActiveTab('categories');
+          setIsHotelManagerRole(true);
+          setActiveTab('orders');
           setRoleChecked(true);
           return;
         }
@@ -773,23 +798,29 @@ export default function ServicesManagementPage() {
           const staffRes = await hotelStaffApi.getAll();
           if (!active) return;
           const rows = Array.isArray(staffRes.data) ? (staffRes.data as StaffAssignmentLite[]) : [];
-          const managed = rows
-            .filter((s) => {
-              const roleUpper = String(s.staffRole || '').toUpperCase();
-              return (
-                String(s.staffUserId) === String(user.id) &&
-                s.status === 'ACTIVE' &&
-                (roleUpper === 'MANAGER' || roleUpper === 'QUAN_LY')
-              );
-            })
-            .map((m) => ({
-              id: Number(m.hotelId),
-              name: m.hotelName || `Khách sạn #${m.hotelId}`,
-            }));
-          setHotelOptions(managed);
-          if (managed.length > 0) {
-            setSelectedHotelId(managed[0].id);
-            setActiveTab('services');
+          const myActiveAssignments = rows.filter(
+            (s) => String(s.staffUserId) === String(user.id) && s.status === 'ACTIVE',
+          );
+          const hasManager = myActiveAssignments.some((s) => {
+            const roleUpper = String(s.staffRole || '').toUpperCase();
+            return roleUpper === 'MANAGER' || roleUpper === 'QUAN_LY';
+          });
+          const uniqueHotelsMap = new Map<number, ManagedHotelOption>();
+          for (const m of myActiveAssignments) {
+            const hid = Number(m.hotelId);
+            if (!uniqueHotelsMap.has(hid)) {
+              uniqueHotelsMap.set(hid, {
+                id: hid,
+                name: m.hotelName || `Khách sạn #${m.hotelId}`,
+              });
+            }
+          }
+          const assignedHotels = [...uniqueHotelsMap.values()];
+          setHotelOptions(assignedHotels);
+          setIsHotelManagerRole(hasManager);
+          if (assignedHotels.length > 0) {
+            setSelectedHotelId(assignedHotels[0].id);
+            setActiveTab('orders');
           }
         }
       } catch {
@@ -803,8 +834,8 @@ export default function ServicesManagementPage() {
     };
   }, [isAdmin, user?.id]);
 
-  const isHotelManager = hotelOptions.length > 0;
-  const canAccessPage = isAdmin || isHotelManager;
+  const canManageCatalog = isAdmin || isHotelManagerRole;
+  const canAccessPage = isAdmin || hotelOptions.length > 0;
 
   const canModifyService = useCallback(
     (svc: RoomService) => {
@@ -824,7 +855,31 @@ export default function ServicesManagementPage() {
     try {
       const effectiveHotelId =
         selectedHotelId !== 'ALL' ? Number(selectedHotelId) : undefined;
-      const [cats, svcs, st, policyRes] = await Promise.all([
+      const ordersPromise = inStayServiceOrdersApi
+        .listHotelServiceOrders({
+          hotelId: effectiveHotelId,
+        })
+        .catch(() => [] as InStayServiceInvoiceItem[]);
+      const bundledPromise = prebookedBundledServicesApi
+        .listHotelBundledServices({
+          hotelId: effectiveHotelId,
+        })
+        .catch(() => [] as BundledPaidServiceItem[]);
+
+      if (!canManageCatalog) {
+        const [orders, bundled] = await Promise.all([
+          ordersPromise,
+          bundledPromise,
+        ]);
+        setServiceOrders(Array.isArray(orders) ? orders : []);
+        setBundledServices(Array.isArray(bundled) ? bundled : []);
+        setLoading(false);
+        return;
+      }
+
+      const [orders, bundled, cats, svcs, st, policyRes] = await Promise.all([
+        ordersPromise,
+        bundledPromise,
         servicesApi.getCategories(true),
         servicesApi.getRoomServices({
           hotelId: effectiveHotelId,
@@ -835,6 +890,8 @@ export default function ServicesManagementPage() {
           ? servicesApi.getHotelServicePolicy(effectiveHotelId).catch(() => null)
           : Promise.resolve(null),
       ]);
+      setServiceOrders(Array.isArray(orders) ? orders : []);
+      setBundledServices(Array.isArray(bundled) ? bundled : []);
       setCategories(cats);
       setRoomServices(svcs);
       setStats(st);
@@ -846,12 +903,123 @@ export default function ServicesManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [canAccessPage, selectedHotelId, error]);
+  }, [canAccessPage, canManageCatalog, selectedHotelId, error]);
 
   useEffect(() => {
     if (!roleChecked) return;
     void Promise.resolve().then(fetchAll);
   }, [roleChecked, fetchAll]);
+
+  useEffect(() => {
+    if (!canAccessPage) return;
+    const socket = getSocket();
+    if (!socket) return;
+    if (selectedHotelId !== 'ALL') {
+      socket.emit('subscribe:hotel', { hotelId: selectedHotelId });
+    }
+    const refreshLive = () => {
+      const effectiveHotelId =
+        selectedHotelId !== 'ALL' ? Number(selectedHotelId) : undefined;
+      inStayServiceOrdersApi
+        .listHotelServiceOrders({ hotelId: effectiveHotelId })
+        .then((orders) => {
+          if (Array.isArray(orders)) setServiceOrders(orders);
+        })
+        .catch(() => {});
+      prebookedBundledServicesApi
+        .listHotelBundledServices({ hotelId: effectiveHotelId })
+        .then((bundled) => {
+          if (Array.isArray(bundled)) setBundledServices(bundled);
+        })
+        .catch(() => {});
+    };
+    socket.on(REALTIME_EVENTS.SERVICE_REQUESTED, refreshLive);
+    socket.on(REALTIME_EVENTS.BOOKING_STATUS_CHANGED, refreshLive);
+    return () => {
+      socket.off(REALTIME_EVENTS.SERVICE_REQUESTED, refreshLive);
+      socket.off(REALTIME_EVENTS.BOOKING_STATUS_CHANGED, refreshLive);
+    };
+  }, [canAccessPage, selectedHotelId]);
+
+  const handleConfirmGuestServiceOrder = async (inv: InStayServiceInvoiceItem) => {
+    try {
+      setActingOrderId(inv.id);
+      const updated = await inStayServiceOrdersApi.confirmServiceOrder(
+        inv.id,
+        'Lễ tân đã kiểm tra thanh toán VNPay và xác nhận sẵn sàng phục vụ dịch vụ',
+      );
+      success(
+        'Đã xác nhận dịch vụ phòng',
+        `Hóa đơn #${updated.invoiceCode} đã chuyển sang trạng thái Sẵn sàng phục vụ!`,
+      );
+      void fetchAll();
+    } catch (err: unknown) {
+      error(
+        'Không thể xác nhận đơn dịch vụ',
+        extractApiErrMsg(err, 'Vui lòng kiểm tra lại trạng thái đơn dịch vụ'),
+      );
+    } finally {
+      setActingOrderId(null);
+    }
+  };
+
+  const handleConfirmBundledServiceReady = async (item: BundledPaidServiceItem) => {
+    const key = `${item.bookingId}:${item.snapshotId}`;
+    try {
+      setActingBundledKey(key);
+      await prebookedBundledServicesApi.confirmSingleReady(
+        item.bookingId,
+        item.snapshotId,
+        'Lễ tân đã hỏi khách sau khi nhận phòng (Checked-in) và xác nhận sẵn sàng phục vụ dịch vụ mua kèm',
+      );
+      success(
+        'Đã chuyển sang Sẵn sàng phục vụ',
+        `Dịch vụ "${item.serviceName}" thuộc đơn #${item.bookingCode} đã chuyển sang trạng thái Sẵn sàng phục vụ!`,
+      );
+      void fetchAll();
+    } catch (err: unknown) {
+      error(
+        'Chưa thể chuyển sang Sẵn sàng phục vụ',
+        extractApiErrMsg(
+          err,
+          'Phòng phải hoàn tất Check-in nhận phòng trước khi kích hoạt Sẵn sàng phục vụ.',
+        ),
+      );
+    } finally {
+      setActingBundledKey(null);
+    }
+  };
+
+  const handleCancelAndRefundServiceOrder = async (inv: InStayServiceInvoiceItem) => {
+    const isPaid = inv.paymentStatus === 'PAID';
+    const msg = isPaid
+      ? `Xác nhận hủy hóa đơn dịch vụ #${inv.invoiceCode} và hoàn tiền ${inv.finalPayableAmount.toLocaleString('vi-VN')} ₫ về VNPay cho khách hàng?`
+      : `Hủy hóa đơn dịch vụ chưa thanh toán #${inv.invoiceCode}?`;
+    if (!confirm(msg)) return;
+    try {
+      setActingOrderId(inv.id);
+      const updated = await inStayServiceOrdersApi.cancelServiceOrder(
+        inv.id,
+        isPaid
+          ? 'Lễ tân / Quản lý hủy hóa đơn dịch vụ và hoàn tiền qua VNPay'
+          : 'Hủy hóa đơn dịch vụ chưa thanh toán',
+      );
+      success(
+        isPaid ? 'Đã hủy & hoàn tiền VNPay' : 'Đã hủy hóa đơn dịch vụ',
+        isPaid
+          ? `Hóa đơn #${updated.invoiceCode} đã hủy và hoàn ${updated.refundAmount.toLocaleString('vi-VN')} ₫ cho khách hàng.`
+          : `Hóa đơn #${updated.invoiceCode} đã được hủy bỏ.`,
+      );
+      void fetchAll();
+    } catch (err: unknown) {
+      error(
+        'Không thể hủy hóa đơn dịch vụ',
+        extractApiErrMsg(err, 'Lỗi khi hủy / hoàn tiền hóa đơn dịch vụ'),
+      );
+    } finally {
+      setActingOrderId(null);
+    }
+  };
 
   const handleDeleteCategory = async (cat: ServiceCategory) => {
     if (!confirm(`Xóa danh mục "${cat.name}"? Tất cả dịch vụ thuộc danh mục này sẽ bị ảnh hưởng.`)) return;
@@ -937,11 +1105,58 @@ export default function ServicesManagementPage() {
     );
   }
 
+  const awaitingConfirmCount = serviceOrders.filter(
+    (o) => o.orderStatus === 'AWAITING_RECEPTION_CONFIRMATION',
+  ).length;
+
+  const awaitingBundledConfirmCount = bundledServices.filter(
+    (b) => b.fulfillmentPhase === 'CHECKED_IN_AWAITING_GUEST_READY',
+  ).length;
+
+  const filteredBundledServices = bundledServices.filter((b) => {
+    if (
+      bundledPhaseFilter !== 'ALL' &&
+      b.fulfillmentPhase !== bundledPhaseFilter &&
+      b.fulfillmentStatus !== bundledPhaseFilter
+    ) {
+      return false;
+    }
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      b.bookingCode.toLowerCase().includes(q) ||
+      b.serviceName.toLowerCase().includes(q) ||
+      (b.customerName || '').toLowerCase().includes(q) ||
+      (b.roomSummaryLabel || '').toLowerCase().includes(q) ||
+      (b.allocatedRoomNumbers || []).some((rn) => rn.toLowerCase().includes(q))
+    );
+  });
+
+  const filteredServiceOrders = serviceOrders.filter((o) => {
+    if (orderStatusFilter !== 'ALL' && o.orderStatus !== orderStatusFilter) {
+      return false;
+    }
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      o.invoiceCode.toLowerCase().includes(q) ||
+      o.bookingCode.toLowerCase().includes(q) ||
+      (o.roomNumber || '').toLowerCase().includes(q) ||
+      o.roomTypeName.toLowerCase().includes(q) ||
+      (o.customerName || '').toLowerCase().includes(q) ||
+      o.items.some((it) => it.serviceName.toLowerCase().includes(q))
+    );
+  });
+
   return (
     <div className="space-y-6">
       <Breadcrumb
-        pageTitle="Quản lý dịch vụ phòng"
-        description="Cấu hình danh mục dịch vụ và bảng giá tiện ích đi kèm phục vụ tại hệ thống khách sạn."
+        pageTitle="Quản lý & Điều phối dịch vụ phòng"
+        description={
+          canManageCatalog
+            ? 'Tiếp nhận xác nhận đơn đặt mua dịch vụ trả phí trong kỳ lưu trú và cấu hình danh mục bảng giá dịch vụ khách sạn.'
+            : 'Kiểm tra các đơn khách đặt mua dịch vụ phòng đã thanh toán VNPay và xác nhận chuyển sang trạng thái Sẵn sàng đáp ứng.'
+        }
         actions={
           <>
             {hotelOptions.length > 0 && (
@@ -969,7 +1184,7 @@ export default function ServicesManagementPage() {
             >
               Làm mới
             </Button>
-            {(activeTab === 'services' || isAdmin) && (
+            {canManageCatalog && (activeTab === 'services' || (activeTab === 'categories' && isAdmin)) && (
               <Button
                 size="sm"
                 onClick={() => {
@@ -1015,7 +1230,7 @@ export default function ServicesManagementPage() {
       )}
 
       {/* Hotel Minimum Included Services Policy Panel */}
-      {selectedHotelId !== 'ALL' && (
+      {canManageCatalog && selectedHotelId !== 'ALL' && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -1079,48 +1294,139 @@ export default function ServicesManagementPage() {
 
       {/* Tab Switcher & Search */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-2xs">
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="flex bg-slate-100 dark:bg-slate-800 rounded-lg p-1 gap-1">
+        <div className="flex flex-col sm:flex-row gap-3 flex-wrap">
+          <div className="flex bg-slate-100 dark:bg-slate-800 rounded-lg p-1 gap-1 flex-wrap">
             <button
               type="button"
-              onClick={() => setActiveTab('categories')}
+              onClick={() => setActiveTab('orders')}
               className={cn(
                 'tabular-nums flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                activeTab === 'categories'
+                activeTab === 'orders'
                   ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-300 shadow-2xs'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200',
               )}
             >
-              <Tag className="h-3.5 w-3.5" />
-              <span>Danh mục ({categories.length})</span>
+              <ShoppingBag className="h-3.5 w-3.5" />
+              <span>DV mua thêm khi đang lưu trú ({serviceOrders.length})</span>
+              {awaitingConfirmCount > 0 && (
+                <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold">
+                  {awaitingConfirmCount} chờ xác nhận
+                </span>
+              )}
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('services')}
+              onClick={() => setActiveTab('bundled')}
               className={cn(
                 'tabular-nums flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                activeTab === 'services'
+                activeTab === 'bundled'
                   ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-300 shadow-2xs'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200',
               )}
             >
-              <Package className="h-3.5 w-3.5" />
-              <span>Dịch vụ ({roomServices.length})</span>
+              <Layers className="h-3.5 w-3.5" />
+              <span>DV mua kèm lúc đặt thuê phòng ({bundledServices.length})</span>
+              {awaitingBundledConfirmCount > 0 && (
+                <span className="ml-1 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                  {awaitingBundledConfirmCount} đã Check-in chờ hỏi khách
+                </span>
+              )}
             </button>
+            {canManageCatalog && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('categories')}
+                  className={cn(
+                    'tabular-nums flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
+                    activeTab === 'categories'
+                      ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-300 shadow-2xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200',
+                  )}
+                >
+                  <Tag className="h-3.5 w-3.5" />
+                  <span>Danh mục ({categories.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('services')}
+                  className={cn(
+                    'tabular-nums flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
+                    activeTab === 'services'
+                      ? 'bg-white dark:bg-slate-900 text-brand-600 dark:text-brand-300 shadow-2xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200',
+                  )}
+                >
+                  <Package className="h-3.5 w-3.5" />
+                  <span>Cấu hình dịch vụ ({roomServices.length})</span>
+                </button>
+              </>
+            )}
           </div>
 
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-[220px]">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={activeTab === 'categories' ? 'Tìm danh mục...' : 'Tìm dịch vụ...'}
+              placeholder={
+                activeTab === 'orders'
+                  ? 'Tìm theo mã HĐ dịch vụ (SVC...), mã đợt lưu trú (BK...), số phòng, tên khách...'
+                  : activeTab === 'bundled'
+                    ? 'Tìm theo mã đơn đặt phòng (BK...), tên dịch vụ mua kèm, số phòng, tên khách...'
+                    : activeTab === 'categories'
+                      ? 'Tìm danh mục...'
+                      : 'Tìm dịch vụ...'
+              }
               className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
             />
           </div>
 
-          {activeTab === 'services' && (
+          {activeTab === 'orders' && (
+            <select
+              value={orderStatusFilter}
+              onChange={(e) => setOrderStatusFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500/25 font-medium"
+            >
+              <option value="ALL">Tất cả trạng thái đơn dịch vụ</option>
+              <option value="AWAITING_RECEPTION_CONFIRMATION">
+                Đã thanh toán • Chờ lễ tân xác nhận
+              </option>
+              <option value="READY_TO_SERVE">Sẵn sàng phục vụ</option>
+              <option value="PAYMENT_PENDING">
+                Đang chờ khách thanh toán (20 phút)
+              </option>
+              <option value="PAYMENT_FAILED">
+                Chưa hoàn tất thanh toán
+              </option>
+              <option value="PAYMENT_EXPIRED">
+                Đã hết hạn thanh toán (20 phút)
+              </option>
+              <option value="CANCELLED">Đã hủy bỏ / Đã hoàn tiền</option>
+            </select>
+          )}
+
+          {activeTab === 'bundled' && (
+            <select
+              value={bundledPhaseFilter}
+              onChange={(e) => setBundledPhaseFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg text-xs sm:text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500/25 font-medium"
+            >
+              <option value="ALL">Tất cả dịch vụ mua kèm lúc đặt phòng</option>
+              <option value="CHECKED_IN_AWAITING_GUEST_READY">
+                Đã nhận phòng • Chờ lễ tân hỏi khách phục vụ
+              </option>
+              <option value="PAID_AWAITING_CHECKIN">
+                Đã thanh toán • Chưa tới / Chưa làm thủ tục Check-in
+              </option>
+              <option value="READY_TO_SERVE">Sẵn sàng phục vụ</option>
+              <option value="AWAITING_PAYMENT">Chờ khách thanh toán đơn phòng</option>
+              <option value="CANCELLED">Đã hủy bỏ</option>
+            </select>
+          )}
+
+          {activeTab === 'services' && canManageCatalog && (
             <select
               value={categoryFilter}
               onChange={(e) =>
@@ -1139,8 +1445,406 @@ export default function ServicesManagementPage() {
         </div>
       </div>
 
+      {/* IN-STAY PAID SERVICE ORDERS TAB (RECEPTIONIST & MANAGER) */}
+      {activeTab === 'orders' && (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 font-semibold">
+                <tr>
+                  <th className="px-4 py-3.5">Mã HĐ dịch vụ / VNPay</th>
+                  <th className="px-4 py-3.5">Đợt lưu trú & Phòng đang ở</th>
+                  <th className="px-4 py-3.5">Khách hàng & Phụ trách</th>
+                  <th className="px-4 py-3.5">Dịch vụ đặt mua</th>
+                  <th className="px-4 py-3.5 text-right">Thanh toán</th>
+                  <th className="px-4 py-3.5">Trạng thái</th>
+                  <th className="px-4 py-3.5 text-right">Thao tác lễ tân</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                {loading ? (
+                  [0, 1, 2].map((i) => (
+                    <tr key={i}>
+                      <td colSpan={7} className="px-4 py-4">
+                        <div className="h-5 w-full rounded ops-skeleton" />
+                      </td>
+                    </tr>
+                  ))
+                ) : filteredServiceOrders.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="py-12 text-center text-slate-500 dark:text-slate-400"
+                    >
+                      <ShoppingBag className="h-7 w-7 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                      Chưa có đơn đặt mua dịch vụ phòng trả phí nào khớp bộ lọc.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredServiceOrders.map((ord) => {
+                    const isBusy = actingOrderId === ord.id;
+                    const canConfirmReady =
+                      ord.paymentStatus === 'PAID' &&
+                      ord.orderStatus === 'AWAITING_RECEPTION_CONFIRMATION';
+                    const canStaffCancel = ord.orderStatus !== 'CANCELLED';
+
+                    return (
+                      <tr
+                        key={ord.id}
+                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="px-4 py-3.5">
+                          <div className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                            #{ord.invoiceCode}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {new Date(ord.createdAt).toLocaleString('vi-VN')}
+                          </div>
+                          {ord.vnpTransactionNo && (
+                            <div className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+                              <CreditCard className="h-3 w-3" />
+                              <span>VNPay #{ord.vnpTransactionNo}</span>
+                            </div>
+                          )}
+                          {ord.emailSentAt && (
+                            <div className="flex items-center gap-1 text-[10px] text-sky-700 dark:text-sky-400 mt-0.5">
+                              <MailCheck className="h-3 w-3" />
+                              <span>Đã gửi Gmail cảm ơn</span>
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="font-mono font-bold text-brand-700 dark:text-brand-300">
+                            Đợt #{ord.bookingCode}
+                          </div>
+                          <div className="font-semibold text-slate-800 dark:text-slate-200 mt-0.5">
+                            {ord.roomNumber
+                              ? `Phòng ${ord.roomNumber} — ${ord.roomTypeName}`
+                              : ord.roomTypeName}
+                          </div>
+                          {ord.hotelName && (
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {ord.hotelName}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {ord.customerName || 'Khách lưu trú'}
+                          </div>
+                          {ord.customerEmail && (
+                            <div className="text-[11px] text-slate-500 truncate max-w-[170px]">
+                              {ord.customerEmail}
+                            </div>
+                          )}
+                          {ord.handledByName && (
+                            <div className="text-[11px] text-brand-700 dark:text-brand-300 mt-0.5">
+                              Lễ tân: {ord.handledByName}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="space-y-1">
+                            {ord.items.map((line, idx) => (
+                              <div key={`${ord.id}-l-${idx}`}>
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {line.serviceName} × {line.requestedQuantity}{' '}
+                                  {line.unit}
+                                </span>
+                                {line.directDiscountAmount > 0 && (
+                                  <span className="ml-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                                    (-{line.directDiscountAmount.toLocaleString('vi-VN')} ₫ KM)
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                            {ord.note && (
+                              <div className="text-[11px] text-slate-500 italic">
+                                Ghi chú: {ord.note}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          {ord.directDiscountAmount > 0 && (
+                            <div className="text-[11px] line-through text-slate-400">
+                              {ord.grossAmount.toLocaleString('vi-VN')} ₫
+                            </div>
+                          )}
+                          <div className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                            {ord.finalPayableAmount.toLocaleString('vi-VN')} ₫
+                          </div>
+                          {ord.paymentStatus === 'REFUNDED' && (
+                            <div className="text-[11px] text-rose-600 font-semibold">
+                              Đã hoàn {ord.refundAmount.toLocaleString('vi-VN')} ₫
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          {ord.orderStatus === 'READY_TO_SERVE' ? (
+                            <div className="space-y-0.5">
+                              <Badge variant="success" dot>
+                                Sẵn sàng phục vụ
+                              </Badge>
+                              {ord.confirmedByName && (
+                                <div className="text-[10px] text-slate-500">
+                                  Xác nhận: {ord.confirmedByName}
+                                </div>
+                              )}
+                            </div>
+                          ) : ord.orderStatus ===
+                            'AWAITING_RECEPTION_CONFIRMATION' ? (
+                            <Badge variant="warning" dot>
+                              Đã TT • Chờ lễ tân xác nhận
+                            </Badge>
+                          ) : ord.orderStatus === 'CANCELLED' ? (
+                            <div className="space-y-0.5">
+                              <Badge variant="danger" dot>
+                                {ord.paymentStatus === 'REFUNDED'
+                                  ? 'Đã hủy & Hoàn tiền VNPay'
+                                  : 'Đã hủy bỏ (0 ₫)'}
+                              </Badge>
+                              {ord.cancelledByName && (
+                                <div className="text-[10px] text-slate-500">
+                                  Bởi: {ord.cancelledByName}
+                                </div>
+                              )}
+                            </div>
+                          ) : ord.paymentStatus === 'PAYMENT_EXPIRED' ? (
+                            <Badge variant="neutral">Hết hạn TT VNPay</Badge>
+                          ) : ord.paymentStatus === 'PAYMENT_FAILED' ? (
+                            <Badge variant="danger">TT VNPay chưa hoàn tất</Badge>
+                          ) : (
+                            <Badge variant="info" dot>
+                              Chờ khách thanh toán VNPay
+                            </Badge>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right">
+                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                            {canConfirmReady && (
+                              <Button
+                                size="sm"
+                                variant="success"
+                                isLoading={isBusy}
+                                leftIcon={<Check className="h-3.5 w-3.5" />}
+                                onClick={() =>
+                                  handleConfirmGuestServiceOrder(ord)
+                                }
+                              >
+                                Xác nhận sẵn sàng phục vụ
+                              </Button>
+                            )}
+                            {canStaffCancel && (
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                disabled={isBusy}
+                                leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                onClick={() =>
+                                  handleCancelAndRefundServiceOrder(ord)
+                                }
+                              >
+                                {ord.paymentStatus === 'PAID'
+                                  ? 'Hủy & Hoàn tiền'
+                                  : 'Hủy đơn'}
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* PRE-BOOKED BUNDLED PAID SERVICES TAB (NGỮ CẢNH 2 TÁCH RIÊNG: MUA KÈM LÚC ĐẶT PHÒNG) */}
+      {activeTab === 'bundled' && (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
+          <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs text-slate-600 dark:text-slate-300">
+            <strong>Quy trình dịch vụ trả phí mua kèm lúc đặt thuê phòng:</strong>{' '}
+            Khi chưa tới thời gian nhận phòng / chưa Check-in, dịch vụ giữ nguyên trạng thái{' '}
+            <strong className="text-brand-700 dark:text-brand-300">Đã thanh toán</strong>. Chỉ sau khi khách đã{' '}
+            <strong>Check-in lấy chìa khóa nhận phòng</strong> và lễ tân trực tiếp hỏi khách đồng ý dùng, lễ tân mới bấm{' '}
+            <strong className="text-emerald-700 dark:text-emerald-400">Xác nhận sẵn sàng phục vụ</strong>.
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 font-semibold">
+                <tr>
+                  <th className="px-4 py-3.5">Đơn đặt thuê phòng</th>
+                  <th className="px-4 py-3.5">Phòng & Thời điểm Check-in</th>
+                  <th className="px-4 py-3.5">Khách hàng & Lễ tân</th>
+                  <th className="px-4 py-3.5">Dịch vụ trả phí mua kèm</th>
+                  <th className="px-4 py-3.5 text-right">Thành tiền</th>
+                  <th className="px-4 py-3.5">Trạng thái dịch vụ</th>
+                  <th className="px-4 py-3.5 text-right">Thao tác lễ tân</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                {loading ? (
+                  [0, 1, 2].map((i) => (
+                    <tr key={i}>
+                      <td colSpan={7} className="p-3">
+                        <div className="h-12 w-full rounded-lg ops-skeleton" />
+                      </td>
+                    </tr>
+                  ))
+                ) : filteredBundledServices.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="text-center py-12 text-slate-500 dark:text-slate-400"
+                    >
+                      Chưa có dịch vụ trả phí mua kèm lúc đặt thuê phòng nào phù hợp bộ lọc.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredBundledServices.map((item) => {
+                    const rowKey = `${item.bookingId}:${item.snapshotId}`;
+                    const isBusy = actingBundledKey === rowKey;
+                    return (
+                      <tr
+                        key={rowKey}
+                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="px-4 py-3.5">
+                          <div className="font-mono font-bold text-brand-700 dark:text-brand-300">
+                            #{item.bookingCode}
+                          </div>
+                          {item.hotelName && (
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {item.hotelName}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {item.allocatedRoomNumbers &&
+                            item.allocatedRoomNumbers.length > 0
+                              ? `Phòng ${item.allocatedRoomNumbers.join(', ')}${
+                                  item.roomSummaryLabel
+                                    ? ` — ${item.roomSummaryLabel}`
+                                    : ''
+                                }`
+                              : item.roomSummaryLabel || 'Chưa gán số phòng'}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {item.isRoomCheckedIn
+                              ? 'Trạng thái phòng: Đang lưu trú (Đã nhận phòng)'
+                              : item.fulfillmentStatus === 'CANCELLED'
+                                ? 'Trạng thái phòng: Đơn đã hủy bỏ'
+                                : 'Trạng thái phòng: Chưa nhận phòng Check-in'}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {item.customerName || 'Khách đặt phòng'}
+                          </div>
+                          {item.handledByName && (
+                            <div className="text-[11px] text-brand-700 dark:text-brand-300 mt-0.5">
+                              Lễ tân: {item.handledByName}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {item.serviceName} × {item.paidQuantity} {item.unit}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {item.phaseNoteVi}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          {item.discountAmount > 0 && (
+                            <div className="text-[11px] line-through text-slate-400">
+                              {item.grossAmount.toLocaleString('vi-VN')} ₫
+                            </div>
+                          )}
+                          <div className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                            {item.netPaidAmount.toLocaleString('vi-VN')} ₫
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          {item.fulfillmentStatus === 'READY_TO_SERVE' ? (
+                            <div className="space-y-0.5">
+                              <Badge variant="success" dot>
+                                Sẵn sàng phục vụ
+                              </Badge>
+                              {item.confirmedByName && (
+                                <div className="text-[10px] text-slate-500">
+                                  Xác nhận: {item.confirmedByName}
+                                </div>
+                              )}
+                            </div>
+                          ) : item.fulfillmentStatus === 'PAID' ? (
+                            <Badge
+                              variant={item.isRoomCheckedIn ? 'warning' : 'info'}
+                              dot
+                            >
+                              Đã thanh toán
+                            </Badge>
+                          ) : item.fulfillmentStatus === 'CANCELLED' ? (
+                            <Badge variant="danger" dot>
+                              Đã hủy bỏ
+                            </Badge>
+                          ) : (
+                            <Badge variant="neutral">Chờ thanh toán</Badge>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right">
+                          {item.canConfirmReadyToServe ? (
+                            <Button
+                              size="sm"
+                              variant="success"
+                              isLoading={isBusy}
+                              leftIcon={<Check className="h-3.5 w-3.5" />}
+                              onClick={() => handleConfirmBundledServiceReady(item)}
+                            >
+                              Xác nhận sẵn sàng phục vụ
+                            </Button>
+                          ) : item.fulfillmentPhase === 'PAID_AWAITING_CHECKIN' ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+                              <Lock className="h-3 w-3" />
+                              <span>Chờ khách Check-in</span>
+                            </span>
+                          ) : item.fulfillmentStatus === 'READY_TO_SERVE' ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>Đã kích hoạt phục vụ</span>
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* CATEGORIES TAB */}
-      {activeTab === 'categories' && (
+      {canManageCatalog && activeTab === 'categories' && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">

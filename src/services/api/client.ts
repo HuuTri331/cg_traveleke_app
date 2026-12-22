@@ -19,6 +19,8 @@ const BASE_URL = resolveApiBaseUrl();
 export const STAFF_PORTAL_PREFIXES = [
   '/login',
   '/dashboard',
+  '/hotel-statistics',
+  '/staff-performance',
   '/hotels',
   '/rooms',
   '/room-types',

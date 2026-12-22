@@ -24,7 +24,7 @@ export interface HeaderProps {
 
 export function Header({ onToggleSidebar }: HeaderProps) {
   const router = useRouter();
-  const { user, logout } = useAuth();
+  const { user, isAdmin, isHotelManager, logout } = useAuth();
   const { isConnected, notifications, unreadCount, markAllAsRead, clearNotifications } =
     useRealtime();
   const [showNotifications, setShowNotifications] = useState(false);
@@ -203,7 +203,11 @@ export function Header({ onToggleSidebar }: HeaderProps) {
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
                   <ShieldCheck className="h-3 w-3 text-brand-600 dark:text-brand-400" />
-                  {user?.role === 'ADMIN' ? 'Quản trị viên' : 'Nhân viên'}
+                  {isAdmin
+                    ? 'Quản trị viên'
+                    : isHotelManager
+                      ? 'Quản lý khách sạn'
+                      : 'Nhân viên lễ tân'}
                 </span>
               </div>
             </button>

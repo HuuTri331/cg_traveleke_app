@@ -24,10 +24,22 @@ import { ExpiredUnarrivedReleaseDialog } from '@/components/booking/ExpiredUnarr
 import { StaffLateArrivalNoticeDialog } from '@/components/booking/StaffLateArrivalNoticeDialog';
 import { OrderBatchCheckInModal } from '@/components/booking/OrderBatchCheckInModal';
 import { evaluateClientArrivalWindow } from '@/utils/late-arrival-window';
+import {
+  evaluateClientPaidCancellationEligibility,
+  PAID_CANCELLATION_CUTOFF_HOURS,
+} from '@/utils/paid-cancellation-policy';
 import { TemporaryCoverageDialog } from '@/components/booking/TemporaryCoverageDialog';
 import { PermanentTransferDialog } from '@/components/booking/PermanentTransferDialog';
 import { BookingBenefitPanel } from '@/components/promotions/BookingBenefitPanel';
 import { PostPaymentRewardSettlementModal } from '@/components/promotions/PostPaymentRewardSettlementModal';
+import {
+  inStayServiceOrdersApi,
+  InStayServiceInvoiceItem,
+} from '@/services/api/in-stay-service-orders.api';
+import {
+  prebookedBundledServicesApi,
+  BundledPaidServiceItem,
+} from '@/services/api/prebooked-bundled-services.api';
 import { bookingPresenceApi } from '@/services/api/booking-presence.api';
 import {
   guestConversationsApi,
@@ -38,8 +50,8 @@ import {
   cancellationApi,
   CancellationRequestItem,
 } from '@/services/api/cancellation.api';
-import { roomsApi } from '@/services/api/rooms.api';
-import { Room } from '@/types/room';
+import { hotelStaffApi } from '@/services/api/hotel-staff.api';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { formatCurrency } from '@/lib/utils';
 import { getSocket, REALTIME_EVENTS } from '@/lib/socket';
 import {
@@ -69,10 +81,15 @@ import {
   Lightbulb,
   ArrowRight,
   RotateCcw,
-  Plus,
   BellRing,
   ShieldAlert,
+  ShoppingBag,
+  CreditCard,
 } from 'lucide-react';
+import {
+  translateBookingStatusVi,
+  translateRoleVi,
+} from '@/utils/status-labels-vi';
 
 interface AvailableStaffCandidate {
   id: string;
@@ -115,11 +132,15 @@ const STATUS_CONFIG: Record<
   }
 > = {
   PAYMENT_PENDING: {
-    label: 'Chờ thanh toán VNPay',
+    label: 'Chờ thanh toán (20 phút)',
+    variant: 'warning',
+  },
+  CANCELLATION_PENDING: {
+    label: 'Chờ xác nhận hủy',
     variant: 'warning',
   },
   PENDING: {
-    label: 'Chờ duyệt (Đã TT)',
+    label: 'Đã thanh toán • Chờ duyệt',
     variant: 'warning',
   },
   CONFIRMED: {
@@ -135,11 +156,11 @@ const STATUS_CONFIG: Record<
     variant: 'success',
   },
   REJECTED: {
-    label: 'Từ chối',
+    label: 'Đã từ chối',
     variant: 'danger',
   },
   CANCELLED: {
-    label: 'Đã hủy',
+    label: 'Đã hủy bỏ',
     variant: 'neutral',
   },
   PAYMENT_EXPIRED: {
@@ -147,24 +168,42 @@ const STATUS_CONFIG: Record<
     variant: 'danger',
   },
   PAYMENT_FAILED: {
-    label: 'Thanh toán thất bại',
+    label: 'Đã gửi đơn • Chưa thanh toán',
     variant: 'danger',
   },
   PAYMENT_REVIEW: {
-    label: 'Cần đối soát / hoàn tiền',
+    label: 'Cần đối soát / Bồi hoàn',
     variant: 'danger',
+  },
+  PAID_REQUIRES_REVIEW: {
+    label: 'Cần đối soát / Bồi hoàn',
+    variant: 'danger',
+  },
+  REFUND_PENDING: {
+    label: 'Đang chờ hoàn tiền',
+    variant: 'warning',
+  },
+  REFUNDED: {
+    label: 'Đã hoàn tiền',
+    variant: 'success',
+  },
+  UNKNOWN_RECONCILE: {
+    label: 'Đang đối soát kết quả hoàn tiền',
+    variant: 'warning',
   },
   NO_SHOW: {
     label: 'Vắng mặt (Đang giữ phòng)',
     variant: 'warning',
   },
   CLOSED_NO_SHOW: {
-    label: 'Đã đóng No-show',
+    label: 'Đã đóng vắng mặt',
     variant: 'neutral',
   },
 };
 
 export default function BookingsPage() {
+  const { user: currentUser, isAdmin } = useAuth();
+  const [myManagerHotelIds, setMyManagerHotelIds] = useState<Set<string>>(() => new Set());
   const [mainTab, setMainTab] = useState<'bookings' | 'cancellations' | 'activity_logs'>('bookings');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -172,6 +211,33 @@ export default function BookingsPage() {
     const timer = setInterval(() => setNowMs(Date.now()), 15000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!currentUser?.id || isAdmin) return;
+    hotelStaffApi
+      .getAll()
+      .then((res) => {
+        const list = Array.isArray(res?.data) ? res.data : [];
+        const mgrSet = new Set<string>();
+        for (const item of list as Array<{
+          staffUserId?: string | number;
+          hotelId?: string | number;
+          staffRole?: string;
+          status?: string;
+        }>) {
+          if (
+            String(item.staffUserId) === String(currentUser.id) &&
+            item.status === 'ACTIVE' &&
+            item.staffRole === 'MANAGER' &&
+            item.hotelId
+          ) {
+            mgrSet.add(String(item.hotelId));
+          }
+        }
+        setMyManagerHotelIds(mgrSet);
+      })
+      .catch(() => {});
+  }, [currentUser?.id, isAdmin]);
 
   // Bookings list states
   const [bookings, setBookings] = useState<AdminBookingItem[]>([]);
@@ -538,84 +604,6 @@ export default function BookingsPage() {
     }
   };
 
-  // Walk-in / Phone Front Desk Modal
-  const [frontDeskModal, setFrontDeskModal] = useState(() => ({
-    isOpen: false,
-    submitting: false,
-    rooms: [] as Room[],
-    loadingRooms: false,
-    formData: {
-      roomId: '',
-      bookingSource: 'WALK_IN' as 'WALK_IN' | 'PHONE',
-      contactName: '',
-      contactPhone: '',
-      contactEmail: '',
-      checkInAt: new Date().toISOString().split('T')[0],
-      checkOutAt: new Date(Date.now() + 86400000).toISOString().split('T')[0],
-      totalGuests: 2,
-      roomCount: 1,
-      specialRequest: '',
-      note: '',
-      callReference: '',
-    },
-  }));
-
-  const handleOpenFrontDeskModal = async () => {
-    setFrontDeskModal((prev) => ({
-      ...prev,
-      isOpen: true,
-      loadingRooms: true,
-      formData: {
-        ...prev.formData,
-        checkInAt: new Date().toISOString().split('T')[0],
-        checkOutAt: new Date(Date.now() + 86400000).toISOString().split('T')[0],
-      },
-    }));
-    try {
-      const res = await roomsApi.getAll({ perPage: 100 });
-      setFrontDeskModal((prev) => ({
-        ...prev,
-        rooms: res.data || [],
-        loadingRooms: false,
-      }));
-    } catch {
-      setFrontDeskModal((prev) => ({ ...prev, loadingRooms: false }));
-    }
-  };
-
-  const handleSubmitFrontDeskBooking = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      setFrontDeskModal((prev) => ({ ...prev, submitting: true }));
-      const res = await bookingApi.createFrontDeskBooking({
-        roomId: frontDeskModal.formData.roomId,
-        bookingSource: frontDeskModal.formData.bookingSource,
-        contactName: frontDeskModal.formData.contactName,
-        contactPhone: frontDeskModal.formData.contactPhone,
-        contactEmail: frontDeskModal.formData.contactEmail,
-        checkInAt: frontDeskModal.formData.checkInAt,
-        checkOutAt: frontDeskModal.formData.checkOutAt,
-        totalGuests: Number(frontDeskModal.formData.totalGuests),
-        roomCount: Number(frontDeskModal.formData.roomCount),
-        specialRequest: frontDeskModal.formData.specialRequest || undefined,
-        note: frontDeskModal.formData.note || undefined,
-        callReference: frontDeskModal.formData.callReference || undefined,
-      });
-      setActionNotice({
-        type: 'success',
-        message: res.message || 'Tạo đơn đặt phòng tại quầy thành công.',
-      });
-      setFrontDeskModal((prev) => ({ ...prev, isOpen: false, submitting: false }));
-      fetchBookings();
-    } catch (err: unknown) {
-      setActionNotice({
-        type: 'error',
-        message: extractErrorMessage(err, 'Không thể tạo đơn đặt phòng tại quầy.'),
-      });
-      setFrontDeskModal((prev) => ({ ...prev, submitting: false }));
-    }
-  };
-
   const handleConfirmReassign = async () => {
     if (!reassignModal.booking || !reassignModal.selectedStaffId) return;
     try {
@@ -697,6 +685,7 @@ export default function BookingsPage() {
     void Promise.resolve().then(() => {
       if (mainTab === 'bookings') {
         void fetchBookings();
+        void fetchCancellations();
       } else if (mainTab === 'cancellations') {
         void fetchCancellations();
       } else {
@@ -712,11 +701,9 @@ export default function BookingsPage() {
 
     const handleRealtimeUpdate = () => {
       fetchBookings();
+      fetchCancellations();
       if (mainTab === 'activity_logs') {
         fetchActivityLogs();
-      }
-      if (mainTab === 'cancellations') {
-        fetchCancellations();
       }
     };
 
@@ -739,11 +726,100 @@ export default function BookingsPage() {
     };
   }, [fetchBookings, fetchActivityLogs, fetchCancellations, mainTab]);
 
-  const handleOpenCancellationModal = (booking: AdminBookingItem | AdminBookingDetail) => {
-    if (new Date() >= new Date(booking.checkInAt)) {
+  const isBookingUnpaid = (
+    booking: Pick<AdminBookingItem, 'status' | 'paymentStatus'> | null | undefined,
+  ): boolean => {
+    if (!booking) return false;
+    return (
+      booking.paymentStatus !== 'PAID' &&
+      !['PENDING', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW', 'CLOSED_NO_SHOW'].includes(
+        booking.status,
+      )
+    );
+  };
+
+  const isCancellationReqUnpaid = (req: CancellationRequestItem | null | undefined): boolean => {
+    if (!req) return false;
+    if (typeof req.isUnpaidOrder === 'boolean') return req.isUnpaidOrder;
+    return req.paymentStatus !== 'PAID' && Number(req.refundAmount || 0) <= 0;
+  };
+
+  const canCurrentStaffReviewCancellation = (target: {
+    hotelId?: string;
+    handledBy?: string | null;
+    activeDelegateId?: string | null;
+  }): boolean => {
+    if (isAdmin) return true;
+    if (target.hotelId && myManagerHotelIds.has(String(target.hotelId))) {
+      return true;
+    }
+    if (!currentUser?.id) return false;
+    if (target.activeDelegateId) {
+      return String(target.activeDelegateId) === String(currentUser.id);
+    }
+    if (target.handledBy) {
+      return String(target.handledBy) === String(currentUser.id);
+    }
+    return true;
+  };
+
+  const buildReviewRequestFromBooking = (
+    b: AdminBookingItem | AdminBookingDetail,
+  ): CancellationRequestItem | null => {
+    if (!b.cancellationRequestId) return null;
+    const matched = cancellationRequests.find(
+      (item) => String(item.id) === String(b.cancellationRequestId),
+    );
+    if (matched) return matched;
+    return {
+      id: String(b.cancellationRequestId),
+      bookingId: String(b.id),
+      bookingCode: b.bookingCode,
+      bookingStatus: b.status,
+      paymentStatus: b.paymentStatus,
+      isUnpaidOrder: isBookingUnpaid(b),
+      hotelId: b.hotelId,
+      hotelName: b.hotelName,
+      contactName: b.contactName,
+      contactPhone: b.contactPhone,
+      requestedRoomCount: b.requestedRoomCount,
+      estimatedTotal: b.estimatedTotal,
+      roomSummaryLabel: b.roomSummaryLabel,
+      handledBy: b.handledBy || null,
+      handledByName: b.handledByName || null,
+      requestedBy: String(b.cancellationRequestedBy || b.userId),
+      requestedByName: b.cancellationRequestedByName || b.contactName,
+      requesterType:
+        (b.cancellationRequesterType as 'CUSTOMER' | 'STAFF' | 'ADMIN') || 'CUSTOMER',
+      reason: b.cancellationReason || 'Khách hàng yêu cầu hủy đơn đặt phòng',
+      status: 'PENDING',
+      refundAmount: b.cancellationRefundAmount ?? '0.00',
+      createdAt: b.cancellationRequestedAt || b.createdAt,
+      updatedAt: b.cancellationRequestedAt || b.createdAt,
+    };
+  };
+
+  // =========================================================================
+  // TÁCH RIÊNG 2 LUỒNG GỬI YÊU CẦU HỦY & XÉT DUYỆT HỦY (CHƯA TT vs ĐÃ TT)
+  // =========================================================================
+  const handleOpenUnpaidCancellationModal = (booking: AdminBookingItem | AdminBookingDetail) => {
+    if (!isBookingUnpaid(booking)) return;
+    setCancellationModal({
+      isOpen: true,
+      booking,
+      reason: '',
+      submitting: false,
+    });
+  };
+
+  const handleOpenPaidCancellationModal = (booking: AdminBookingItem | AdminBookingDetail) => {
+    const check = evaluateClientPaidCancellationEligibility(booking, new Date());
+    if (!check.canCancelPaidOrder) {
       setActionNotice({
         type: 'error',
-        message: 'Đơn đã đến hoặc qua giờ nhận phòng nên không thể yêu cầu hủy/hoàn.',
+        message:
+          check.reasonMessage ||
+          `Đơn đã thanh toán chỉ được phép hủy khi còn trên ${PAID_CANCELLATION_CUTOFF_HOURS} tiếng trước giờ Check-in và chưa làm thủ tục nhận phòng.`,
       });
       return;
     }
@@ -755,17 +831,17 @@ export default function BookingsPage() {
     });
   };
 
-  const handleSubmitCancellation = async () => {
+  const handleSubmitUnpaidCancellation = async () => {
     if (!cancellationModal.booking || !cancellationModal.reason.trim()) return;
     try {
       setCancellationModal((prev) => ({ ...prev, submitting: true }));
-      await cancellationApi.requestCancellation({
+      await cancellationApi.requestUnpaidOrderCancellation({
         bookingId: cancellationModal.booking.id,
         reason: cancellationModal.reason.trim(),
       });
       setActionNotice({
         type: 'success',
-        message: `Đã gửi yêu cầu hủy và hoàn tiền cho đơn ${cancellationModal.booking.bookingCode}. Đang chờ cấp quản lý duyệt hoàn tiền.`,
+        message: `Đã tạo yêu cầu hủy cho đơn chưa thanh toán ${cancellationModal.booking.bookingCode}. Lễ tân có thể bấm "Xác nhận cho hủy" để trả phòng trống ngay.`,
       });
       setCancellationModal({
         isOpen: false,
@@ -776,10 +852,59 @@ export default function BookingsPage() {
       fetchBookings();
       fetchCancellations();
     } catch (err: unknown) {
-      console.error('Lỗi gửi yêu cầu hủy:', err);
+      console.error('Lỗi gửi yêu cầu hủy đơn chưa thanh toán:', err);
       setActionNotice({
         type: 'error',
-        message: extractErrorMessage(err, 'Không thể gửi yêu cầu hủy đơn.'),
+        message: extractErrorMessage(err, 'Không thể gửi yêu cầu hủy đơn chưa thanh toán.'),
+      });
+      setCancellationModal((prev) => ({ ...prev, submitting: false }));
+    }
+  };
+
+  const handleSubmitPaidCancellation = async () => {
+    if (!cancellationModal.booking || !cancellationModal.reason.trim()) return;
+    const liveCheck = evaluateClientPaidCancellationEligibility(
+      cancellationModal.booking,
+      new Date(),
+    );
+    if (!liveCheck.canCancelPaidOrder) {
+      setActionNotice({
+        type: 'error',
+        message:
+          liveCheck.reasonMessage ||
+          `Đã quá hạn cho phép hủy đơn (chỉ còn ≤ ${PAID_CANCELLATION_CUTOFF_HOURS} tiếng trước Check-in hoặc đã vào kỳ lưu trú).`,
+      });
+      setCancellationModal({
+        isOpen: false,
+        booking: null,
+        reason: '',
+        submitting: false,
+      });
+      return;
+    }
+    try {
+      setCancellationModal((prev) => ({ ...prev, submitting: true }));
+      await cancellationApi.requestPaidBookingCancellation({
+        bookingId: cancellationModal.booking.id,
+        reason: cancellationModal.reason.trim(),
+      });
+      setActionNotice({
+        type: 'success',
+        message: `Đã gửi yêu cầu hủy và hoàn tiền cho đơn ${cancellationModal.booking.bookingCode}. Đang chờ Quản lý khách sạn duyệt hoàn tiền.`,
+      });
+      setCancellationModal({
+        isOpen: false,
+        booking: null,
+        reason: '',
+        submitting: false,
+      });
+      fetchBookings();
+      fetchCancellations();
+    } catch (err: unknown) {
+      console.error('Lỗi gửi yêu cầu hủy đơn đã thanh toán:', err);
+      setActionNotice({
+        type: 'error',
+        message: extractErrorMessage(err, 'Không thể gửi yêu cầu hủy & hoàn tiền.'),
       });
       setCancellationModal((prev) => ({ ...prev, submitting: false }));
     }
@@ -795,20 +920,20 @@ export default function BookingsPage() {
     });
   };
 
-  const handleConfirmReview = async () => {
-    if (!reviewModal.request) return;
+  const handleConfirmUnpaidReview = async (targetReq: CancellationRequestItem) => {
     try {
       setReviewModal((prev) => ({ ...prev, submitting: true }));
-      await cancellationApi.reviewCancellation(reviewModal.request.id, {
+      await cancellationApi.reviewUnpaidOrderCancellation(targetReq.id, {
         action: reviewModal.action,
         reviewNote: reviewModal.reviewNote.trim() || undefined,
       });
+      const code = targetReq.bookingCode || targetReq.bookingId;
       setActionNotice({
         type: 'success',
         message:
           reviewModal.action === 'APPROVE'
-            ? `Đã duyệt yêu cầu hủy cho đơn ${reviewModal.request.bookingCode || reviewModal.request.bookingId}. Hệ thống đang giải phóng phòng và hoàn tiền qua VNPay.`
-            : 'Đã từ chối yêu cầu hủy đơn.',
+            ? `Đã xác nhận cho hủy đơn ${code}. Phòng đã chọn và toàn bộ dịch vụ trong hóa đơn đã được trả về vị trí trống, hóa đơn chuyển sang "Đã hủy bỏ".`
+            : `Đã từ chối yêu cầu hủy đơn chưa thanh toán ${code}. Đơn hàng giữ nguyên trạng thái trước đó.`,
       });
       setReviewModal({
         isOpen: false,
@@ -819,13 +944,70 @@ export default function BookingsPage() {
       });
       fetchCancellations();
       fetchBookings();
+      if (
+        isDetailModalOpen &&
+        selectedBookingDetail &&
+        String(selectedBookingDetail.id) === String(targetReq.bookingId)
+      ) {
+        handleOpenDetail(selectedBookingDetail.id);
+      }
     } catch (err: unknown) {
-      console.error('Lỗi xét duyệt yêu cầu hủy:', err);
+      console.error('Lỗi xét duyệt hủy đơn chưa thanh toán:', err);
       setActionNotice({
         type: 'error',
-        message: extractErrorMessage(err, 'Không thể xét duyệt yêu cầu hủy.'),
+        message: extractErrorMessage(err, 'Không thể xác nhận hủy đơn chưa thanh toán.'),
       });
       setReviewModal((prev) => ({ ...prev, submitting: false }));
+    }
+  };
+
+  const handleConfirmPaidReview = async (targetReq: CancellationRequestItem) => {
+    try {
+      setReviewModal((prev) => ({ ...prev, submitting: true }));
+      await cancellationApi.reviewPaidBookingCancellation(targetReq.id, {
+        action: reviewModal.action,
+        reviewNote: reviewModal.reviewNote.trim() || undefined,
+      });
+      const code = targetReq.bookingCode || targetReq.bookingId;
+      setActionNotice({
+        type: 'success',
+        message:
+          reviewModal.action === 'APPROVE'
+            ? `Đã duyệt yêu cầu hủy cho đơn ${code}. Hệ thống đã giải phóng phòng và kích hoạt hoàn tiền qua VNPay.`
+            : `Đã từ chối yêu cầu hủy & hoàn tiền đơn ${code}.`,
+      });
+      setReviewModal({
+        isOpen: false,
+        request: null,
+        action: 'APPROVE',
+        reviewNote: '',
+        submitting: false,
+      });
+      fetchCancellations();
+      fetchBookings();
+      if (
+        isDetailModalOpen &&
+        selectedBookingDetail &&
+        String(selectedBookingDetail.id) === String(targetReq.bookingId)
+      ) {
+        handleOpenDetail(selectedBookingDetail.id);
+      }
+    } catch (err: unknown) {
+      console.error('Lỗi xét duyệt hủy đơn đã thanh toán:', err);
+      setActionNotice({
+        type: 'error',
+        message: extractErrorMessage(err, 'Không thể xét duyệt yêu cầu hủy & hoàn tiền.'),
+      });
+      setReviewModal((prev) => ({ ...prev, submitting: false }));
+    }
+  };
+
+  const handleConfirmReview = async () => {
+    if (!reviewModal.request) return;
+    if (isCancellationReqUnpaid(reviewModal.request)) {
+      await handleConfirmUnpaidReview(reviewModal.request);
+    } else {
+      await handleConfirmPaidReview(reviewModal.request);
     }
   };
 
@@ -966,14 +1148,6 @@ export default function BookingsPage() {
             >
               Làm mới
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              leftIcon={<Plus className="h-3.5 w-3.5" />}
-              onClick={handleOpenFrontDeskModal}
-            >
-              Tạo đơn tại quầy / ĐT
-            </Button>
           </div>
         }
       />
@@ -1032,7 +1206,7 @@ export default function BookingsPage() {
             }`}
           >
             <RotateCcw className="h-4 w-4" />
-            <span>Yêu cầu hủy & Hoàn tiền</span>
+            <span>Xác nhận hủy đơn & Hoàn tiền</span>
             {pendingCancellationsCount > 0 && (
               <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 tabular-nums">
                 {pendingCancellationsCount}
@@ -1060,14 +1234,27 @@ export default function BookingsPage() {
             <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-white px-4 sm:px-5 py-2.5 dark:border-slate-800 dark:bg-slate-900 overflow-x-auto">
               {[
                 { key: 'ALL', label: 'Tất cả' },
-                { key: 'PENDING', label: 'Chờ duyệt' },
+                {
+                  key: 'CANCELLATION_PENDING',
+                  label:
+                    pendingCancellationsCount > 0
+                      ? `Chờ xác nhận hủy (${pendingCancellationsCount})`
+                      : 'Chờ xác nhận hủy',
+                },
+                { key: 'PAYMENT_PENDING', label: 'Chờ thanh toán (20 phút)' },
+                { key: 'PAYMENT_FAILED', label: 'Đã gửi đơn • Chưa thanh toán' },
+                { key: 'PAYMENT_EXPIRED', label: 'Hết hạn thanh toán' },
+                { key: 'PENDING', label: 'Đã thanh toán • Chờ duyệt' },
                 { key: 'CONFIRMED', label: 'Đã xác nhận' },
                 { key: 'CHECKED_IN', label: 'Đang lưu trú' },
+                { key: 'PAYMENT_REVIEW', label: 'Cần đối soát / Bồi hoàn' },
+                { key: 'REFUND_PENDING', label: 'Đang chờ hoàn tiền' },
+                { key: 'REFUNDED', label: 'Đã hoàn tiền' },
                 { key: 'NO_SHOW', label: 'Vắng mặt (Giữ phòng)' },
-                { key: 'CLOSED_NO_SHOW', label: 'Đã đóng No-show' },
+                { key: 'CLOSED_NO_SHOW', label: 'Đã đóng vắng mặt' },
                 { key: 'COMPLETED', label: 'Hoàn thành' },
-                { key: 'REJECTED', label: 'Từ chối' },
-                { key: 'CANCELLED', label: 'Đã hủy' },
+                { key: 'REJECTED', label: 'Đã từ chối' },
+                { key: 'CANCELLED', label: 'Đã hủy bỏ' },
               ].map((tab) => (
                 <button
                   key={tab.key}
@@ -1326,32 +1513,181 @@ export default function BookingsPage() {
                           {/* Trạng thái & Thanh toán */}
                           <td className="px-4 py-3.5">
                             <div className="flex flex-col items-start gap-1">
-                              <Badge variant={cfg.variant} dot>
-                                {cfg.label}
-                              </Badge>
-                              {b.paymentStatus === 'PAID' ? (
+                              {b.cancellationStatus === 'PENDING' &&
+                              b.status !== 'CANCELLED' &&
+                              b.status !== 'REJECTED' ? (
+                                <>
+                                  <Badge variant="warning" dot>
+                                    Chờ xác nhận hủy
+                                  </Badge>
+                                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                    Gốc: {cfg.label}
+                                  </span>
+                                  {b.cancellationReason && (
+                                    <span
+                                      title={b.cancellationReason}
+                                      className="text-[10px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded px-1.5 py-0.5 max-w-[190px] truncate"
+                                    >
+                                      Lý do: {b.cancellationReason}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <Badge variant={cfg.variant} dot>
+                                  {cfg.label}
+                                </Badge>
+                              )}
+
+                              {b.status === 'CANCELLED' ? (
+                                <div className="flex flex-col gap-0.5 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                    Đã trả phòng trống & dịch vụ
+                                  </span>
+                                  {b.paymentStatus === 'REFUND_PENDING' && (
+                                    <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+                                      <Clock className="h-3 w-3 shrink-0" />
+                                      <span>Đang chờ hoàn tiền VNPay</span>
+                                    </span>
+                                  )}
+                                  {b.paymentStatus === 'REFUNDED' && (
+                                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                                      <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                      <span>Đã hoàn tiền VNPay</span>
+                                    </span>
+                                  )}
+                                  {b.cancellationReviewedByName && (
+                                    <span>Xác nhận: {b.cancellationReviewedByName}</span>
+                                  )}
+                                  {b.cancellationReason && (
+                                    <span
+                                      title={b.cancellationReason}
+                                      className="max-w-[190px] truncate text-slate-600 dark:text-slate-300"
+                                    >
+                                      Lý do: {b.cancellationReason}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : b.paymentStatus === 'REFUND_PENDING' ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                                  <Clock className="h-3 w-3 shrink-0" />
+                                  <span>Đang chờ hoàn tiền VNPay</span>
+                                </span>
+                              ) : b.paymentStatus === 'REFUNDED' ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                  <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                  <span>Đã hoàn tiền VNPay</span>
+                                </span>
+                              ) : b.paymentStatus === 'PAID_REQUIRES_REVIEW' ||
+                                b.status === 'PAYMENT_REVIEW' ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 tabular-nums">
+                                  <AlertCircle className="h-3 w-3 shrink-0" />
+                                  <span>Cần đối soát / Bồi hoàn</span>
+                                </span>
+                              ) : b.paymentStatus === 'PAID' ? (
                                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
                                   <CheckCircle2 className="h-3 w-3 shrink-0" />
                                   <span>
                                     VNPay đã thu {b.vnpTransactionNo ? `(#${b.vnpTransactionNo})` : ''}
                                   </span>
                                 </span>
-                              ) : b.paymentStatus === 'PENDING' || b.status === 'PAYMENT_PENDING' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                                  <Clock className="h-3 w-3 shrink-0" />
-                                  <span>Chờ thanh toán (15p)</span>
+                              ) : b.status === 'PAYMENT_FAILED' || b.paymentStatus === 'FAILED' ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                  <XCircle className="h-3 w-3 shrink-0" />
+                                  <span>Đã gửi đơn • Chưa thanh toán</span>
                                 </span>
                               ) : b.paymentStatus === 'EXPIRED' || b.status === 'PAYMENT_EXPIRED' ? (
                                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
                                   <XCircle className="h-3 w-3 shrink-0" />
                                   <span>Hết hạn thanh toán</span>
                                 </span>
+                              ) : b.paymentStatus === 'PENDING' || b.status === 'PAYMENT_PENDING' ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                  <Clock className="h-3 w-3 shrink-0" />
+                                  <span>Chờ thanh toán (20p)</span>
+                                </span>
                               ) : null}
-                              {b.holdStatus && (
+                              {b.holdStatus && b.status !== 'CANCELLED' && (
                                 <span className="text-[10px] text-slate-400">
-                                  Quỹ phòng: {b.holdStatus === 'COMMITTED' ? 'Đã khóa giữ' : 'Tạm giữ'}
+                                  Quỹ phòng:{' '}
+                                  {b.holdStatus === 'COMMITTED'
+                                    ? 'Đã khóa giữ'
+                                    : b.holdStatus === 'RELEASED' || b.holdStatus === 'EXPIRED'
+                                      ? 'Đã giải phóng'
+                                      : 'Tạm giữ'}
                                 </span>
                               )}
+
+                              {Array.isArray(b.bundledPaidServices) &&
+                                b.bundledPaidServices.length > 0 &&
+                                (() => {
+                                  const readyBundled = b.bundledPaidServices.filter(
+                                    (s) => s.fulfillmentStatus === 'READY_TO_SERVE',
+                                  ).length;
+                                  const checkedInWaitingGuest =
+                                    b.bundledPaidServices.filter(
+                                      (s) =>
+                                        s.fulfillmentPhase ===
+                                        'CHECKED_IN_AWAITING_GUEST_READY',
+                                    ).length;
+                                  const preCheckInPaid = b.bundledPaidServices.filter(
+                                    (s) =>
+                                      s.fulfillmentPhase === 'PAID_AWAITING_CHECKIN',
+                                  ).length;
+
+                                  if (checkedInWaitingGuest > 0) {
+                                    return (
+                                      <Badge variant="warning" size="sm" dot>
+                                        {checkedInWaitingGuest} DV mua kèm: Đã TT • Hỏi khách phục vụ
+                                      </Badge>
+                                    );
+                                  }
+                                  if (
+                                    readyBundled > 0 &&
+                                    readyBundled === b.bundledPaidServices.length
+                                  ) {
+                                    return (
+                                      <Badge variant="success" size="sm" dot>
+                                        {readyBundled} DV mua kèm: Sẵn sàng phục vụ
+                                      </Badge>
+                                    );
+                                  }
+                                  if (preCheckInPaid > 0) {
+                                    return (
+                                      <Badge variant="info" size="sm">
+                                        {preCheckInPaid} DV mua kèm: Đã thanh toán (Chờ Check-in)
+                                      </Badge>
+                                    );
+                                  }
+                                  return null;
+                                })()}
+
+                              {Array.isArray(b.inStayServiceInvoices) &&
+                                b.inStayServiceInvoices.length > 0 &&
+                                (() => {
+                                  const waitingSvc = b.inStayServiceInvoices.filter(
+                                    (s) =>
+                                      s.orderStatus ===
+                                      'AWAITING_RECEPTION_CONFIRMATION',
+                                  ).length;
+                                  const readySvc = b.inStayServiceInvoices.filter(
+                                    (s) => s.orderStatus === 'READY_TO_SERVE',
+                                  ).length;
+                                  if (waitingSvc > 0) {
+                                    return (
+                                      <Badge variant="warning" size="sm" dot>
+                                        {waitingSvc} đơn DV mua thêm chờ lễ tân xác nhận
+                                      </Badge>
+                                    );
+                                  }
+                                  if (readySvc > 0) {
+                                    return (
+                                      <Badge variant="success" size="sm" dot>
+                                        {readySvc} đơn DV mua thêm sẵn sàng phục vụ
+                                      </Badge>
+                                    );
+                                  }
+                                  return null;
+                                })()}
                             </div>
                           </td>
 
@@ -1366,6 +1702,59 @@ export default function BookingsPage() {
                               >
                                 Chi tiết
                               </Button>
+
+                              {b.cancellationStatus === 'PENDING' &&
+                                b.status !== 'CANCELLED' &&
+                                b.status !== 'REJECTED' &&
+                                b.cancellationRequestId && (() => {
+                                  const reqObj = buildReviewRequestFromBooking(b);
+                                  const canAct = canCurrentStaffReviewCancellation({
+                                    hotelId: b.hotelId,
+                                    handledBy: reqObj?.handledBy ?? b.handledBy,
+                                    activeDelegateId: reqObj?.activeDelegateId,
+                                  });
+                                  const ownerLabel =
+                                    reqObj?.activeDelegateName ||
+                                    reqObj?.handledByName ||
+                                    b.handledByName ||
+                                    'lễ tân phụ trách';
+                                  return (
+                                    <>
+                                      <Button
+                                        variant="success"
+                                        size="sm"
+                                        disabled={!canAct}
+                                        title={
+                                          canAct
+                                            ? undefined
+                                            : `Hóa đơn này thuộc trách nhiệm của ${ownerLabel}. Chỉ chính lễ tân phụ trách hóa đơn này hoặc Quản lý khách sạn mới có quyền xác nhận hủy.`
+                                        }
+                                        leftIcon={<Check className="h-3.5 w-3.5" />}
+                                        onClick={() => {
+                                          if (reqObj && canAct) handleOpenReviewModal(reqObj, 'APPROVE');
+                                        }}
+                                      >
+                                        {isBookingUnpaid(b) ? 'Xác nhận cho hủy' : 'Chấp nhận hủy đơn'}
+                                      </Button>
+                                      <Button
+                                        variant="danger"
+                                        size="sm"
+                                        disabled={!canAct}
+                                        title={
+                                          canAct
+                                            ? undefined
+                                            : `Chỉ ${ownerLabel} hoặc Quản lý khách sạn mới có quyền xử lý yêu cầu hủy này.`
+                                        }
+                                        leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                        onClick={() => {
+                                          if (reqObj && canAct) handleOpenReviewModal(reqObj, 'REJECT');
+                                        }}
+                                      >
+                                        Từ chối hủy
+                                      </Button>
+                                    </>
+                                  );
+                                })()}
 
                               <Button
                                 variant="outline"
@@ -1493,17 +1882,26 @@ export default function BookingsPage() {
                                     </>
                                   )}
 
-                                  {!arrivalWin.isBlockedPastCutoff && (
-                                    <Button
-                                      variant="danger"
-                                      size="sm"
-                                      disabled={new Date(nowMs) >= new Date(b.checkInAt)}
-                                      leftIcon={<Ban className="h-3.5 w-3.5" />}
-                                      onClick={() => handleOpenCancellationModal(b)}
-                                    >
-                                      Yêu cầu hủy
-                                    </Button>
-                                  )}
+                                  {!arrivalWin.isBlockedPastCutoff &&
+                                    b.cancellationStatus !== 'PENDING' &&
+                                    (() => {
+                                      const paidEval = evaluateClientPaidCancellationEligibility(
+                                        b,
+                                        new Date(nowMs),
+                                      );
+                                      return (
+                                        <Button
+                                          variant="danger"
+                                          size="sm"
+                                          disabled={!paidEval.canCancelPaidOrder}
+                                          title={paidEval.reasonMessage || undefined}
+                                          leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                          onClick={() => handleOpenPaidCancellationModal(b)}
+                                        >
+                                          {paidEval.canCancelPaidOrder ? 'Yêu cầu hủy' : 'Khóa hủy (≤ 2h / Đang ở)'}
+                                        </Button>
+                                      );
+                                    })()}
                                 </>
                               )}
 
@@ -1617,15 +2015,28 @@ export default function BookingsPage() {
                                       >
                                         Hẹn đến trễ
                                       </Button>
-                                      <Button
-                                        variant="danger"
-                                        size="sm"
-                                        disabled={new Date(nowMs) >= new Date(b.checkInAt)}
-                                        leftIcon={<Ban className="h-3.5 w-3.5" />}
-                                        onClick={() => handleOpenCancellationModal(b)}
-                                      >
-                                        Yêu cầu hủy
-                                      </Button>
+                                      {b.cancellationStatus !== 'PENDING' &&
+                                        (() => {
+                                          const paidEval =
+                                            evaluateClientPaidCancellationEligibility(
+                                              b,
+                                              new Date(nowMs),
+                                            );
+                                          return (
+                                            <Button
+                                              variant="danger"
+                                              size="sm"
+                                              disabled={!paidEval.canCancelPaidOrder}
+                                              title={paidEval.reasonMessage || undefined}
+                                              leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                              onClick={() => handleOpenPaidCancellationModal(b)}
+                                            >
+                                              {paidEval.canCancelPaidOrder
+                                                ? 'Yêu cầu hủy'
+                                                : 'Khóa hủy (≤ 2h / Đang ở)'}
+                                            </Button>
+                                          );
+                                        })()}
                                     </>
                                   )}
                                 </>
@@ -1719,6 +2130,19 @@ export default function BookingsPage() {
                                     Xét bù trừ KM
                                   </Button>
                                 )}
+
+                              {isBookingUnpaid(b) &&
+                                !isClosed &&
+                                b.cancellationStatus !== 'PENDING' && (
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                    onClick={() => handleOpenUnpaidCancellationModal(b)}
+                                  >
+                                    Hủy đơn chưa TT
+                                  </Button>
+                                )}
                             </div>
                           </td>
                         </tr>
@@ -1740,14 +2164,14 @@ export default function BookingsPage() {
           </div>
         )}
 
-        {/* TAB 2: YÊU CẦU HỦY & HOÀN TIỀN */}
+        {/* TAB 2: XÁC NHẬN HỦY ĐƠN & HOÀN TIỀN */}
         {mainTab === 'cancellations' && (
           <div>
             <div className="border-b border-slate-200 px-5 py-3.5 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <RotateCcw className="h-4 w-4 text-rose-600 dark:text-rose-400" />
                 <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Danh sách yêu cầu hủy đơn & hoàn tiền VNPay từ khách hàng và nhân viên
+                  Danh sách yêu cầu hủy đơn từ khách hàng (Nhân viên lễ tân phụ trách hóa đơn hoặc Quản lý khách sạn xác nhận chấp nhận / từ chối hủy)
                 </span>
               </div>
 
@@ -1759,7 +2183,7 @@ export default function BookingsPage() {
                   type="text"
                   value={cancellationSearch}
                   onChange={(e) => setCancellationSearch(e.target.value)}
-                  placeholder="Lọc theo mã đơn, lý do, người yêu cầu..."
+                  placeholder="Lọc theo mã đơn, khách hàng, lý do..."
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                 />
               </div>
@@ -1770,12 +2194,12 @@ export default function BookingsPage() {
                 <thead className="border-b border-slate-200 bg-slate-50/80 dark:border-slate-800 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-semibold">
                   <tr>
                     <th className="px-5 py-3">Mã yêu cầu & Thời gian</th>
-                    <th className="px-5 py-3">Mã đơn đặt phòng</th>
-                    <th className="px-5 py-3">Người gửi</th>
+                    <th className="px-5 py-3">Hóa đơn & Phòng đã chọn</th>
+                    <th className="px-5 py-3">Khách / Người gửi</th>
                     <th className="px-5 py-3">Lý do hủy</th>
-                    <th className="px-5 py-3 text-right">Số tiền hoàn</th>
+                    <th className="px-5 py-3 text-right">Loại hủy / Hoàn tiền</th>
                     <th className="px-5 py-3">Trạng thái</th>
-                    <th className="px-5 py-3">Xét duyệt</th>
+                    <th className="px-5 py-3">Thông tin đối soát</th>
                     <th className="px-5 py-3 text-right">Thao tác</th>
                   </tr>
                 </thead>
@@ -1793,7 +2217,7 @@ export default function BookingsPage() {
                   ) : cancellationRequests.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                        Chưa có yêu cầu hủy đơn nào.
+                        Chưa có yêu cầu hủy đơn đặt phòng nào.
                       </td>
                     </tr>
                   ) : (
@@ -1803,132 +2227,236 @@ export default function BookingsPage() {
                         const q = cancellationSearch.toLowerCase();
                         return (
                           r.bookingCode?.toLowerCase().includes(q) ||
-                          r.bookingId?.toLowerCase().includes(q) ||
+                          String(r.bookingId || '').toLowerCase().includes(q) ||
+                          r.contactName?.toLowerCase().includes(q) ||
+                          r.contactPhone?.toLowerCase().includes(q) ||
                           r.reason?.toLowerCase().includes(q) ||
                           r.requesterType?.toLowerCase().includes(q) ||
-                          r.requestedBy?.toLowerCase().includes(q)
+                          r.requestedByName?.toLowerCase().includes(q) ||
+                          String(r.requestedBy || '').toLowerCase().includes(q)
                         );
                       })
-                      .map((req) => (
-                        <tr
-                          key={req.id}
-                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-                        >
-                          <td className="px-5 py-3.5 whitespace-nowrap font-mono tabular-nums">
-                            <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              #{req.id.slice(0, 8)}
-                            </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {new Date(req.createdAt).toLocaleString('vi-VN')}
-                            </div>
-                          </td>
-
-                          <td className="px-5 py-3.5">
-                            <div className="font-mono font-bold text-brand-700 dark:text-brand-300 tabular-nums">
-                              {req.bookingCode || req.bookingId}
-                            </div>
-                            {req.hotelName && (
+                      .map((req) => {
+                        const unpaidReq = isCancellationReqUnpaid(req);
+                        return (
+                          <tr
+                            key={req.id}
+                            className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                          >
+                            <td className="px-5 py-3.5 whitespace-nowrap font-mono tabular-nums">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                #{String(req.id).slice(0, 8)}
+                              </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {req.hotelName}
+                                {req.createdAt ? new Date(req.createdAt).toLocaleString('vi-VN') : '—'}
                               </div>
-                            )}
-                          </td>
+                            </td>
 
-                          <td className="px-5 py-3.5">
-                            <div className="font-medium text-slate-900 dark:text-slate-100 mb-1">
-                              {req.requestedBy}
-                            </div>
-                            <Badge
-                              size="sm"
-                              variant={
-                                req.requesterType === 'CUSTOMER'
-                                  ? 'info'
-                                  : req.requesterType === 'ADMIN'
-                                    ? 'brand'
-                                    : 'warning'
-                              }
-                            >
-                              {req.requesterType}
-                            </Badge>
-                          </td>
-
-                          <td className="px-5 py-3.5 max-w-xs text-slate-700 dark:text-slate-300">
-                            {req.reason}
-                          </td>
-
-                          <td className="px-5 py-3.5 text-right font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                            {formatCurrency(Number(req.refundAmount || 0))}
-                          </td>
-
-                          <td className="px-5 py-3.5">
-                            <Badge
-                              size="sm"
-                              variant={
-                                req.status === 'PENDING'
-                                  ? 'warning'
-                                  : req.status === 'APPROVED'
-                                    ? 'success'
-                                    : 'danger'
-                              }
-                            >
-                              {req.status === 'PENDING'
-                                ? 'Chờ duyệt'
-                                : req.status === 'APPROVED'
-                                  ? 'Đã duyệt hoàn tiền'
-                                  : req.status === 'REJECTED'
-                                    ? 'Đã từ chối'
-                                    : req.status}
-                            </Badge>
-                          </td>
-
-                          <td className="px-5 py-3.5 max-w-xs text-slate-600 dark:text-slate-400 text-[11px]">
-                            {req.reviewedBy ? (
-                              <div>
-                                <div>
-                                  Duyệt bởi: <strong className="text-slate-900 dark:text-slate-100">{req.reviewedBy}</strong>
+                            <td className="px-5 py-3.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDetail(String(req.bookingId))}
+                                className="font-mono font-bold text-brand-700 dark:text-brand-300 hover:underline tabular-nums cursor-pointer"
+                              >
+                                {req.bookingCode || `#${req.bookingId}`}
+                              </button>
+                              {req.hotelName && (
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {req.hotelName}
                                 </div>
-                                {req.reviewedAt && (
-                                  <div className="text-slate-400 tabular-nums">
-                                    {new Date(req.reviewedAt).toLocaleString('vi-VN')}
-                                  </div>
+                              )}
+                              {req.roomSummaryLabel && (
+                                <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 mt-0.5">
+                                  {req.roomSummaryLabel}
+                                  {req.requestedRoomCount ? ` (${req.requestedRoomCount} phòng)` : ''}
+                                </div>
+                              )}
+                              <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                                {req.activeDelegateName || req.handledByName ? (
+                                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-semibold text-slate-700 dark:text-slate-300">
+                                    <UserCheck className="h-3 w-3 text-brand-600 dark:text-brand-400" />
+                                    <span>
+                                      Phụ trách hủy: {req.activeDelegateName || req.handledByName}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">Chưa gán riêng lễ tân</span>
                                 )}
-                                {req.reviewNote && (
-                                  <div className="text-slate-700 dark:text-slate-300 mt-0.5">
-                                    &ldquo;{req.reviewNote}&rdquo;
-                                  </div>
-                                )}
+                                {currentUser?.id &&
+                                  (String(req.activeDelegateId || req.handledBy || '') ===
+                                    String(currentUser.id)) && (
+                                    <Badge size="sm" variant="brand">
+                                      Đơn bạn phụ trách
+                                    </Badge>
+                                  )}
                               </div>
-                            ) : (
-                              <span className="text-slate-400">Chưa xét duyệt</span>
-                            )}
-                          </td>
+                            </td>
 
-                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                            {req.status === 'PENDING' ? (
+                            <td className="px-5 py-3.5">
+                              <div className="font-medium text-slate-900 dark:text-slate-100 mb-0.5">
+                                {req.requestedByName || req.contactName || `#${req.requestedBy}`}
+                              </div>
+                              {req.contactPhone && (
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mb-1">
+                                  {req.contactPhone}
+                                </div>
+                              )}
+                              <Badge
+                                size="sm"
+                                variant={
+                                  req.requesterType === 'CUSTOMER'
+                                    ? 'info'
+                                    : req.requesterType === 'ADMIN'
+                                      ? 'brand'
+                                      : 'warning'
+                                }
+                              >
+                                {req.requesterType === 'CUSTOMER'
+                                  ? 'Khách hàng'
+                                  : req.requesterType === 'STAFF'
+                                    ? 'Lễ tân / NV'
+                                    : 'Quản trị'}
+                              </Badge>
+                            </td>
+
+                            <td className="px-5 py-3.5 max-w-xs text-slate-700 dark:text-slate-300">
+                              {req.reason}
+                            </td>
+
+                            <td className="px-5 py-3.5 text-right tabular-nums">
+                              {unpaidReq ? (
+                                <div className="flex flex-col items-end gap-0.5">
+                                  <Badge size="sm" variant="neutral">
+                                    Đơn chưa TT (0 ₫)
+                                  </Badge>
+                                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                    Trả phòng trống & dịch vụ
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="flex flex-col items-end gap-0.5">
+                                  <span className="font-bold font-mono text-emerald-700 dark:text-emerald-400">
+                                    {formatCurrency(Number(req.refundAmount || 0))}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                    Hoàn tiền VNPay
+                                  </span>
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="px-5 py-3.5">
+                              <Badge
+                                size="sm"
+                                variant={
+                                  req.status === 'PENDING'
+                                    ? 'warning'
+                                    : req.status === 'APPROVED'
+                                      ? 'success'
+                                      : 'danger'
+                                }
+                              >
+                                {req.status === 'PENDING'
+                                  ? unpaidReq
+                                    ? 'Chờ lễ tân xác nhận hủy'
+                                    : 'Chờ duyệt hoàn tiền'
+                                  : req.status === 'APPROVED'
+                                    ? unpaidReq
+                                      ? 'Đã hủy bỏ • Đã trả phòng & DV'
+                                      : 'Đã hủy • Đã hoàn tiền'
+                                    : req.status === 'REJECTED'
+                                      ? 'Đã từ chối hủy'
+                                      : translateBookingStatusVi(req.status)}
+                              </Badge>
+                            </td>
+
+                            <td className="px-5 py-3.5 max-w-xs text-slate-600 dark:text-slate-400 text-[11px]">
+                              {req.reviewedBy || req.reviewedByName ? (
+                                <div>
+                                  <div>
+                                    Xác nhận bởi:{' '}
+                                    <strong className="text-slate-900 dark:text-slate-100">
+                                      {req.reviewedByName || `#${req.reviewedBy}`}
+                                    </strong>
+                                  </div>
+                                  {req.reviewedAt && (
+                                    <div className="text-slate-400 tabular-nums">
+                                      {new Date(req.reviewedAt).toLocaleString('vi-VN')}
+                                    </div>
+                                  )}
+                                  {req.reviewNote && (
+                                    <div className="text-slate-700 dark:text-slate-300 mt-0.5">
+                                      &ldquo;{req.reviewNote}&rdquo;
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">Chưa phản hồi</span>
+                              )}
+                            </td>
+
+                            <td className="px-5 py-3.5 text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1.5">
                                 <Button
-                                  variant="success"
+                                  variant="outline"
                                   size="sm"
-                                  leftIcon={<Check className="h-3.5 w-3.5" />}
-                                  onClick={() => handleOpenReviewModal(req, 'APPROVE')}
+                                  leftIcon={<Eye className="h-3.5 w-3.5" />}
+                                  onClick={() => handleOpenDetail(String(req.bookingId))}
                                 >
-                                  Duyệt hoàn tiền
+                                  Hóa đơn
                                 </Button>
-                                <Button
-                                  variant="danger"
-                                  size="sm"
-                                  leftIcon={<Ban className="h-3.5 w-3.5" />}
-                                  onClick={() => handleOpenReviewModal(req, 'REJECT')}
-                                >
-                                  Từ chối
-                                </Button>
+                                {req.status === 'PENDING' ? (
+                                  (() => {
+                                    const canActReq = canCurrentStaffReviewCancellation(req);
+                                    const ownerName =
+                                      req.activeDelegateName ||
+                                      req.handledByName ||
+                                      'lễ tân phụ trách hóa đơn';
+                                    return (
+                                      <>
+                                        <Button
+                                          variant="success"
+                                          size="sm"
+                                          disabled={!canActReq}
+                                          title={
+                                            canActReq
+                                              ? undefined
+                                              : `Hóa đơn này thuộc trách nhiệm của ${ownerName}. Chỉ chính nhân viên lễ tân phục vụ đơn này hoặc Quản lý khách sạn mới có quyền hủy đơn.`
+                                          }
+                                          leftIcon={<Check className="h-3.5 w-3.5" />}
+                                          onClick={() => {
+                                            if (canActReq) handleOpenReviewModal(req, 'APPROVE');
+                                          }}
+                                        >
+                                          {unpaidReq ? 'Xác nhận cho hủy' : 'Chấp nhận hủy đơn'}
+                                        </Button>
+                                        <Button
+                                          variant="danger"
+                                          size="sm"
+                                          disabled={!canActReq}
+                                          title={
+                                            canActReq
+                                              ? undefined
+                                              : `Chỉ ${ownerName} hoặc Quản lý khách sạn mới có quyền từ chối hủy đơn này.`
+                                          }
+                                          leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                          onClick={() => {
+                                            if (canActReq) handleOpenReviewModal(req, 'REJECT');
+                                          }}
+                                        >
+                                          Từ chối
+                                        </Button>
+                                      </>
+                                    );
+                                  })()
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 ml-1">Đã chốt</span>
+                                )}
                               </div>
-                            ) : (
-                              <span className="text-[11px] text-slate-400">Đã chốt</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))
+                            </td>
+                          </tr>
+                        );
+                      })
                   )}
                 </tbody>
               </table>
@@ -2027,7 +2555,9 @@ export default function BookingsPage() {
                             <span>{log.operatorName || 'Hệ thống'}</span>
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {log.operatorRole ? `Vai trò: ${log.operatorRole}` : log.operatorEmail}
+                            {log.operatorRole
+                              ? `Vai trò: ${translateRoleVi(log.operatorRole)}`
+                              : log.operatorEmail}
                           </div>
                         </td>
 
@@ -2036,13 +2566,15 @@ export default function BookingsPage() {
                             {log.oldStatus && (
                               <>
                                 <Badge size="sm" variant={STATUS_CONFIG[log.oldStatus]?.variant || 'neutral'}>
-                                  {STATUS_CONFIG[log.oldStatus]?.label || log.oldStatus}
+                                  {STATUS_CONFIG[log.oldStatus]?.label ||
+                                    translateBookingStatusVi(log.oldStatus)}
                                 </Badge>
                                 <ArrowRight className="h-3 w-3 text-slate-400" />
                               </>
                             )}
                             <Badge size="sm" variant={STATUS_CONFIG[log.newStatus]?.variant || 'neutral'}>
-                              {STATUS_CONFIG[log.newStatus]?.label || log.newStatus}
+                              {STATUS_CONFIG[log.newStatus]?.label ||
+                                translateBookingStatusVi(log.newStatus)}
                             </Badge>
                           </div>
                         </td>
@@ -2095,16 +2627,207 @@ export default function BookingsPage() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs text-slate-500 dark:text-slate-400">Trạng thái:</span>
-                <Badge
-                  variant={STATUS_CONFIG[selectedBookingDetail.status]?.variant || 'neutral'}
-                  dot
-                >
-                  {STATUS_CONFIG[selectedBookingDetail.status]?.label || selectedBookingDetail.status}
-                </Badge>
+                {selectedBookingDetail.cancellationStatus === 'PENDING' &&
+                selectedBookingDetail.status !== 'CANCELLED' &&
+                selectedBookingDetail.status !== 'REJECTED' ? (
+                  <>
+                    <Badge variant="warning" dot>
+                      Chờ xác nhận hủy
+                    </Badge>
+                    <Badge
+                      variant={STATUS_CONFIG[selectedBookingDetail.status]?.variant || 'neutral'}
+                      size="sm"
+                    >
+                      Gốc:{' '}
+                      {STATUS_CONFIG[selectedBookingDetail.status]?.label ||
+                        translateBookingStatusVi(selectedBookingDetail.status)}
+                    </Badge>
+                  </>
+                ) : (
+                  <Badge
+                    variant={STATUS_CONFIG[selectedBookingDetail.status]?.variant || 'neutral'}
+                    dot
+                  >
+                    {STATUS_CONFIG[selectedBookingDetail.status]?.label ||
+                      translateBookingStatusVi(selectedBookingDetail.status)}
+                  </Badge>
+                )}
               </div>
             </div>
+
+            {/* Khối Xác Nhận Hủy Đơn hoặc Đối Chiếu Hóa Đơn Đã Hủy Bỏ */}
+            {selectedBookingDetail.cancellationStatus === 'PENDING' &&
+              selectedBookingDetail.status !== 'CANCELLED' &&
+              selectedBookingDetail.status !== 'REJECTED' && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-4 dark:border-amber-700/70 dark:bg-amber-950/35 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <h4 className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 text-xs sm:text-sm">
+                        <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>
+                          {isBookingUnpaid(selectedBookingDetail)
+                            ? 'Khách hàng gửi yêu cầu hủy đơn chưa thanh toán — Chờ lễ tân xác nhận'
+                            : 'Yêu cầu hủy đơn đã thanh toán — Chờ quản lý duyệt hoàn tiền VNPay'}
+                        </span>
+                      </h4>
+                      <p className="text-xs text-amber-900/85 dark:text-amber-200/85 leading-relaxed">
+                        {isBookingUnpaid(selectedBookingDetail)
+                          ? 'Khi lễ tân bấm "Xác nhận cho hủy", toàn bộ phòng khách đã chọn trong hóa đơn sẽ trả về vị trí trống ngay lập tức, dịch vụ đi kèm được hoàn trả nguyên trạng và hóa đơn chuyển sang trạng thái Đã hủy bỏ.'
+                          : 'Khi quản lý duyệt hủy đơn, phòng được giải phóng về trạng thái trống và kích hoạt hoàn tiền qua cổng VNPay.'}
+                      </p>
+                      <div className="text-[11px] text-slate-800 dark:text-slate-200 bg-white/85 dark:bg-slate-900/75 rounded-lg border border-amber-200 dark:border-amber-800/60 p-2.5 space-y-0.5 tabular-nums">
+                        {selectedBookingDetail.cancellationReason && (
+                          <p>
+                            <strong>Lý do hủy khách gửi:</strong> {selectedBookingDetail.cancellationReason}
+                          </p>
+                        )}
+                        {selectedBookingDetail.cancellationRequestedByName && (
+                          <p>
+                            <strong>Người gửi yêu cầu:</strong>{' '}
+                            {selectedBookingDetail.cancellationRequestedByName}
+                          </p>
+                        )}
+                        {selectedBookingDetail.cancellationRequestedAt && (
+                          <p className="text-slate-500">
+                            Thời điểm gửi:{' '}
+                            {new Date(selectedBookingDetail.cancellationRequestedAt).toLocaleString('vi-VN')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {selectedBookingDetail.cancellationRequestId && (() => {
+                      const reqObj = buildReviewRequestFromBooking(selectedBookingDetail);
+                      const canActDetail = canCurrentStaffReviewCancellation({
+                        hotelId: selectedBookingDetail.hotelId,
+                        handledBy: reqObj?.handledBy ?? selectedBookingDetail.handledBy,
+                        activeDelegateId: reqObj?.activeDelegateId,
+                      });
+                      const ownerLabel =
+                        reqObj?.activeDelegateName ||
+                        reqObj?.handledByName ||
+                        selectedBookingDetail.handledByName ||
+                        'lễ tân phụ trách';
+                      return (
+                        <div className="shrink-0 flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="success"
+                            disabled={!canActDetail}
+                            title={
+                              canActDetail
+                                ? undefined
+                                : `Chỉ ${ownerLabel} (người phụ trách phục vụ hóa đơn này) hoặc Quản lý khách sạn mới có quyền xác nhận hủy.`
+                            }
+                            leftIcon={<Check className="h-3.5 w-3.5" />}
+                            onClick={() => {
+                              if (reqObj && canActDetail) handleOpenReviewModal(reqObj, 'APPROVE');
+                            }}
+                          >
+                            {isBookingUnpaid(selectedBookingDetail)
+                              ? 'Xác nhận cho hủy'
+                              : 'Chấp nhận hủy đơn'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={!canActDetail}
+                            title={
+                              canActDetail
+                                ? undefined
+                                : `Chỉ ${ownerLabel} hoặc Quản lý khách sạn mới có quyền từ chối hủy.`
+                            }
+                            leftIcon={<Ban className="h-3.5 w-3.5" />}
+                            onClick={() => {
+                              if (reqObj && canActDetail) handleOpenReviewModal(reqObj, 'REJECT');
+                            }}
+                          >
+                            Từ chối hủy
+                          </Button>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
+
+            {selectedBookingDetail.status === 'CANCELLED' && (
+              <div className="rounded-xl border border-slate-300 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60 space-y-2.5 tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 text-xs sm:text-sm">
+                    <Ban className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                    <span>Thông tin đối chiếu hóa đơn Đã hủy bỏ</span>
+                  </h4>
+                  <Badge variant="success" size="sm">
+                    Đã trả phòng về vị trí trống & khôi phục dịch vụ
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700 dark:text-slate-300">
+                  {selectedBookingDetail.cancellationReason && (
+                    <p className="sm:col-span-2">
+                      <strong>Lý do hủy đơn:</strong> {selectedBookingDetail.cancellationReason}
+                    </p>
+                  )}
+                  {selectedBookingDetail.cancellationRequestedByName && (
+                    <p>
+                      <strong>Người yêu cầu hủy:</strong>{' '}
+                      {selectedBookingDetail.cancellationRequestedByName}
+                    </p>
+                  )}
+                  {selectedBookingDetail.cancellationReviewedByName && (
+                    <p>
+                      <strong>Nhân sự xác nhận hủy:</strong>{' '}
+                      {selectedBookingDetail.cancellationReviewedByName}
+                    </p>
+                  )}
+                  {(selectedBookingDetail.cancellationReviewedAt ||
+                    selectedBookingDetail.cancelledAt) && (
+                    <p>
+                      <strong>Thời điểm hủy bỏ:</strong>{' '}
+                      {new Date(
+                        (selectedBookingDetail.cancellationReviewedAt ||
+                          selectedBookingDetail.cancelledAt) as string,
+                      ).toLocaleString('vi-VN')}
+                    </p>
+                  )}
+                  <p>
+                    <strong>Số tiền hoàn / đối soát:</strong>{' '}
+                    {Number(selectedBookingDetail.cancellationRefundAmount || 0) > 0
+                      ? `${formatCurrency(Number(selectedBookingDetail.cancellationRefundAmount))} (Hoàn VNPay)`
+                      : '0 ₫ (Đơn chưa thanh toán)'}
+                  </p>
+                  {selectedBookingDetail.cancellationReviewNote && (
+                    <p className="sm:col-span-2">
+                      <strong>Ghi chú lễ tân / quản lý:</strong>{' '}
+                      {selectedBookingDetail.cancellationReviewNote}
+                    </p>
+                  )}
+                </div>
+                {selectedBookingDetail.serviceSnapshots &&
+                  selectedBookingDetail.serviceSnapshots.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
+                      <p className="font-semibold mb-1">
+                        Dịch vụ trong hóa đơn đã hoàn trả nguyên trạng ({selectedBookingDetail.serviceSnapshots.length} mục):
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedBookingDetail.serviceSnapshots.map((sn) => (
+                          <span
+                            key={sn.id}
+                            className="inline-flex items-center gap-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5"
+                          >
+                            <span>{sn.serviceName}</span>
+                            {Number(sn.quantity || 0) > 0 && <span>×{sn.quantity}</span>}
+                            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                              (Đã hoàn trả)
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+              </div>
+            )}
 
             {/* Grid 2 cột: Khách hàng & Cơ sở lưu trú */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2525,14 +3248,328 @@ export default function BookingsPage() {
               )}
             </div>
 
-            {/* Tổng tiền */}
-            <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40">
+            {/* Tổng tiền, Dịch vụ trả phí mua kèm lúc đặt phòng & Hóa đơn dịch vụ mua thêm trong kỳ lưu trú */}
+            <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 space-y-3">
               <div className="flex items-center justify-between font-semibold">
-                <span className="text-slate-600 dark:text-slate-300">Tổng giá trị đơn lưu trú:</span>
+                <span className="text-slate-600 dark:text-slate-300">
+                  Tổng giá trị hóa đơn đặt thuê phòng:
+                </span>
                 <span className="text-base font-bold font-mono tabular-nums text-brand-700 dark:text-brand-300">
                   {formatCurrency(Number(selectedBookingDetail.estimatedTotal))}
                 </span>
               </div>
+
+              {/* NGỮ CẢNH 2 (TÁCH RIÊNG): DỊCH VỤ TRẢ PHÍ MUA KÈM NGAY LÚC ĐẶT THUÊ PHÒNG BAN ĐẦU */}
+              {Array.isArray(selectedBookingDetail.bundledPaidServices) &&
+                selectedBookingDetail.bundledPaidServices.length > 0 && (
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <h5 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                          <Sparkles className="h-4 w-4 text-amber-500" />
+                          <span>
+                            Dịch vụ trả phí mua kèm lúc đặt thuê phòng (
+                            {selectedBookingDetail.bundledPaidServices.length})
+                          </span>
+                        </h5>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {selectedBookingDetail.status === 'CHECKED_IN'
+                            ? 'Phòng đã Check-in: Sau khi hỏi khách đồng ý dùng dịch vụ, lễ tân bấm "Xác nhận sẵn sàng phục vụ".'
+                            : selectedBookingDetail.status === 'CANCELLED'
+                              ? 'Đơn đặt phòng đã hủy bỏ — Dịch vụ đi kèm đã được hoàn trả nguyên trạng.'
+                              : 'Chưa thực hiện thủ tục Check-in nhận phòng: Giữ nguyên trạng thái "Đã thanh toán" cho tới khi khách Check-in lấy chìa khóa phòng.'}
+                        </p>
+                      </div>
+
+                      {selectedBookingDetail.status === 'CHECKED_IN' &&
+                        selectedBookingDetail.bundledPaidServices.filter(
+                          (s) => s.canConfirmReadyToServe,
+                        ).length > 1 && (
+                          <Button
+                            size="sm"
+                            variant="success"
+                            leftIcon={<CheckCheck className="h-3.5 w-3.5" />}
+                            onClick={async () => {
+                              try {
+                                await prebookedBundledServicesApi.confirmAllReady(
+                                  selectedBookingDetail.id,
+                                  'Lễ tân đã trực tiếp hỏi khách sau Check-in và xác nhận toàn bộ dịch vụ mua kèm sẵn sàng phục vụ',
+                                );
+                                await Promise.all([
+                                  handleOpenDetail(selectedBookingDetail.id),
+                                  fetchBookings(),
+                                ]);
+                              } catch (err: unknown) {
+                                alert(
+                                  extractErrorMessage(
+                                    err,
+                                    'Không thể xác nhận sẵn sàng phục vụ cho dịch vụ mua kèm.',
+                                  ),
+                                );
+                              }
+                            }}
+                          >
+                            Xác nhận tất cả sẵn sàng phục vụ
+                          </Button>
+                        )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2">
+                      {selectedBookingDetail.bundledPaidServices.map(
+                        (bs: BundledPaidServiceItem) => (
+                          <div
+                            key={`detail-bs-${bs.snapshotId}`}
+                            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs tabular-nums"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="font-bold text-slate-900 dark:text-slate-100">
+                                {bs.serviceName} × {bs.paidQuantity} {bs.unit}
+                                <span className="ml-2 font-mono text-brand-700 dark:text-brand-300">
+                                  ({formatCurrency(bs.netPaidAmount)})
+                                </span>
+                                {bs.discountAmount > 0 && (
+                                  <span className="ml-1.5 text-[11px] text-emerald-700 dark:text-emerald-400">
+                                    (-{formatCurrency(bs.discountAmount)} KM)
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {bs.phaseNoteVi}
+                                {bs.confirmedAt && (
+                                  <span className="ml-1">
+                                    ({new Date(bs.confirmedAt).toLocaleString('vi-VN')})
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                              {bs.fulfillmentStatus === 'READY_TO_SERVE' ? (
+                                <Badge variant="success" size="sm" dot>
+                                  Sẵn sàng phục vụ
+                                </Badge>
+                              ) : bs.fulfillmentStatus === 'PAID' ? (
+                                <Badge variant="info" size="sm" dot>
+                                  Đã thanh toán
+                                </Badge>
+                              ) : bs.fulfillmentStatus === 'CANCELLED' ? (
+                                <Badge variant="danger" size="sm" dot>
+                                  Đã hủy bỏ
+                                </Badge>
+                              ) : (
+                                <Badge variant="warning" size="sm">
+                                  Chờ thanh toán
+                                </Badge>
+                              )}
+
+                              {bs.canConfirmReadyToServe && (
+                                <Button
+                                  size="sm"
+                                  variant="success"
+                                  leftIcon={<Check className="h-3.5 w-3.5" />}
+                                  onClick={async () => {
+                                    try {
+                                      await prebookedBundledServicesApi.confirmSingleReady(
+                                        selectedBookingDetail.id,
+                                        bs.snapshotId,
+                                        'Lễ tân đã hỏi khách sau Check-in và xác nhận sẵn sàng phục vụ dịch vụ mua kèm',
+                                      );
+                                      await Promise.all([
+                                        handleOpenDetail(selectedBookingDetail.id),
+                                        fetchBookings(),
+                                      ]);
+                                    } catch (err: unknown) {
+                                      alert(
+                                        extractErrorMessage(
+                                          err,
+                                          'Không thể xác nhận sẵn sàng phục vụ.',
+                                        ),
+                                      );
+                                    }
+                                  }}
+                                >
+                                  Xác nhận sẵn sàng phục vụ
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  </div>
+                )}
+
+              {Array.isArray(selectedBookingDetail.inStayServiceInvoices) &&
+                selectedBookingDetail.inStayServiceInvoices.length > 0 && (
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h5 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                        <ShoppingBag className="h-4 w-4 text-brand-600 dark:text-brand-400" />
+                        <span>
+                          Hóa đơn đặt mua dịch vụ phòng cùng đợt lưu trú (
+                          {selectedBookingDetail.inStayServiceInvoices.length})
+                        </span>
+                      </h5>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5">
+                      {selectedBookingDetail.inStayServiceInvoices.map(
+                        (svcInv: InStayServiceInvoiceItem) => {
+                          const canConfirmSvc =
+                            svcInv.paymentStatus === 'PAID' &&
+                            svcInv.orderStatus ===
+                              'AWAITING_RECEPTION_CONFIRMATION';
+                          const canCancelSvc =
+                            svcInv.orderStatus !== 'CANCELLED';
+
+                          return (
+                            <div
+                              key={svcInv.id}
+                              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 space-y-2 text-xs tabular-nums"
+                            >
+                              <div className="flex items-start justify-between gap-2 flex-wrap">
+                                <div>
+                                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                                    #{svcInv.invoiceCode}
+                                  </span>
+                                  <span className="ml-2 text-slate-500">
+                                    {svcInv.roomNumber
+                                      ? `Phòng ${svcInv.roomNumber} (${svcInv.roomTypeName})`
+                                      : svcInv.roomTypeName}
+                                  </span>
+                                  {svcInv.vnpTransactionNo && (
+                                    <span className="ml-2 inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                                      <CreditCard className="h-3 w-3" />
+                                      VNPay #{svcInv.vnpTransactionNo}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {svcInv.orderStatus === 'READY_TO_SERVE' ? (
+                                  <Badge variant="success" size="sm" dot>
+                                    Sẵn sàng phục vụ
+                                  </Badge>
+                                ) : svcInv.orderStatus ===
+                                  'AWAITING_RECEPTION_CONFIRMATION' ? (
+                                  <Badge variant="warning" size="sm" dot>
+                                    Đã TT • Chờ lễ tân xác nhận
+                                  </Badge>
+                                ) : svcInv.orderStatus === 'CANCELLED' ? (
+                                  <Badge variant="danger" size="sm" dot>
+                                    {svcInv.paymentStatus === 'REFUNDED'
+                                      ? `Đã hủy & Hoàn ${formatCurrency(svcInv.refundAmount)}`
+                                      : 'Đã hủy bỏ (0 ₫)'}
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="info" size="sm">
+                                    Chờ khách thanh toán VNPay
+                                  </Badge>
+                                )}
+                              </div>
+
+                              <div className="text-slate-700 dark:text-slate-300">
+                                {svcInv.items
+                                  .map(
+                                    (it) =>
+                                      `${it.serviceName} ×${it.requestedQuantity} ${it.unit}${
+                                        it.directDiscountAmount > 0
+                                          ? ` (-${formatCurrency(it.directDiscountAmount)} KM)`
+                                          : ''
+                                      }`,
+                                  )
+                                  .join(' · ')}
+                              </div>
+
+                              <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-800 flex-wrap gap-2">
+                                <span className="font-bold text-slate-900 dark:text-slate-100">
+                                  Thanh toán VNPay:{' '}
+                                  {formatCurrency(svcInv.finalPayableAmount)}
+                                </span>
+
+                                <div className="flex items-center gap-1.5">
+                                  {canConfirmSvc && (
+                                    <Button
+                                      size="sm"
+                                      variant="success"
+                                      leftIcon={<Check className="h-3.5 w-3.5" />}
+                                      onClick={async () => {
+                                        try {
+                                          await inStayServiceOrdersApi.confirmServiceOrder(
+                                            svcInv.id,
+                                            'Lễ tân xác nhận dịch vụ sẵn sàng đáp ứng từ chi tiết đợt lưu trú',
+                                          );
+                                          await Promise.all([
+                                            handleOpenDetail(
+                                              selectedBookingDetail.id,
+                                            ),
+                                            fetchBookings(),
+                                          ]);
+                                        } catch (err: unknown) {
+                                          alert(
+                                            extractErrorMessage(
+                                              err,
+                                              'Không thể xác nhận đơn dịch vụ.',
+                                            ),
+                                          );
+                                        }
+                                      }}
+                                    >
+                                      Xác nhận sẵn sàng phục vụ
+                                    </Button>
+                                  )}
+                                  {canCancelSvc && (
+                                    <Button
+                                      size="sm"
+                                      variant="danger"
+                                      leftIcon={<Ban className="h-3.5 w-3.5" />}
+                                      onClick={async () => {
+                                        const isPaid =
+                                          svcInv.paymentStatus === 'PAID';
+                                        if (
+                                          !window.confirm(
+                                            isPaid
+                                              ? `Hủy hóa đơn dịch vụ #${svcInv.invoiceCode} và hoàn ${formatCurrency(svcInv.finalPayableAmount)} qua cổng VNPay?`
+                                              : `Hủy hóa đơn dịch vụ chưa thanh toán #${svcInv.invoiceCode}?`,
+                                          )
+                                        )
+                                          return;
+                                        try {
+                                          await inStayServiceOrdersApi.cancelServiceOrder(
+                                            svcInv.id,
+                                            isPaid
+                                              ? 'Lễ tân / Quản lý hủy hóa đơn dịch vụ và hoàn tiền VNPay'
+                                              : 'Hủy hóa đơn dịch vụ chưa thanh toán',
+                                          );
+                                          await Promise.all([
+                                            handleOpenDetail(
+                                              selectedBookingDetail.id,
+                                            ),
+                                            fetchBookings(),
+                                          ]);
+                                        } catch (err: unknown) {
+                                          alert(
+                                            extractErrorMessage(
+                                              err,
+                                              'Không thể hủy hóa đơn dịch vụ.',
+                                            ),
+                                          );
+                                        }
+                                      }}
+                                    >
+                                      {svcInv.paymentStatus === 'PAID'
+                                        ? 'Hủy & Hoàn tiền'
+                                        : 'Hủy đơn DV'}
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        },
+                      )}
+                    </div>
+                  </div>
+                )}
             </div>
 
             {/* Lịch sử trạng thái */}
@@ -2550,11 +3587,15 @@ export default function BookingsPage() {
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                         <div className="flex items-center gap-2">
                           <Badge size="sm" variant={STATUS_CONFIG[log.newStatus]?.variant || 'neutral'}>
-                            {STATUS_CONFIG[log.newStatus]?.label || log.newStatus}
+                            {STATUS_CONFIG[log.newStatus]?.label ||
+                              translateBookingStatusVi(log.newStatus)}
                           </Badge>
                           {log.oldStatus && (
                             <span className="text-[11px] text-slate-400">
-                              (từ {STATUS_CONFIG[log.oldStatus]?.label || log.oldStatus})
+                              (từ{' '}
+                              {STATUS_CONFIG[log.oldStatus]?.label ||
+                                translateBookingStatusVi(log.oldStatus)}
+                              )
                             </span>
                           )}
                         </div>
@@ -2587,6 +3628,10 @@ export default function BookingsPage() {
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2">
               {(() => {
                 const detailWin = evaluateClientArrivalWindow(
+                  selectedBookingDetail,
+                  new Date(nowMs),
+                );
+                const detailPaidCancelEval = evaluateClientPaidCancellationEligibility(
                   selectedBookingDetail,
                   new Date(nowMs),
                 );
@@ -2631,17 +3676,22 @@ export default function BookingsPage() {
                             Check-in trễ / Nhận phòng muộn
                           </Button>
                         )}
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          disabled={new Date(nowMs) >= new Date(selectedBookingDetail.checkInAt)}
-                          onClick={() => {
-                            setIsDetailModalOpen(false);
-                            handleOpenCancellationModal(selectedBookingDetail);
-                          }}
-                        >
-                          Yêu cầu hủy & hoàn tiền
-                        </Button>
+                        {selectedBookingDetail.cancellationStatus !== 'PENDING' && (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={!detailPaidCancelEval.canCancelPaidOrder}
+                            title={detailPaidCancelEval.reasonMessage || undefined}
+                            onClick={() => {
+                              setIsDetailModalOpen(false);
+                              handleOpenPaidCancellationModal(selectedBookingDetail);
+                            }}
+                          >
+                            {detailPaidCancelEval.canCancelPaidOrder
+                              ? 'Yêu cầu hủy & hoàn tiền'
+                              : detailPaidCancelEval.shortLockBadge || 'Đã khóa hủy đơn'}
+                          </Button>
+                        )}
                       </>
                     )}
 
@@ -2681,17 +3731,22 @@ export default function BookingsPage() {
                             >
                               Check-in đoàn / Nhận phòng tại quầy
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              disabled={new Date(nowMs) >= new Date(selectedBookingDetail.checkInAt)}
-                              onClick={() => {
-                                setIsDetailModalOpen(false);
-                                handleOpenCancellationModal(selectedBookingDetail);
-                              }}
-                            >
-                              Yêu cầu hủy & hoàn tiền
-                            </Button>
+                            {selectedBookingDetail.cancellationStatus !== 'PENDING' && (
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                disabled={!detailPaidCancelEval.canCancelPaidOrder}
+                                title={detailPaidCancelEval.reasonMessage || undefined}
+                                onClick={() => {
+                                  setIsDetailModalOpen(false);
+                                  handleOpenPaidCancellationModal(selectedBookingDetail);
+                                }}
+                              >
+                                {detailPaidCancelEval.canCancelPaidOrder
+                                  ? 'Yêu cầu hủy & hoàn tiền'
+                                  : detailPaidCancelEval.shortLockBadge || 'Đã khóa hủy đơn'}
+                              </Button>
+                            )}
                           </>
                         )}
                       </>
@@ -3061,7 +4116,7 @@ export default function BookingsPage() {
       </Modal>
 
       {/* ======================================================== */}
-      {/* MODAL 4: YÊU CẦU HỦY ĐƠN & HOÀN TIỀN */}
+      {/* MODAL 4: YÊU CẦU HỦY ĐƠN ĐẶT PHÒNG */}
       {/* ======================================================== */}
       <Modal
         isOpen={cancellationModal.isOpen}
@@ -3069,7 +4124,11 @@ export default function BookingsPage() {
           !cancellationModal.submitting &&
           setCancellationModal((prev) => ({ ...prev, isOpen: false }))
         }
-        title="Yêu Cầu Hủy Đơn & Hoàn Tiền VNPay"
+        title={
+          isBookingUnpaid(cancellationModal.booking)
+            ? 'Tạo Yêu Cầu Hủy Đơn Chưa Thanh Toán'
+            : 'Yêu Cầu Hủy Đơn & Hoàn Tiền VNPay'
+        }
         subtitle={`Đơn đặt phòng: ${cancellationModal.booking?.bookingCode}`}
         maxWidth="md"
       >
@@ -3077,11 +4136,12 @@ export default function BookingsPage() {
           <div className="rounded-xl bg-amber-50 p-3 text-amber-900 border border-amber-200 dark:bg-amber-950/30 dark:border-amber-800/60 dark:text-amber-200">
             <p className="font-semibold flex items-center gap-1.5">
               <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              <span>Quy trình hủy đơn và hoàn trả thanh toán:</span>
+              <span>Quy trình hủy đơn đặt phòng:</span>
             </p>
             <p className="mt-1 leading-relaxed">
-              Sau khi gửi yêu cầu, Quản lý khách sạn hoặc Quản trị viên sẽ thẩm định. Khi được phê duyệt, quỹ
-              phòng giữ được giải phóng ngay và hệ thống tự động thực hiện lệnh hoàn tiền qua cổng VNPay.
+              {isBookingUnpaid(cancellationModal.booking)
+                ? 'Đơn đặt phòng này chưa thu tiền (0 ₫). Sau khi ghi nhận yêu cầu hủy, lễ tân khách sạn có thể bấm xác nhận cho hủy để trả phòng trống và khôi phục nguyên trạng dịch vụ ngay lập tức.'
+                : 'Sau khi gửi yêu cầu, Quản lý khách sạn hoặc Quản trị viên sẽ thẩm định. Khi được phê duyệt, quỹ phòng giữ được giải phóng ngay và hệ thống tự động thực hiện lệnh hoàn tiền qua cổng VNPay.'}
             </p>
           </div>
 
@@ -3095,7 +4155,7 @@ export default function BookingsPage() {
               onChange={(e) =>
                 setCancellationModal((prev) => ({ ...prev, reason: e.target.value }))
               }
-              placeholder="Nhập lý do chi tiết (VD: Khách thay đổi lịch trình công tác đột xuất...)"
+              placeholder="Nhập lý do chi tiết (VD: Khách báo hủy đơn đặt nhầm hạng phòng / thay đổi lịch trình...)"
               className={controlClass}
             />
           </div>
@@ -3114,7 +4174,11 @@ export default function BookingsPage() {
               size="sm"
               disabled={!cancellationModal.reason.trim()}
               isLoading={cancellationModal.submitting}
-              onClick={handleSubmitCancellation}
+              onClick={
+                isBookingUnpaid(cancellationModal.booking)
+                  ? handleSubmitUnpaidCancellation
+                  : handleSubmitPaidCancellation
+              }
             >
               Gửi yêu cầu hủy
             </Button>
@@ -3123,7 +4187,7 @@ export default function BookingsPage() {
       </Modal>
 
       {/* ======================================================== */}
-      {/* MODAL 5: XÉT DUYỆT YÊU CẦU HỦY */}
+      {/* MODAL 5: LỄ TÂN XÁC NHẬN HỦY ĐƠN / QUẢN LÝ DUYỆT HOÀN TIỀN */}
       {/* ======================================================== */}
       <Modal
         isOpen={reviewModal.isOpen}
@@ -3133,38 +4197,65 @@ export default function BookingsPage() {
         }
         title={
           reviewModal.action === 'APPROVE'
-            ? 'Duyệt Hủy Đơn & Kích Hoạt Hoàn Tiền'
-            : 'Từ Chối Yêu Cầu Hủy Đơn'
+            ? isCancellationReqUnpaid(reviewModal.request)
+              ? 'Xác Nhận Cho Hủy Đơn Đặt Phòng Chưa Thanh Toán'
+              : 'Duyệt Hủy Đơn & Kích Hoạt Hoàn Tiền VNPay'
+            : 'Từ Chối Yêu Cầu Hủy Đơn Đặt Phòng'
         }
         subtitle={`Mã đơn: ${reviewModal.request?.bookingCode || reviewModal.request?.bookingId}`}
         maxWidth="md"
       >
         <div className="space-y-4 text-xs">
-          <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-            {reviewModal.action === 'APPROVE' ? (
-              <span>
-                Bạn sắp phê duyệt hủy đơn đặt phòng này. Trạng thái đơn sẽ chuyển sang{' '}
-                <strong className="text-rose-600 dark:text-rose-400">Đã hủy</strong>, giải phóng phòng về kho
-                khả dụng và kích hoạt hoàn tiền{' '}
+          {reviewModal.action === 'APPROVE' ? (
+            isCancellationReqUnpaid(reviewModal.request) ? (
+              <div className="space-y-2.5 text-slate-700 dark:text-slate-300 leading-relaxed">
+                <p>
+                  Bạn đang xác nhận <strong>chấp thuận hủy đơn đặt phòng chưa thanh toán (0 ₫)</strong> này. Ngay khi xác nhận:
+                </p>
+                <ul className="list-disc pl-5 space-y-1 text-slate-700 dark:text-slate-300">
+                  <li>
+                    <strong>Phòng đã chọn trong hóa đơn</strong>{reviewModal.request?.roomSummaryLabel ? ` (${reviewModal.request.roomSummaryLabel})` : ''} bắt buộc trả ngay về <strong>vị trí trống</strong> để khách khác đặt.
+                  </li>
+                  <li>
+                    <strong>Dịch vụ đi kèm & ưu đãi</strong> trong hóa đơn được hoàn trả nguyên trạng như ban đầu.
+                  </li>
+                  <li>
+                    <strong>Hóa đơn đặt phòng</strong> chuyển về trạng thái <strong className="text-rose-600 dark:text-rose-400">Đã hủy bỏ</strong> để lưu đối chiếu cho khách hàng, lễ tân và quản lý khách sạn.
+                  </li>
+                </ul>
+              </div>
+            ) : (
+              <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                Bạn sắp phê duyệt hủy đơn đặt phòng đã thanh toán này. Trạng thái đơn sẽ chuyển sang{' '}
+                <strong className="text-rose-600 dark:text-rose-400">Đã hủy bỏ</strong>, giải phóng phòng cùng dịch vụ về trạng thái trống khả dụng và kích hoạt hoàn tiền{' '}
                 <strong className="text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
                   {formatCurrency(Number(reviewModal.request?.refundAmount || 0))}
                 </strong>{' '}
                 qua VNPay.
-              </span>
-            ) : (
-              <span>
-                Bạn sắp từ chối yêu cầu hủy đơn này. Đơn đặt phòng sẽ giữ nguyên trạng thái lưu trú hiện tại.
-              </span>
-            )}
-          </p>
+              </p>
+            )
+          ) : (
+            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+              Bạn sắp từ chối yêu cầu hủy đơn này. Đơn đặt phòng sẽ thoát trạng thái <em>Chờ xác nhận hủy</em> và giữ nguyên trạng thái trước đó để khách hàng tiếp tục thanh toán hoặc lưu trú.
+            </p>
+          )}
 
-          <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
-            <span className="font-semibold">Lý do gửi kèm:</span> {reviewModal.request?.reason}
+          <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 space-y-1">
+            <div>
+              <span className="font-semibold">Khách hàng / Người gửi:</span>{' '}
+              {reviewModal.request?.requestedByName ||
+                reviewModal.request?.contactName ||
+                reviewModal.request?.requestedBy}
+              {reviewModal.request?.contactPhone ? ` (${reviewModal.request.contactPhone})` : ''}
+            </div>
+            <div>
+              <span className="font-semibold">Lý do hủy gửi kèm:</span> {reviewModal.request?.reason}
+            </div>
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Ghi chú xét duyệt
+              Ghi chú xác nhận / đối soát (hiển thị khi đối chiếu hóa đơn)
             </label>
             <textarea
               rows={2}
@@ -3172,7 +4263,11 @@ export default function BookingsPage() {
               onChange={(e) =>
                 setReviewModal((prev) => ({ ...prev, reviewNote: e.target.value }))
               }
-              placeholder="Ghi chú nội bộ đối soát kế toán..."
+              placeholder={
+                reviewModal.action === 'APPROVE'
+                  ? 'VD: Lễ tân đã xác nhận hủy đơn theo yêu cầu khách, đã hoàn trả phòng trống & dịch vụ...'
+                  : 'Nhập lý do từ chối yêu cầu hủy để khách hàng nắm rõ...'
+              }
               className={controlClass}
             />
           </div>
@@ -3184,7 +4279,7 @@ export default function BookingsPage() {
               disabled={reviewModal.submitting}
               onClick={() => setReviewModal((prev) => ({ ...prev, isOpen: false }))}
             >
-              Hủy
+              Đóng
             </Button>
             <Button
               variant={reviewModal.action === 'APPROVE' ? 'primary' : 'danger'}
@@ -3192,297 +4287,18 @@ export default function BookingsPage() {
               isLoading={reviewModal.submitting}
               onClick={handleConfirmReview}
             >
-              {reviewModal.action === 'APPROVE' ? 'Xác nhận duyệt hoàn tiền' : 'Xác nhận từ chối'}
+              {reviewModal.action === 'APPROVE'
+                ? isCancellationReqUnpaid(reviewModal.request)
+                  ? 'Xác nhận cho hủy đơn'
+                  : 'Xác nhận duyệt hoàn tiền'
+                : 'Xác nhận từ chối hủy'}
             </Button>
           </div>
         </div>
       </Modal>
 
       {/* ======================================================== */}
-      {/* MODAL 6: TẠO ĐƠN TRỰC TIẾP TẠI QUẦY / ĐIỆN THOẠI */}
-      {/* ======================================================== */}
-      <Modal
-        isOpen={frontDeskModal.isOpen}
-        onClose={() => setFrontDeskModal((prev) => ({ ...prev, isOpen: false }))}
-        title="Tạo Đơn Đặt Phòng Trực Tiếp Tại Quầy / Điện Thoại"
-        maxWidth="2xl"
-      >
-        <form onSubmit={handleSubmitFrontDeskBooking} className="space-y-4 text-xs">
-          <div className="rounded-xl bg-brand-50/60 p-3 text-slate-700 dark:bg-brand-950/30 dark:text-slate-300 border border-brand-200/70 dark:border-brand-800/50">
-            <p className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-brand-600 dark:text-brand-400" />
-              <span>Ghi nhận đơn đặt phòng trực tiếp bởi lễ tân</span>
-            </p>
-            <p className="mt-0.5 text-[11px] leading-relaxed">
-              Đơn tạo trực tiếp được gắn trách nhiệm phục vụ cho tài khoản lễ tân hiện tại, chuyển trạng thái
-              sang Đã xác nhận và khấu trừ ngay quỹ phòng khả dụng.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Kênh tiếp nhận <span className="text-rose-500">*</span>
-              </label>
-              <select
-                required
-                value={frontDeskModal.formData.bookingSource}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: {
-                      ...prev.formData,
-                      bookingSource: e.target.value as 'WALK_IN' | 'PHONE',
-                    },
-                  }))
-                }
-                className={controlClass}
-              >
-                <option value="WALK_IN">Khách vãng lai tại quầy (Walk-in)</option>
-                <option value="PHONE">Khách đặt qua điện thoại</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Chọn hạng phòng <span className="text-rose-500">*</span>
-              </label>
-              <select
-                required
-                value={frontDeskModal.formData.roomId}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, roomId: e.target.value },
-                  }))
-                }
-                className={controlClass}
-              >
-                <option value="">
-                  -- {frontDeskModal.loadingRooms ? 'Đang tải danh sách phòng...' : 'Chọn phòng khả dụng'} --
-                </option>
-                {frontDeskModal.rooms.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} · {formatCurrency(Number(r.pricePerNight || 0))}/đêm (Còn{' '}
-                    {r.availableRooms ?? 0} phòng)
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Họ tên khách hàng <span className="text-rose-500">*</span>
-              </label>
-              <input
-                required
-                type="text"
-                placeholder="Nguyễn Văn A"
-                value={frontDeskModal.formData.contactName}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, contactName: e.target.value },
-                  }))
-                }
-                className={controlClass}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Số điện thoại <span className="text-rose-500">*</span>
-              </label>
-              <input
-                required
-                type="tel"
-                placeholder="0912345678"
-                value={frontDeskModal.formData.contactPhone}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, contactPhone: e.target.value },
-                  }))
-                }
-                className={`${controlClass} tabular-nums`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Email khách hàng <span className="text-rose-500">*</span>
-              </label>
-              <input
-                required
-                type="email"
-                placeholder="khach@gmail.com"
-                value={frontDeskModal.formData.contactEmail}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, contactEmail: e.target.value },
-                  }))
-                }
-                className={controlClass}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Ngày nhận phòng
-              </label>
-              <input
-                required
-                type="date"
-                value={frontDeskModal.formData.checkInAt}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, checkInAt: e.target.value },
-                  }))
-                }
-                className={`${controlClass} tabular-nums`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Ngày trả phòng
-              </label>
-              <input
-                required
-                type="date"
-                value={frontDeskModal.formData.checkOutAt}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, checkOutAt: e.target.value },
-                  }))
-                }
-                className={`${controlClass} tabular-nums`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Số lượng phòng
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={frontDeskModal.formData.roomCount}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, roomCount: Number(e.target.value) },
-                  }))
-                }
-                className={`${controlClass} font-mono tabular-nums`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Số lượng khách
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={frontDeskModal.formData.totalGuests}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, totalGuests: Number(e.target.value) },
-                  }))
-                }
-                className={`${controlClass} font-mono tabular-nums`}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Mã tham chiếu cuộc gọi (nếu có)
-              </label>
-              <input
-                type="text"
-                placeholder="VD: CALL-2026-1025"
-                value={frontDeskModal.formData.callReference}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, callReference: e.target.value },
-                  }))
-                }
-                className={`${controlClass} font-mono`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Yêu cầu đặc biệt
-              </label>
-              <input
-                type="text"
-                placeholder="Tầng cao, không hút thuốc..."
-                value={frontDeskModal.formData.specialRequest}
-                onChange={(e) =>
-                  setFrontDeskModal((prev) => ({
-                    ...prev,
-                    formData: { ...prev.formData, specialRequest: e.target.value },
-                  }))
-                }
-                className={controlClass}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Ghi chú vận hành của lễ tân
-            </label>
-            <textarea
-              rows={2}
-              placeholder="Khách thanh toán tại quầy / Đã kiểm tra giấy tờ..."
-              value={frontDeskModal.formData.note}
-              onChange={(e) =>
-                setFrontDeskModal((prev) => ({
-                  ...prev,
-                  formData: { ...prev.formData, note: e.target.value },
-                }))
-              }
-              className={controlClass}
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={frontDeskModal.submitting}
-              onClick={() => setFrontDeskModal((prev) => ({ ...prev, isOpen: false }))}
-            >
-              Hủy
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              isLoading={frontDeskModal.submitting}
-              type="submit"
-            >
-              Xác nhận tạo đơn phòng
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* ======================================================== */}
-      {/* MODAL 7: LỊCH SỬ PHÂN CÔNG NHÂN SỰ */}
+      {/* MODAL 6: LỊCH SỬ PHÂN CÔNG NHÂN SỰ */}
       {/* ======================================================== */}
       <Modal
         isOpen={assignmentHistoryModal.isOpen}
@@ -3569,9 +4385,7 @@ export default function BookingsPage() {
                           ? 'Tự động điều phối'
                           : item.type === 'MANAGER_FALLBACK'
                             ? 'Quản lý tiếp nhận dự phòng'
-                            : item.type === 'FRONT_DESK'
-                              ? 'Lễ tân tạo tại quầy'
-                              : item.type || 'Chỉ định'}
+                            : item.type || 'Chỉ định'}
                       </span>
                     </div>
                   </div>

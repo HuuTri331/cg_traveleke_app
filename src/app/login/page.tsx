@@ -40,7 +40,7 @@ function OpsLoginSkeleton() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, isAuthenticated, isLoading: isStaffLoading } = useAuth();
+  const { login, isAuthenticated, isLoading: isStaffLoading, defaultLandingRoute } = useAuth();
   const { isCustomerAuthenticated, isCustomerLoading } = useCustomerAuth();
 
   const [email, setEmail] = useState('');
@@ -52,13 +52,13 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!isStaffLoading && isAuthenticated) {
-      router.replace('/dashboard');
+      router.replace(defaultLandingRoute);
       return;
     }
     if (!isCustomerLoading && isCustomerAuthenticated) {
       router.replace('/home');
     }
-  }, [isStaffLoading, isAuthenticated, isCustomerLoading, isCustomerAuthenticated, router]);
+  }, [isStaffLoading, isAuthenticated, defaultLandingRoute, isCustomerLoading, isCustomerAuthenticated, router]);
 
   if (isStaffLoading || isAuthenticated || isCustomerAuthenticated) {
     return <OpsLoginSkeleton />;

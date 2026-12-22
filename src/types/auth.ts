@@ -1,4 +1,9 @@
 export type UserRole = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
+export type StaffPortalResolvedRole =
+  | 'ADMIN'
+  | 'HOTEL_MANAGER'
+  | 'RECEPTIONIST'
+  | 'CUSTOMER';
 export type UserStatus = 'ACTIVE' | 'BLOCKED' | 'INACTIVE';
 export type UserGender = 'MALE' | 'FEMALE' | 'OTHER';
 
@@ -8,6 +13,13 @@ export interface UserRoleItem {
   displayName: string;
   description: string | null;
   isSystem: number;
+}
+
+export interface StaffHotelAssignmentSummary {
+  hotelId: string;
+  hotelName: string | null;
+  staffRole: string;
+  isManager: boolean;
 }
 
 export interface UserProfile {
@@ -28,6 +40,13 @@ export interface UserProfile {
   updatedAt?: string;
   permissions?: string[];
   roles?: UserRoleItem[];
+  portalRole?: StaffPortalResolvedRole;
+  isHotelManager?: boolean;
+  isReceptionist?: boolean;
+  managedHotelIds?: string[];
+  assignedHotelIds?: string[];
+  hotelAssignments?: StaffHotelAssignmentSummary[];
+  defaultLandingRoute?: string;
 }
 
 export interface LoginDto {

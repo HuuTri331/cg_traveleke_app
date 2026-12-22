@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -21,7 +22,6 @@ import {
   Users,
   Star,
   Receipt,
-  PhoneCall,
   Globe,
   Clock3,
   ShieldCheck,
@@ -29,6 +29,7 @@ import {
   ChevronRight,
   ClipboardList,
   LayoutGrid,
+  BarChart3,
 } from 'lucide-react';
 
 interface StaffAssignmentItem {
@@ -50,7 +51,8 @@ interface PresenceCountsPayload {
 }
 
 export default function DashboardPage() {
-  const { user, isAdmin } = useAuth();
+  const router = useRouter();
+  const { user, isAdmin, isHotelManager, isLoading: isAuthLoading } = useAuth();
   const [statistics, setStatistics] = useState<DashboardStatistics | null>(null);
   const [recentHotels, setRecentHotels] = useState<Hotel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -66,6 +68,12 @@ export default function DashboardPage() {
   });
 
   useEffect(() => {
+    if (isAuthLoading) return;
+    if (!isAdmin) {
+      router.replace(isHotelManager ? '/hotel-statistics' : '/customers');
+      return;
+    }
+
     const fetchData = async () => {
       try {
         setLoading(true);
@@ -128,7 +136,11 @@ export default function DashboardPage() {
       }
     };
     void fetchData();
-  }, [user?.id, isAdmin]);
+  }, [user?.id, isAdmin, isHotelManager, isAuthLoading, router]);
+
+  if (!isAdmin) {
+    return null;
+  }
 
   const stats = [
     {
@@ -205,8 +217,13 @@ export default function DashboardPage() {
         description="Theo dõi công suất phòng thực tế, tồn kho khả dụng, doanh thu đối soát và nhiệm vụ trực nhật."
         actions={
           <>
+            <Link href="/hotel-statistics">
+              <Button size="sm" leftIcon={<BarChart3 className="h-4 w-4" />}>
+                Thống kê dữ liệu khách sạn
+              </Button>
+            </Link>
             <Link href="/hotels">
-              <Button size="sm" leftIcon={<Plus className="h-4 w-4" />}>
+              <Button size="sm" variant="outline" leftIcon={<Plus className="h-4 w-4" />}>
                 Thêm khách sạn
               </Button>
             </Link>
@@ -334,7 +351,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Sales Attribution Breakdown */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Doanh số đã chốt</span>
@@ -366,23 +383,6 @@ export default function DashboardPage() {
           )}
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
             Khách đã nhận phòng và lưu trú
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Bán tại quầy / điện thoại</span>
-            <PhoneCall className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-          </div>
-          {loading ? (
-            <div className="mt-2 h-6 w-28 rounded ops-skeleton" />
-          ) : (
-            <div className="mt-2 text-lg font-bold text-slate-900 dark:text-slate-100">
-              {formatCurrency(statistics?.directFrontDeskSales ?? 0)}
-            </div>
-          )}
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Doanh số do lễ tân trực tiếp chốt
           </p>
         </div>
 

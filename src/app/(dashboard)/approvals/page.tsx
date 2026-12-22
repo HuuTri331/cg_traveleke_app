@@ -59,7 +59,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 }
 
 export default function ApprovalsPage() {
-  const { user, isAdmin } = useAuth();
+  const { user, canManageHotelId } = useAuth();
 
   const [requests, setRequests] = useState<ApprovalRequestItem[]>([]);
   const [hotels, setHotels] = useState<Hotel[]>([]);
@@ -305,7 +305,7 @@ export default function ApprovalsPage() {
                   };
                   const isRequester = String(user?.id) === String(r.requesterStaffId);
                   const canDecide =
-                    (isAdmin || user?.role === 'EMPLOYEE') && !isRequester && r.status === 'PENDING';
+                    canManageHotelId(r.hotelId) && !isRequester && r.status === 'PENDING';
 
                   return (
                     <tr

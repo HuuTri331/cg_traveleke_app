@@ -7,6 +7,10 @@ import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
 import { bookingCoverageApi, TaskHandoverDecisionPayload } from '@/services/api/booking-coverage.api';
 import { guestWorkApi, GuestWorkTaskItem } from '@/services/api/guest-work.api';
+import {
+  translateRoleVi,
+  translateWorkTaskStatusVi,
+} from '@/utils/status-labels-vi';
 
 interface PermanentTransferDialogProps {
   isOpen: boolean;
@@ -188,7 +192,7 @@ export function PermanentTransferDialog({
               .filter((st) => String(st.id) !== String(currentHandlerId))
               .map((st) => (
                 <option key={st.id} value={st.id}>
-                  {st.fullName} {st.role ? `(${st.role})` : ''} · #{st.id}
+                  {st.fullName} {st.role ? `(${translateRoleVi(st.role)})` : ''} · #{st.id}
                 </option>
               ))}
           </select>
@@ -242,7 +246,8 @@ export function PermanentTransferDialog({
                   className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                 >
                   <div className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
-                    #{t.id} — {t.title || t.type} ({t.status})
+                    #{t.id} — {t.title || 'Nhiệm vụ phục vụ'} (
+                    {translateWorkTaskStatusVi(t.status)})
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select

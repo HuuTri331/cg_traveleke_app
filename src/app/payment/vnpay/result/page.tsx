@@ -17,9 +17,19 @@ import FooterCommon from '@/components/common/FooterCommon';
 import { useToast } from '@/components/ui/Toast';
 import { apiClient } from '@/services/api/client';
 import { bookingApi } from '@/services/api/booking.api';
+import { inStayServiceOrdersApi } from '@/services/api/in-stay-service-orders.api';
 import { clearInvoiceCart } from '@/utils/invoice-cart-storage';
 
 interface PaymentStatusPayload {
+  orderKind?: 'IN_STAY_SERVICE' | string;
+  serviceInvoiceId?: string;
+  invoiceCode?: string;
+  orderStatus?: string;
+  roomNumber?: string | null;
+  roomTypeName?: string | null;
+  grossAmount?: number;
+  directDiscountAmount?: number;
+  vnpTransactionNo?: string | null;
   bookingId?: string;
   bookingCode?: string;
   bookingStatus?: string;
@@ -177,7 +187,34 @@ function PaymentResultContent() {
     };
   }, [txnRef, vnpResponseCode, searchParams, router]);
 
+  const isServiceOrderPayment =
+    Boolean(txnRef?.startsWith('SRV-')) ||
+    bookingDetails?.orderKind === 'IN_STAY_SERVICE';
+
   const handleRetryPayment = async () => {
+    if (isServiceOrderPayment && bookingDetails?.serviceInvoiceId) {
+      setIsRetrying(true);
+      try {
+        const res = await inStayServiceOrdersApi.retryPayment(
+          bookingDetails.serviceInvoiceId,
+        );
+        if (res.paymentUrl) {
+          window.location.assign(res.paymentUrl);
+          return;
+        }
+        router.push('/booking-history');
+      } catch (err: unknown) {
+        setIsRetrying(false);
+        const msg = extractApiError(
+          err,
+          'Không thể tạo phiên thanh toán VNPay mới cho hóa đơn dịch vụ.',
+        );
+        toast.error('Không thể mở lại thanh toán dịch vụ', msg);
+        router.push('/booking-history');
+      }
+      return;
+    }
+
     if (!bookingDetails?.bookingId) {
       router.push('/booking-history');
       return;
@@ -227,26 +264,53 @@ function PaymentResultContent() {
             </span>
 
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] tracking-tight">
-              Thanh toán đặt phòng hoàn tất
+              {isServiceOrderPayment
+                ? 'Thanh toán đặt mua dịch vụ phòng hoàn tất'
+                : 'Thanh toán đặt phòng hoàn tất'}
             </h1>
             <p className="text-sm text-[#1E4752]/75 mt-2 max-w-md">
-              Cảm ơn quý khách. Đơn đặt phòng của bạn đã được thanh toán thành công và chuyển tới khách sạn để phân công đón tiếp.
+              {isServiceOrderPayment
+                ? 'Cảm ơn quý khách đã đặt mua dịch vụ trong kỳ lưu trú! Hệ thống đã gửi Gmail xác nhận kèm lời cảm ơn và chuyển đơn tới lễ tân kiểm tra xác nhận.'
+                : 'Cảm ơn quý khách. Đơn đặt phòng của bạn đã được thanh toán thành công và chuyển tới khách sạn để phân công đón tiếp.'}
             </p>
 
             <div className="w-full bg-[#1E4752]/[0.03] rounded-xl p-5 my-7 text-left border border-[#1E4752]/12 divide-y divide-[#1E4752]/10">
-              <div className="pb-3 flex justify-between items-center text-sm">
-                <span className="text-[#1E4752]/70">Mã đơn đặt phòng:</span>
+              {isServiceOrderPayment && bookingDetails?.invoiceCode && (
+                <div className="pb-3 flex justify-between items-center text-sm">
+                  <span className="text-[#1E4752]/70">Mã hóa đơn dịch vụ:</span>
+                  <span className="font-bold text-[#1E4752] font-mono text-base tabular-nums">
+                    {bookingDetails.invoiceCode}
+                  </span>
+                </div>
+              )}
+
+              <div className={`${isServiceOrderPayment && bookingDetails?.invoiceCode ? 'py-3' : 'pb-3'} flex justify-between items-center text-sm`}>
+                <span className="text-[#1E4752]/70">
+                  {isServiceOrderPayment ? 'Thuộc đợt lưu trú (Đơn phòng):' : 'Mã đơn đặt phòng:'}
+                </span>
                 <span className="font-bold text-[#1E4752] font-mono text-base tabular-nums">
                   {bookingDetails?.bookingCode || txnRef?.split('-')[0] || '---'}
+                  {isServiceOrderPayment && bookingDetails?.roomNumber
+                    ? ` • P.${bookingDetails.roomNumber}`
+                    : ''}
                 </span>
               </div>
 
               <div className="py-3 flex justify-between items-center text-sm">
                 <span className="text-[#1E4752]/70">Mã giao dịch VNPay:</span>
                 <span className="font-semibold text-[#1E4752] font-mono tabular-nums">
-                  {bookingDetails?.payment?.vnpTransactionNo || vnpTransactionNo || '---'}
+                  {bookingDetails?.vnpTransactionNo || bookingDetails?.payment?.vnpTransactionNo || vnpTransactionNo || '---'}
                 </span>
               </div>
+
+              {isServiceOrderPayment && Number(bookingDetails?.directDiscountAmount || 0) > 0 && (
+                <div className="py-3 flex justify-between items-center text-sm text-emerald-700">
+                  <span>Giảm giá chương trình khuyến mãi:</span>
+                  <span className="font-bold tabular-nums">
+                    -{Number(bookingDetails?.directDiscountAmount).toLocaleString('vi-VN')} ₫
+                  </span>
+                </div>
+              )}
 
               <div className="py-3 flex justify-between items-center text-sm">
                 <span className="text-[#1E4752]/70">Phương thức:</span>
@@ -268,10 +332,14 @@ function PaymentResultContent() {
               <Clock className="w-5 h-5 text-[#1E4752] shrink-0 mt-0.5" />
               <div>
                 <p className="text-sm font-bold text-[#1E4752]">
-                  Đã thanh toán — Đang chờ khách sạn xác nhận nhận phòng
+                  {isServiceOrderPayment
+                    ? 'Đã thanh toán — Đang chờ nhân viên lễ tân kiểm tra & xác nhận'
+                    : 'Đã thanh toán — Đang chờ khách sạn xác nhận nhận phòng'}
                 </p>
                 <p className="text-xs text-[#1E4752]/80 mt-0.5 leading-relaxed">
-                  Lễ tân khách sạn sẽ kiểm tra thông tin và gửi thông báo xác nhận phòng qua Email và ứng dụng cho bạn.
+                  {isServiceOrderPayment
+                    ? 'Hóa đơn dịch vụ đã được đặt nằm cạnh hóa đơn thuê phòng của đợt lưu trú này trong mục Đơn hàng của tôi. Ngay khi lễ tân xác nhận, dịch vụ sẽ chuyển sang trạng thái Sẵn sàng đáp ứng.'
+                    : 'Lễ tân khách sạn sẽ kiểm tra thông tin và gửi thông báo xác nhận phòng qua Email và ứng dụng cho bạn.'}
                 </p>
               </div>
             </div>

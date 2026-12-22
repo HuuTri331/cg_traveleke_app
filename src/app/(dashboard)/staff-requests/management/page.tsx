@@ -25,6 +25,10 @@ import {
 } from '@/services/api/staff-availability.api';
 import { hotelsApi } from '@/services/api/hotels.api';
 import { Hotel } from '@/types/hotel';
+import {
+  translateBookingStatusVi,
+  translateWorkTaskStatusVi,
+} from '@/utils/status-labels-vi';
 
 interface AffectedBookingItem {
   id: string | number;
@@ -618,7 +622,8 @@ export default function StaffRequestsManagementPage() {
                       >
                         <div>
                           <div className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                            #{b.bookingCode || b.id} — {b.contactName} ({b.status})
+                            #{b.bookingCode || b.id} — {b.contactName} (
+                            {translateBookingStatusVi(b.status)})
                           </div>
                           <div className="tabular-nums text-slate-500 dark:text-slate-400 text-[11px]">
                             Nhận phòng: {new Date(b.checkInAt).toLocaleString('vi-VN')}
@@ -650,7 +655,8 @@ export default function StaffRequestsManagementPage() {
                       >
                         <div>
                           <div className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                            Phiếu #{t.id}: {t.title || t.type} ({t.status})
+                            Phiếu #{t.id}: {t.title || 'Tác vụ phục vụ'} (
+                            {translateWorkTaskStatusVi(t.status)})
                           </div>
                           <div className="tabular-nums text-slate-500 dark:text-slate-400 text-[11px]">
                             Đơn đặt phòng #{t.bookingId}

@@ -31,7 +31,7 @@ interface PostPaymentRewardSettlementModalProps {
 const SKIP_REASON_MESSAGES: Record<PostPaymentRewardSkipReason, string> = {
   NOT_PAID: 'Đơn đặt phòng này chưa hoàn tất thanh toán nên không thuộc diện xét bù hậu thanh toán.',
   BOOKING_CANCELLED_OR_INVALID_STATUS:
-    'Đơn đặt phòng đã hủy, bị từ chối hoặc đã đóng No-show nên không được xét bù.',
+    'Đơn đặt phòng đã hủy bỏ, bị từ chối hoặc đã đóng kỳ vắng mặt nên không được xét bù.',
   NO_ACTIVE_CAMPAIGNS: 'Hiện tại khách sạn chưa có chương trình giảm giá nào đang hoạt động.',
   STAY_OUTSIDE_PROMOTION_WINDOW:
     'Kỳ lưu trú / nhận phòng trong hóa đơn nằm ngoài thời gian diễn ra chương trình giảm giá (VD: chương trình đã kết thúc trước ngày check-in) — Không áp dụng cho hóa đơn và không xét bù bổ sung (0 ₫).',

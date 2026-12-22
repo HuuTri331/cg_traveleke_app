@@ -42,6 +42,8 @@ export interface HotelTableProps {
   onOpenGallery: (hotel: Hotel) => void;
   onOpenDetail: (hotel: Hotel) => void;
   onToggleStatus: (hotel: Hotel, nextStatus: HotelStatus) => void;
+  canCreateHotel?: boolean;
+  canManageHotel?: (hotelId: string | number) => boolean;
 }
 
 export function HotelTable({
@@ -62,6 +64,8 @@ export function HotelTable({
   onOpenGallery,
   onOpenDetail,
   onToggleStatus,
+  canCreateHotel = false,
+  canManageHotel,
 }: HotelTableProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -235,9 +239,11 @@ export function HotelTable({
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-3">
                       Thử thay đổi bộ lọc tìm kiếm hoặc tạo mới cơ sở lưu trú.
                     </p>
-                    <Button size="sm" onClick={onOpenCreate} leftIcon={<Plus className="h-3.5 w-3.5" />}>
-                      Thêm khách sạn
-                    </Button>
+                    {canCreateHotel && (
+                      <Button size="sm" onClick={onOpenCreate} leftIcon={<Plus className="h-3.5 w-3.5" />}>
+                        Thêm khách sạn
+                      </Button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -246,6 +252,7 @@ export function HotelTable({
                 const hotelType = HOTEL_TYPES.find((t) => t.id === Number(hotel.hotelTypeId));
                 const location = LOCATIONS.find((l) => l.id === Number(hotel.locationId));
                 const isSelected = selectedIds.includes(hotel.id);
+                const canManageThisHotel = canManageHotel ? canManageHotel(hotel.id) : true;
 
                 return (
                   <tr
@@ -355,71 +362,75 @@ export function HotelTable({
                           <Eye className="h-4 w-4" />
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => onOpenGallery(hotel)}
-                          title="Album ảnh"
-                          aria-label={`Album ảnh ${hotel.name}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-brand-50 hover:text-brand-700 dark:text-slate-400 dark:hover:bg-brand-950/50 dark:hover:text-brand-300 transition-colors cursor-pointer"
-                        >
-                          <ImageIcon className="h-4 w-4" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onOpenEdit(hotel)}
-                          title="Chỉnh sửa"
-                          aria-label={`Chỉnh sửa ${hotel.name}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors cursor-pointer"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </button>
-
-                        <Dropdown
-                          trigger={
+                        {canManageThisHotel && (
+                          <>
                             <button
                               type="button"
-                              aria-label="Thao tác khác"
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                              onClick={() => onOpenGallery(hotel)}
+                              title="Album ảnh"
+                              aria-label={`Album ảnh ${hotel.name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-brand-50 hover:text-brand-700 dark:text-slate-400 dark:hover:bg-brand-950/50 dark:hover:text-brand-300 transition-colors cursor-pointer"
                             >
-                              <MoreVertical className="h-4 w-4" />
+                              <ImageIcon className="h-4 w-4" />
                             </button>
-                          }
-                          items={[
-                            {
-                              label: 'Xem chi tiết',
-                              icon: <Eye className="h-4 w-4" />,
-                              onClick: () => onOpenDetail(hotel),
-                            },
-                            {
-                              label: 'Chỉnh sửa thông tin',
-                              icon: <Edit className="h-4 w-4" />,
-                              onClick: () => onOpenEdit(hotel),
-                            },
-                            {
-                              label: 'Quản lý album ảnh',
-                              icon: <ImageIcon className="h-4 w-4" />,
-                              onClick: () => onOpenGallery(hotel),
-                            },
-                            {
-                              label:
-                                hotel.status === 'ACTIVE'
-                                  ? 'Chuyển sang Tạm ngưng'
-                                  : 'Kích hoạt Hoạt động',
-                              icon:
-                                hotel.status === 'ACTIVE' ? (
-                                  <XCircle className="h-4 w-4 text-amber-500" />
-                                ) : (
-                                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                                ),
-                              onClick: () =>
-                                onToggleStatus(
-                                  hotel,
-                                  hotel.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'
-                                ),
-                            },
-                          ]}
-                        />
+
+                            <button
+                              type="button"
+                              onClick={() => onOpenEdit(hotel)}
+                              title="Chỉnh sửa"
+                              aria-label={`Chỉnh sửa ${hotel.name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors cursor-pointer"
+                            >
+                              <Edit className="h-4 w-4" />
+                            </button>
+
+                            <Dropdown
+                              trigger={
+                                <button
+                                  type="button"
+                                  aria-label="Thao tác khác"
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                                >
+                                  <MoreVertical className="h-4 w-4" />
+                                </button>
+                              }
+                              items={[
+                                {
+                                  label: 'Xem chi tiết',
+                                  icon: <Eye className="h-4 w-4" />,
+                                  onClick: () => onOpenDetail(hotel),
+                                },
+                                {
+                                  label: 'Chỉnh sửa thông tin',
+                                  icon: <Edit className="h-4 w-4" />,
+                                  onClick: () => onOpenEdit(hotel),
+                                },
+                                {
+                                  label: 'Quản lý album ảnh',
+                                  icon: <ImageIcon className="h-4 w-4" />,
+                                  onClick: () => onOpenGallery(hotel),
+                                },
+                                {
+                                  label:
+                                    hotel.status === 'ACTIVE'
+                                      ? 'Chuyển sang Tạm ngưng'
+                                      : 'Kích hoạt Hoạt động',
+                                  icon:
+                                    hotel.status === 'ACTIVE' ? (
+                                      <XCircle className="h-4 w-4 text-amber-500" />
+                                    ) : (
+                                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                                    ),
+                                  onClick: () =>
+                                    onToggleStatus(
+                                      hotel,
+                                      hotel.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'
+                                    ),
+                                },
+                              ]}
+                            />
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>

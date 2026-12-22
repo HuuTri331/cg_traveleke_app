@@ -8,9 +8,10 @@ import { Input } from '@/components/ui/Input';
 import { UserCheck, ShieldCheck, Mail, Phone, Lock, Save } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { PersonalStaffPerformanceSection } from '@/features/staff-performance/components/PersonalStaffPerformanceSection';
 
 export default function ProfilePage() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isHotelManager } = useAuth();
   const { success } = useToast();
 
   const [fullName, setFullName] = useState(user?.fullName || '');
@@ -22,12 +23,19 @@ export default function ProfilePage() {
   const displayEmail = email || user?.email || '';
   const displayPhone = phone || user?.phone || '';
 
-  const initials = displayName
-    .trim()
-    .split(/\s+/)
-    .slice(-2)
-    .map((part) => part.charAt(0).toUpperCase())
-    .join('') || 'NV';
+  const initials =
+    displayName
+      .trim()
+      .split(/\s+/)
+      .slice(-2)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join('') || 'NV';
+
+  const roleBadgeLabel = isAdmin
+    ? 'Quản trị viên'
+    : isHotelManager
+      ? 'Quản lý khách sạn'
+      : 'Nhân viên lễ tân';
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,14 +44,15 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="space-y-5 max-w-4xl">
+    <div className="space-y-6 pb-10">
       <Breadcrumb
-        pageTitle="Hồ Sơ Tài Khoản Nội Bộ"
-        description="Quản lý thông tin liên hệ và bảo mật phiên đăng nhập của nhân sự vận hành"
-        items={[{ label: 'Tài khoản' }, { label: 'Hồ sơ cá nhân' }]}
+        pageTitle="Hồ Sơ Tài Khoản & Hiệu Suất Cá Nhân"
+        description="Quản lý thông tin liên hệ, bảo mật tài khoản và theo dõi thống kê hiệu suất — năng lượng làm việc riêng của bạn trong tháng hiện tại và tháng trước."
+        items={[{ label: 'Tài khoản nội bộ' }, { label: 'Hồ sơ & hiệu suất cá nhân' }]}
       />
 
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+      {/* HÀNG 1: THÔNG TIN HỒ SƠ CÁ NHÂN & BẢO MẬT */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-4">
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-[#E8A700] border border-brand-700/40 font-bold text-lg tracking-wide shadow-2xs">
@@ -51,15 +60,18 @@ export default function ProfilePage() {
             </div>
             <div>
               <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">{displayName}</h2>
-                <Badge variant={isAdmin ? 'brand' : 'info'} dot>
-                  {isAdmin ? 'Quản trị viên' : 'Nhân sự vận hành'}
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {displayName}
+                </h2>
+                <Badge variant={isAdmin ? 'brand' : isHotelManager ? 'success' : 'info'} dot>
+                  {roleBadgeLabel}
                 </Badge>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-1">
                 <ShieldCheck className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" />
                 <span>
-                  Vai trò hệ thống: <strong className="font-mono">{user?.role || 'EMPLOYEE'}</strong>
+                  Vai trò hệ thống:{' '}
+                  <strong className="font-mono">{user?.role || 'EMPLOYEE'}</strong>
                 </span>
               </p>
             </div>
@@ -108,6 +120,9 @@ export default function ProfilePage() {
           </div>
         </form>
       </div>
+
+      {/* HÀNG 2 (XÂY DỰNG RIÊNG): THỐNG KÊ HIỆU SUẤT & NĂNG LƯỢNG LÀM VIỆC CỦA RIÊNG NHÂN VIÊN TRONG THÁNG NÀY & THÁNG TRƯỚC */}
+      <PersonalStaffPerformanceSection />
     </div>
   );
 }

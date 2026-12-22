@@ -14,9 +14,11 @@ import { useHotels } from '@/features/hotels/hooks/useHotels';
 import { Hotel, HotelStatus } from '@/types/hotel';
 import { Room } from '@/types/room';
 import { hotelsApi } from '@/services/api/hotels.api';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { Plus, RefreshCw } from 'lucide-react';
 
 export default function HotelsPage() {
+  const { isAdmin, canManageHotelId } = useAuth();
   const {
     hotels,
     loading,
@@ -103,14 +105,16 @@ export default function HotelsPage() {
             >
               Làm mới
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              leftIcon={<Plus className="h-3.5 w-3.5" />}
-              onClick={() => setCreateModalOpen(true)}
-            >
-              Thêm khách sạn
-            </Button>
+            {isAdmin && (
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<Plus className="h-3.5 w-3.5" />}
+                onClick={() => setCreateModalOpen(true)}
+              >
+                Thêm khách sạn
+              </Button>
+            )}
           </div>
         }
       />
@@ -133,6 +137,8 @@ export default function HotelsPage() {
         onOpenGallery={handleOpenGallery}
         onOpenDetail={handleOpenDetail}
         onToggleStatus={handleToggleStatus}
+        canCreateHotel={isAdmin}
+        canManageHotel={canManageHotelId}
       />
 
       <HotelCreateModal

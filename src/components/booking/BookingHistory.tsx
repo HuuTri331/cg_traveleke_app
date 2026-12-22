@@ -7,12 +7,18 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   AlertTriangle,
+  Ban,
   Building2,
   CheckCircle2,
   Clock,
+  CreditCard,
   Eye,
   FileText,
+  Lock,
+  MailCheck,
   MessageSquare,
+  Receipt,
+  RotateCcw,
   ShoppingBag,
   Sparkles,
   Star,
@@ -34,9 +40,22 @@ import {
 import { StaffRatingForm } from '@/components/booking/StaffRatingForm';
 import { BookingBenefitPanel } from '@/components/promotions/BookingBenefitPanel';
 import { InStayServiceOrderModal } from '@/components/promotions/InStayServiceOrderModal';
+import type { BundledPaidServiceItem } from '@/services/api/prebooked-bundled-services.api';
+import {
+  translateBookingStatusVi,
+  translateServiceRequestStatusVi,
+} from '@/utils/status-labels-vi';
+import {
+  inStayServiceOrdersApi,
+  InStayServiceInvoiceItem,
+} from '@/services/api/in-stay-service-orders.api';
 import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
 import { getSocket, REALTIME_EVENTS, RealtimeBookingStatusChanged } from '@/lib/socket';
 import { evaluateClientArrivalWindow } from '@/utils/late-arrival-window';
+import {
+  evaluateClientPaidCancellationEligibility,
+  PAID_CANCELLATION_CUTOFF_HOURS,
+} from '@/utils/paid-cancellation-policy';
 
 const BACKEND_URL =
   'http://localhost:3001';
@@ -97,7 +116,21 @@ export default function BookingHistory() {
   ] = useState('');
 
   const [retryingId, setRetryingId] = useState<string | null>(null);
-  const [cancelModal, setCancelModal] = useState<{
+  // LUỒNG 1 (ĐỘC LẬP): State modal hủy đơn CHƯA THANH TOÁN (0 ₫ — Chờ lễ tân xác nhận)
+  const [unpaidCancelModal, setUnpaidCancelModal] = useState<{
+    isOpen: boolean;
+    booking: BookingHistoryType | null;
+    reason: string;
+    submitting: boolean;
+  }>({
+    isOpen: false,
+    booking: null,
+    reason: '',
+    submitting: false,
+  });
+
+  // LUỒNG 2 (ĐỘC LẬP): State modal yêu cầu hủy & hoàn tiền đơn ĐÃ THANH TOÁN (> 2h trước Check-in)
+  const [paidRefundCancelModal, setPaidRefundCancelModal] = useState<{
     isOpen: boolean;
     booking: BookingHistoryType | null;
     reason: string;
@@ -149,6 +182,71 @@ export default function BookingHistory() {
         getApiErrorMessage(err, 'Không thể tải thông tin chi tiết đơn đặt phòng.'),
       );
       setDetailModal({ isOpen: false, loading: false, detail: null });
+    }
+  };
+
+  const [actingServiceInvoiceId, setActingServiceInvoiceId] = useState<string | null>(null);
+
+  const reloadCustomerBookings = async () => {
+    try {
+      const data = await bookingApi.getHistory();
+      if (Array.isArray(data)) {
+        setBookings(data);
+      }
+      if (detailModal.isOpen && detailModal.detail?.id) {
+        const res = await bookingApi.getOne(detailModal.detail.id);
+        setDetailModal({ isOpen: true, loading: false, detail: res.data });
+      }
+    } catch {}
+  };
+
+  const handleRetryServiceInvoicePayment = async (inv: InStayServiceInvoiceItem) => {
+    try {
+      setActingServiceInvoiceId(inv.id);
+      const res = await inStayServiceOrdersApi.retryPayment(inv.id);
+      if (res.paymentUrl) {
+        window.location.assign(res.paymentUrl);
+        return;
+      }
+    } catch (err: unknown) {
+      toast.error(
+        'Không thể mở lại cổng thanh toán VNPay',
+        getApiErrorMessage(err, 'Không thể khởi tạo phiên thanh toán VNPay cho hóa đơn dịch vụ này.'),
+      );
+    } finally {
+      setActingServiceInvoiceId(null);
+    }
+  };
+
+  const handleCancelServiceInvoice = async (inv: InStayServiceInvoiceItem) => {
+    const isPaid = inv.paymentStatus === 'PAID';
+    const confirmText = isPaid
+      ? `Hủy hóa đơn dịch vụ #${inv.invoiceCode} và hoàn lại ${inv.finalPayableAmount.toLocaleString('vi-VN')} ₫ qua cổng thanh toán VNPay?`
+      : `Hủy bỏ hóa đơn dịch vụ chưa thanh toán #${inv.invoiceCode}?`;
+    if (typeof window !== 'undefined' && !window.confirm(confirmText)) return;
+
+    try {
+      setActingServiceInvoiceId(inv.id);
+      const updated = await inStayServiceOrdersApi.cancelServiceOrder(
+        inv.id,
+        isPaid
+          ? 'Khách hàng hủy đơn dịch vụ trước khi lễ tân xác nhận và yêu cầu hoàn tiền VNPay'
+          : 'Khách hàng hủy đơn dịch vụ chưa thanh toán',
+      );
+      toast.success(
+        isPaid ? 'Đã hủy & hoàn tiền hóa đơn dịch vụ' : 'Đã hủy hóa đơn dịch vụ',
+        isPaid
+          ? `Hóa đơn #${updated.invoiceCode} đã được hủy và hoàn ${updated.refundAmount.toLocaleString('vi-VN')} ₫ qua cổng VNPay.`
+          : `Hóa đơn dịch vụ #${updated.invoiceCode} đã chuyển sang trạng thái Đã hủy bỏ.`,
+      );
+      await reloadCustomerBookings();
+    } catch (err: unknown) {
+      toast.error(
+        'Không thể hủy hóa đơn dịch vụ',
+        getApiErrorMessage(err, 'Vui lòng thử lại hoặc liên hệ lễ tân khách sạn.'),
+      );
+    } finally {
+      setActingServiceInvoiceId(null);
     }
   };
 
@@ -256,6 +354,17 @@ export default function BookingHistory() {
       socket.emit('subscribe:user', { userId: customer.id });
     }
 
+    const refreshBookingsSilently = () => {
+      bookingApi
+        .getHistory()
+        .then((data) => {
+          if (Array.isArray(data)) {
+            setBookings(data);
+          }
+        })
+        .catch(() => {});
+    };
+
     const handleStatusChanged = (payload: RealtimeBookingStatusChanged) => {
       setBookings((prev) =>
         prev.map((item) => {
@@ -271,6 +380,7 @@ export default function BookingHistory() {
           return item;
         }),
       );
+      refreshBookingsSilently();
     };
 
     const handlePaymentChanged = (payload: { bookingId: string; bookingCode: string; status: string }) => {
@@ -329,12 +439,14 @@ export default function BookingHistory() {
     };
 
     socket.on(REALTIME_EVENTS.BOOKING_STATUS_CHANGED, handleStatusChanged);
+    socket.on(REALTIME_EVENTS.REFUND_STATUS_CHANGED, refreshBookingsSilently);
     socket.on('payment.status_changed', handlePaymentChanged);
     socket.on('booking.payment_expired', handlePaymentExpired);
     socket.on('booking.checkout_reminder', handleCheckoutReminder);
 
     return () => {
       socket.off(REALTIME_EVENTS.BOOKING_STATUS_CHANGED, handleStatusChanged);
+      socket.off(REALTIME_EVENTS.REFUND_STATUS_CHANGED, refreshBookingsSilently);
       socket.off('payment.status_changed', handlePaymentChanged);
       socket.off('booking.payment_expired', handlePaymentExpired);
       socket.off('booking.checkout_reminder', handleCheckoutReminder);
@@ -366,12 +478,24 @@ export default function BookingHistory() {
     }
   };
 
-  const handleOpenCancelModal = (booking: BookingHistoryType) => {
-    if (new Date() >= new Date(booking.checkInAt)) {
-      toast.warning('Đã qua hạn yêu cầu hủy', 'Đơn đã đến hoặc qua giờ nhận phòng nên không thể yêu cầu hủy/hoàn.');
+  const isBookingPaid = (booking: BookingHistoryType | null | undefined) => {
+    if (!booking) return false;
+    return (
+      booking.paymentStatus === 'PAID' ||
+      ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW', 'CLOSED_NO_SHOW'].includes(
+        booking.status,
+      )
+    );
+  };
+
+  // =========================================================================
+  // LUỒNG 1 (TÁCH RIÊNG): HỦY ĐƠN ĐẶT PHÒNG CHƯA THANH TOÁN (0 ₫)
+  // =========================================================================
+  const handleOpenUnpaidCancelModal = (booking: BookingHistoryType) => {
+    if (isBookingPaid(booking)) {
       return;
     }
-    setCancelModal({
+    setUnpaidCancelModal({
       isOpen: true,
       booking,
       reason: '',
@@ -379,16 +503,19 @@ export default function BookingHistory() {
     });
   };
 
-  const handleSubmitCancel = async () => {
-    if (!cancelModal.booking || !cancelModal.reason.trim()) return;
+  const handleSubmitUnpaidCancel = async () => {
+    if (!unpaidCancelModal.booking || !unpaidCancelModal.reason.trim()) return;
     try {
-      setCancelModal((prev) => ({ ...prev, submitting: true }));
-      await cancellationApi.requestCancellation({
-        bookingId: cancelModal.booking.id,
-        reason: cancelModal.reason.trim(),
+      setUnpaidCancelModal((prev) => ({ ...prev, submitting: true }));
+      await cancellationApi.requestUnpaidOrderCancellation({
+        bookingId: unpaidCancelModal.booking.id,
+        reason: unpaidCancelModal.reason.trim(),
       });
-      toast.success('Đã gửi yêu cầu hủy', 'Quản lý khách sạn sẽ xét duyệt yêu cầu hoàn tiền của bạn.');
-      setCancelModal({
+      toast.success(
+        'Đã gửi yêu cầu hủy đơn hàng',
+        'Đơn hàng đang ở trạng thái Chờ xác nhận hủy từ nhân viên lễ tân khách sạn.',
+      );
+      setUnpaidCancelModal({
         isOpen: false,
         booking: null,
         reason: '',
@@ -397,8 +524,78 @@ export default function BookingHistory() {
       const data = await bookingApi.getHistory();
       setBookings(Array.isArray(data) ? data : []);
     } catch (err: unknown) {
-      toast.error('Không thể gửi yêu cầu hủy', getApiErrorMessage(err, 'Không thể gửi yêu cầu hủy đơn.'));
-      setCancelModal((prev) => ({ ...prev, submitting: false }));
+      toast.error(
+        'Không thể gửi yêu cầu hủy đơn',
+        getApiErrorMessage(err, 'Không thể gửi yêu cầu hủy đơn chưa thanh toán.'),
+      );
+      setUnpaidCancelModal((prev) => ({ ...prev, submitting: false }));
+    }
+  };
+
+  // =========================================================================
+  // LUỒNG 2 (TÁCH RIÊNG): YÊU CẦU HỦY & HOÀN TIỀN ĐƠN ĐÃ THANH TOÁN (> 2 TIẾNG TRƯỚC CHECK-IN)
+  // =========================================================================
+  const handleOpenPaidRefundCancelModal = (booking: BookingHistoryType) => {
+    const check = evaluateClientPaidCancellationEligibility(booking, new Date());
+    if (!check.canCancelPaidOrder) {
+      toast.warning(
+        'Không được phép hủy đơn đặt phòng',
+        check.reasonMessage ||
+          `Đơn đặt phòng đã sát giờ nhận phòng (≤ ${PAID_CANCELLATION_CUTOFF_HOURS} tiếng), đã Check-in hoặc đang trong kỳ lưu trú nên không thể hủy.`,
+      );
+      return;
+    }
+    setPaidRefundCancelModal({
+      isOpen: true,
+      booking,
+      reason: '',
+      submitting: false,
+    });
+  };
+
+  const handleSubmitPaidRefundCancel = async () => {
+    if (!paidRefundCancelModal.booking || !paidRefundCancelModal.reason.trim()) return;
+    const liveCheck = evaluateClientPaidCancellationEligibility(
+      paidRefundCancelModal.booking,
+      new Date(),
+    );
+    if (!liveCheck.canCancelPaidOrder) {
+      toast.warning(
+        'Đã hết thời hạn được phép hủy đơn',
+        liveCheck.reasonMessage || 'Đơn đặt phòng đã bước vào mốc khóa hủy trước Check-in 2 tiếng.',
+      );
+      setPaidRefundCancelModal({
+        isOpen: false,
+        booking: null,
+        reason: '',
+        submitting: false,
+      });
+      return;
+    }
+    try {
+      setPaidRefundCancelModal((prev) => ({ ...prev, submitting: true }));
+      await cancellationApi.requestPaidBookingCancellation({
+        bookingId: paidRefundCancelModal.booking.id,
+        reason: paidRefundCancelModal.reason.trim(),
+      });
+      toast.success(
+        'Đã gửi yêu cầu hủy đơn',
+        'Nhân viên lễ tân đang phụ trách phục vụ hóa đơn của bạn (cùng Quản lý khách sạn) sẽ xác nhận hủy và hoàn tiền qua VNPay.',
+      );
+      setPaidRefundCancelModal({
+        isOpen: false,
+        booking: null,
+        reason: '',
+        submitting: false,
+      });
+      const data = await bookingApi.getHistory();
+      setBookings(Array.isArray(data) ? data : []);
+    } catch (err: unknown) {
+      toast.error(
+        'Không thể gửi yêu cầu hủy & hoàn tiền',
+        getApiErrorMessage(err, 'Không thể gửi yêu cầu hủy đơn đã thanh toán.'),
+      );
+      setPaidRefundCancelModal((prev) => ({ ...prev, submitting: false }));
     }
   };
 
@@ -454,11 +651,10 @@ export default function BookingHistory() {
           bookingCode={serviceOrderBooking.bookingCode}
           onInvoiceCreated={(created) => {
             toast.success(
-              'Đã tạo hóa đơn dịch vụ mới',
-              created.directPromotionDiscountAmount > 0
-                ? `${created.serviceName} (${created.invoiceCode}): đã giảm ngay -${created.directPromotionDiscountAmount.toLocaleString('vi-VN')} ₫ theo chương trình khuyến mãi. Thực thu: ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`
-                : `${created.serviceName} (${created.invoiceCode}): ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`,
+              'Đã tạo hóa đơn dịch vụ phòng',
+              `Hóa đơn #${created.invoiceCode} đã được ghi nhận và đang chờ lễ tân kiểm tra xác nhận sang Sẵn sàng đáp ứng.`,
             );
+            void reloadCustomerBookings();
           }}
         />
       )}
@@ -491,11 +687,10 @@ export default function BookingHistory() {
           bookingCode={serviceOrderBooking.bookingCode}
           onInvoiceCreated={(created) => {
             toast.success(
-              'Đã tạo hóa đơn dịch vụ mới',
-              created.directPromotionDiscountAmount > 0
-                ? `${created.serviceName} (${created.invoiceCode}): đã giảm ngay -${created.directPromotionDiscountAmount.toLocaleString('vi-VN')} ₫ theo chương trình khuyến mãi. Thực thu: ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`
-                : `${created.serviceName} (${created.invoiceCode}): ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`,
+              'Đã tạo hóa đơn dịch vụ phòng',
+              `Hóa đơn #${created.invoiceCode} đã được ghi nhận và đang chờ lễ tân kiểm tra xác nhận sang Sẵn sàng đáp ứng.`,
             );
+            void reloadCustomerBookings();
           }}
         />
       )}
@@ -547,6 +742,15 @@ export default function BookingHistory() {
                   ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW', 'CLOSED_NO_SHOW'].includes(
                     booking.status,
                   );
+                const isCancelledOrder = booking.status === 'CANCELLED';
+                const isCancellationPending =
+                  booking.cancellationStatus === 'PENDING' &&
+                  booking.status !== 'CANCELLED' &&
+                  booking.status !== 'REJECTED';
+                const isCancellationRejected =
+                  booking.cancellationStatus === 'REJECTED' &&
+                  booking.status !== 'CANCELLED' &&
+                  booking.status !== 'REJECTED';
                 const cutoffMs = booking.gatewayExpireAt
                   ? new Date(booking.gatewayExpireAt).getTime()
                   : booking.holdExpiresAt
@@ -554,35 +758,102 @@ export default function BookingHistory() {
                     : null;
                 const isFailedOrder =
                   !isPaidOrder &&
+                  !isCancelledOrder &&
                   (booking.status === 'PAYMENT_FAILED' || booking.paymentStatus === 'FAILED');
                 const isExpiredOrder =
                   !isPaidOrder &&
+                  !isCancelledOrder &&
                   !isFailedOrder &&
                   (booking.status === 'PAYMENT_EXPIRED' ||
                     booking.paymentStatus === 'EXPIRED' ||
                     (booking.status === 'PAYMENT_PENDING' && cutoffMs !== null && cutoffMs <= nowMs));
                 const isActiveUnpaidOrder =
                   !isPaidOrder &&
+                  !isCancelledOrder &&
                   !isExpiredOrder &&
                   !isFailedOrder &&
                   (booking.status === 'PAYMENT_PENDING' || booking.paymentStatus === 'PENDING');
                 const canReopenUnpaidOrder =
+                  !isCancellationPending &&
                   (isExpiredOrder || isFailedOrder) &&
                   booking.status !== 'CANCELLED' &&
                   booking.status !== 'REJECTED' &&
                   new Date(booking.checkOutAt).getTime() > nowMs;
-                const effectiveDisplayStatus = isFailedOrder
-                  ? 'PAYMENT_FAILED'
-                  : isExpiredOrder
-                  ? 'PAYMENT_EXPIRED'
-                  : booking.status;
+                const canCancelUnpaidOrder =
+                  !isPaidOrder &&
+                  !isCancellationPending &&
+                  booking.status !== 'CANCELLED' &&
+                  booking.status !== 'REJECTED' &&
+                  (isActiveUnpaidOrder || isFailedOrder || isExpiredOrder);
+                const paidCancellationEval = isPaidOrder
+                  ? evaluateClientPaidCancellationEligibility(booking, new Date(nowMs))
+                  : null;
+                const effectiveDisplayStatus = isCancellationPending
+                  ? 'CANCELLATION_PENDING'
+                  : isFailedOrder
+                    ? 'PAYMENT_FAILED'
+                    : isExpiredOrder
+                      ? 'PAYMENT_EXPIRED'
+                      : booking.status;
+
+                const isGuestCurrentlyInStay =
+                  booking.status === 'CHECKED_IN' ||
+                  (!['COMPLETED', 'CANCELLED', 'REJECTED', 'NO_SHOW', 'CLOSED_NO_SHOW'].includes(
+                    booking.status,
+                  ) &&
+                    Array.isArray(booking.orderTickets) &&
+                    booking.orderTickets.some((tk) => tk.ticketStatus === 'CHECKED_IN'));
+
+                const companionServiceInvoices = Array.isArray(
+                  booking.inStayServiceInvoices,
+                )
+                  ? booking.inStayServiceInvoices
+                  : [];
+                const hasCompanionServiceInvoices =
+                  companionServiceInvoices.length > 0;
+                const activeCompanionServiceTotal = companionServiceInvoices
+                  .filter((inv) => inv.orderStatus !== 'CANCELLED')
+                  .reduce((sum, inv) => sum + Number(inv.finalPayableAmount || 0), 0);
 
                 return (
                 <div
                   key={booking.id}
                   className="lux-card-hover overflow-hidden rounded-3xl border border-[#1E4752]/15 bg-white shadow-xs"
                 >
-                  <div className="grid md:grid-cols-[280px_1fr]">
+                  {(hasCompanionServiceInvoices || isGuestCurrentlyInStay) && (
+                    <div className="bg-[#1E4752]/[0.035] border-b border-[#1E4752]/12 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#1E4752]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1E4752] text-[#E8A700] font-extrabold text-[11px]">
+                          <Receipt className="w-3 h-3" />
+                          <span>Đợt lưu trú #{booking.bookingCode}</span>
+                        </span>
+                        <span className="text-[#1E4752]/80 font-medium">
+                          {hasCompanionServiceInvoices
+                            ? `Gồm 01 hóa đơn thuê phòng & ${companionServiceInvoices.length} hóa đơn dịch vụ phòng chung 1 đợt lưu trú`
+                            : 'Đang trong kỳ lưu trú tại phòng — Có thể đặt mua sử dụng dịch vụ phòng trả phí'}
+                        </span>
+                      </div>
+                      {hasCompanionServiceInvoices && (
+                        <span className="font-bold tabular-nums text-[#1E4752]">
+                          Tổng cộng đợt lưu trú:{' '}
+                          {(
+                            Number(booking.estimatedTotal || 0) +
+                            activeCompanionServiceTotal
+                          ).toLocaleString('vi-VN')}{' '}
+                          ₫
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div
+                    className={
+                      hasCompanionServiceInvoices
+                        ? 'grid xl:grid-cols-[1.42fr_1fr] divide-y xl:divide-y-0 xl:divide-x divide-[#1E4752]/12'
+                        : ''
+                    }
+                  >
+                  <div className="grid md:grid-cols-[260px_1fr]">
                     {/* ẢNH PHÒNG */}
                     <img
                       src={getImageUrl(
@@ -966,33 +1237,259 @@ export default function BookingHistory() {
                           </div>
                         )}
 
-                        {isExpiredOrder && (
-                          <div className="rounded-xl border border-[#E8A700]/45 bg-[#E8A700]/12 p-3.5 text-xs text-[#1E4752] leading-relaxed">
-                            <strong className="font-bold text-[#1E4752] flex items-center gap-1.5 mb-0.5">
-                              <AlertTriangle className="w-4 h-4 text-[#1E4752] shrink-0" />
-                              <span>Đơn hàng đã quá thời hạn thanh toán 20 phút</span>
+                        {isCancellationPending && (
+                          <div className="rounded-xl border border-[#E8A700]/55 bg-[#E8A700]/15 p-3.5 text-xs text-[#1E4752] leading-relaxed space-y-1.5">
+                            <strong className="font-bold text-[#1E4752] flex items-center gap-1.5">
+                              <Clock className="w-4 h-4 text-[#1E4752] shrink-0" />
+                              <span>Đơn đặt phòng đang chờ nhân viên lễ tân xác nhận hủy</span>
                             </strong>
-                            <span>
-                              {canReopenUnpaidOrder
-                                ? 'Phiên giữ chỗ 20 phút trước đó đã hết hạn. Bạn có thể bấm nút "Thanh toán lại" bên dưới để mở lại lượt thanh toán mới cho chính đơn hàng này.'
-                                : 'Đơn đặt phòng này đã quá thời điểm lưu trú nên không thể mở lại thanh toán. Vui lòng tạo đơn đặt phòng mới.'}
-                            </span>
+                            <p>
+                              {booking.responsibleContact?.publicName ? (
+                                <>
+                                  Yêu cầu hủy đơn của bạn đã được chuyển trực tiếp tới nhân viên phụ trách{' '}
+                                  <strong>{booking.responsibleContact.publicName}</strong> (cùng Ban quản lý khách sạn) để xác nhận cho hủy. Ngay khi được chấp nhận hủy, các phòng và dịch vụ trong hóa đơn sẽ trả về trạng thái trống và hóa đơn chuyển sang{' '}
+                                  <strong>Đã hủy bỏ</strong>.
+                                </>
+                              ) : (
+                                <>
+                                  Yêu cầu hủy đơn hàng của bạn đã được chuyển tới nhân viên lễ tân và quản lý khách sạn. Khi được xác nhận cho hủy, các phòng và dịch vụ trong hóa đơn sẽ trả về trạng thái trống ngay lập tức và hóa đơn chuyển sang{' '}
+                                  <strong>Đã hủy bỏ</strong>.
+                                </>
+                              )}
+                            </p>
+                            {(booking.cancellationReason || booking.cancellationRequestedAt) && (
+                              <div className="rounded-lg bg-white/80 border border-[#E8A700]/35 px-3 py-2 text-[11px] text-[#1E4752] tabular-nums">
+                                {booking.cancellationReason && (
+                                  <p>
+                                    <strong>Lý do hủy đã gửi:</strong> {booking.cancellationReason}
+                                  </p>
+                                )}
+                                {booking.cancellationRequestedAt && (
+                                  <p className="text-[#1E4752]/70 mt-0.5">
+                                    Thời điểm gửi yêu cầu: {formatDate(booking.cancellationRequestedAt)}
+                                  </p>
+                                )}
+                              </div>
+                            )}
                           </div>
                         )}
 
-                        {isFailedOrder && (
-                          <div className="rounded-xl border border-[#E8A700]/55 bg-[#E8A700]/15 p-3.5 text-xs text-[#1E4752] leading-relaxed">
-                            <strong className="font-bold text-[#1E4752] flex items-center gap-1.5 mb-0.5">
-                              <XCircle className="w-4 h-4 text-[#1E4752] shrink-0" />
-                              <span>Giao dịch thanh toán thất bại</span>
+                        {isCancellationRejected && (
+                          <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-xs text-rose-900 leading-relaxed space-y-1">
+                            <strong className="font-bold flex items-center gap-1.5">
+                              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                              <span>Lễ tân khách sạn đã từ chối yêu cầu hủy trước đó</span>
                             </strong>
-                            <span>
-                              {canReopenUnpaidOrder
-                                ? 'Quá trình chuyển tiền thanh toán trước đó chưa thành công hoặc bị gián đoạn. Bạn có thể bấm "Thanh toán lại" bên dưới để thực hiện thanh toán lại cho đơn hàng này.'
-                                : 'Đơn đặt phòng này đã quá thời điểm lưu trú nên không thể thanh toán lại.'}
-                            </span>
+                            <p>
+                              {booking.cancellationReviewNote
+                                ? `Phản hồi từ lễ tân${booking.cancellationReviewedByName ? ` (${booking.cancellationReviewedByName})` : ''}: "${booking.cancellationReviewNote}".`
+                                : 'Đơn đặt phòng vẫn được giữ trạng thái hiện tại để bạn tiếp tục hoàn tất thanh toán hoặc liên hệ quầy lễ tân.'}
+                            </p>
                           </div>
                         )}
+
+                        {isCancelledOrder && (
+                          <div className="rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/[0.04] p-3.5 text-xs text-[#1E4752] leading-relaxed space-y-1.5">
+                            <strong className="font-bold text-[#1E4752] flex items-center gap-1.5">
+                              <Ban className="w-4 h-4 text-[#1E4752] shrink-0" />
+                              <span>Hóa đơn đã hủy bỏ — Đã hoàn trả phòng về vị trí trống & khôi phục dịch vụ</span>
+                            </strong>
+                            <div className="grid sm:grid-cols-2 gap-1.5 text-[11px] text-[#1E4752]/85 tabular-nums">
+                              {booking.cancellationReason && (
+                                <p className="sm:col-span-2">
+                                  <strong>Lý do hủy đơn:</strong> {booking.cancellationReason}
+                                </p>
+                              )}
+                              {booking.cancellationReviewedByName && (
+                                <p>
+                                  <strong>Nhân sự xác nhận hủy:</strong> {booking.cancellationReviewedByName}
+                                </p>
+                              )}
+                              {(booking.cancellationReviewedAt || booking.cancelledAt) && (
+                                <p>
+                                  <strong>Thời điểm xác nhận hủy:</strong>{' '}
+                                  {formatDate(
+                                    (booking.cancellationReviewedAt || booking.cancelledAt) as string,
+                                  )}
+                                </p>
+                              )}
+                              {booking.cancellationReviewNote && (
+                                <p className="sm:col-span-2">
+                                  <strong>Ghi chú đối soát lễ tân:</strong> {booking.cancellationReviewNote}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {!isCancellationPending && isExpiredOrder && (
+                          <div className="rounded-xl border border-[#E8A700]/45 bg-[#E8A700]/12 p-3.5 text-xs text-[#1E4752] leading-relaxed space-y-2.5">
+                            <div>
+                              <strong className="font-bold text-[#1E4752] flex items-center gap-1.5 mb-0.5">
+                                <AlertTriangle className="w-4 h-4 text-[#1E4752] shrink-0" />
+                                <span>Đơn hàng đã quá thời hạn thanh toán 20 phút — Đã hết hạn</span>
+                              </strong>
+                              <span>
+                                {canReopenUnpaidOrder
+                                  ? 'Phiên giữ hạn thanh toán 20 phút tại cổng VNPay đã hết hạn. Bạn có thể bấm "Thanh toán lại" để thực hiện thanh toán lại thông tin phòng kèm các dịch vụ trả phí (nếu có), hoặc bấm "Hủy đơn hàng" để hủy bỏ đơn.'
+                                  : 'Đơn đặt phòng này đã quá thời điểm lưu trú nên không thể mở lại thanh toán. Bạn có thể bấm "Hủy đơn hàng" để đóng đơn hoặc tạo đơn đặt phòng mới.'}
+                              </span>
+                            </div>
+
+                            {canReopenUnpaidOrder && booking.retryPricing?.hasAuthoritativeLines && (
+                              <div className="rounded-xl bg-white/90 border border-[#1E4752]/12 p-3 space-y-1.5 tabular-nums">
+                                <div className="flex justify-between">
+                                  <span className="text-[#1E4752]/75">Tiền phòng ban đầu khi đặt:</span>
+                                  <span className="font-bold">
+                                    {booking.retryPricing.roomBaseTotal.toLocaleString('vi-VN')} ₫
+                                  </span>
+                                </div>
+
+                                {booking.retryPricing.paidServiceLines.length > 0 && (
+                                  <div className="space-y-1 pt-1 border-t border-[#1E4752]/10">
+                                    <span className="text-[#1E4752]/75 font-semibold block">
+                                      Dịch vụ trả phí đi kèm ({booking.retryPricing.paidServiceLines.length}):
+                                    </span>
+                                    {booking.retryPricing.paidServiceLines.map((sl) => (
+                                      <div key={String(sl.snapshotId)} className="flex justify-between pl-2">
+                                        <span>
+                                          • {sl.serviceName} × {sl.quantity} {sl.unit}
+                                        </span>
+                                        <span className="font-semibold">
+                                          {sl.baseGrossAmount.toLocaleString('vi-VN')} ₫
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Chỉ hiển thị chương trình giảm giá nếu hiện tại VẪN CÒN hiệu lực; nếu đã hết hạn thì ẩn bỏ hoàn toàn */}
+                                {booking.retryPricing.discountTotal > 0 &&
+                                  booking.retryPricing.activeCampaigns.length > 0 && (
+                                    <div className="pt-1 border-t border-[#1E4752]/10 space-y-0.5 text-emerald-700 font-bold">
+                                      {booking.retryPricing.activeCampaigns.map((ac) => (
+                                        <div key={ac.campaignId} className="flex justify-between">
+                                          <span>Khuyến mãi đang còn hiệu lực ({ac.name || ac.code}):</span>
+                                          <span>-{ac.discountAmount.toLocaleString('vi-VN')} ₫</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                <div className="pt-1.5 border-t border-[#1E4752]/15 flex items-center justify-between font-extrabold text-[#1E4752]">
+                                  <span>Tổng tiền khi bấm Thanh toán lại:</span>
+                                  <span>{booking.retryPricing.payableTotal.toLocaleString('vi-VN')} ₫</span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {!isCancellationPending && isFailedOrder && (
+                          <div className="rounded-xl border border-[#E8A700]/55 bg-[#E8A700]/15 p-3.5 text-xs text-[#1E4752] leading-relaxed space-y-2.5">
+                            <div>
+                              <strong className="font-bold text-[#1E4752] flex items-center gap-1.5 mb-0.5">
+                                <XCircle className="w-4 h-4 text-[#1E4752] shrink-0" />
+                                <span>Đơn hàng đã mở cổng thanh toán nhưng chưa hoàn tất</span>
+                              </strong>
+                              <span>
+                                {canReopenUnpaidOrder
+                                  ? 'Giao dịch thanh toán trước đó chưa hoàn tất hoặc bạn vừa thoát khỏi cổng thanh toán. Bạn có thể bấm "Thanh toán lại" để thanh toán lại thông tin phòng kèm dịch vụ trả phí (nếu có) hoặc bấm "Hủy đơn hàng".'
+                                  : 'Đơn đặt phòng này đã quá thời điểm lưu trú nên không thể thanh toán lại. Bạn có thể bấm "Hủy đơn hàng" để đóng đơn.'}
+                              </span>
+                            </div>
+
+                            {canReopenUnpaidOrder && booking.retryPricing?.hasAuthoritativeLines && (
+                              <div className="rounded-xl bg-white/90 border border-[#1E4752]/12 p-3 space-y-1.5 tabular-nums">
+                                <div className="flex justify-between">
+                                  <span className="text-[#1E4752]/75">Tiền phòng ban đầu khi đặt:</span>
+                                  <span className="font-bold">
+                                    {booking.retryPricing.roomBaseTotal.toLocaleString('vi-VN')} ₫
+                                  </span>
+                                </div>
+                                {booking.retryPricing.paidServiceLines.length > 0 && (
+                                  <div className="flex justify-between">
+                                    <span className="text-[#1E4752]/75">Dịch vụ trả phí đi kèm:</span>
+                                    <span className="font-bold">
+                                      {booking.retryPricing.servicesGrossTotal.toLocaleString('vi-VN')} ₫
+                                    </span>
+                                  </div>
+                                )}
+                                {booking.retryPricing.discountTotal > 0 &&
+                                  booking.retryPricing.activeCampaigns.length > 0 && (
+                                    <div className="flex justify-between text-emerald-700 font-bold">
+                                      <span>Khuyến mãi đang còn hiệu lực:</span>
+                                      <span>-{booking.retryPricing.discountTotal.toLocaleString('vi-VN')} ₫</span>
+                                    </div>
+                                  )}
+                                <div className="pt-1 border-t border-[#1E4752]/15 flex items-center justify-between font-extrabold text-[#1E4752]">
+                                  <span>Tổng tiền khi bấm Thanh toán lại:</span>
+                                  <span>{booking.retryPricing.payableTotal.toLocaleString('vi-VN')} ₫</span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {Array.isArray(booking.bundledPaidServices) &&
+                          booking.bundledPaidServices.length > 0 && (
+                            <div className="rounded-2xl border border-[#1E4752]/15 bg-[#1E4752]/[0.025] p-3.5 space-y-2.5 tabular-nums text-xs">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="font-extrabold text-[#1E4752] flex items-center gap-1.5">
+                                  <Sparkles className="w-3.5 h-3.5 text-[#E8A700]" />
+                                  <span>
+                                    Dịch vụ trả phí mua kèm lúc đặt thuê phòng (
+                                    {booking.bundledPaidServices.length})
+                                  </span>
+                                </span>
+                                {booking.bundledPaidServices.every(
+                                  (s) => s.fulfillmentStatus === 'READY_TO_SERVE',
+                                ) ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 px-2.5 py-0.5 text-[11px] font-extrabold">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Sẵn sàng phục vụ</span>
+                                  </span>
+                                ) : booking.bundledPaidServices.some(
+                                    (s) => s.fulfillmentStatus === 'PAID',
+                                  ) ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-[#1E4752] text-white px-2.5 py-0.5 text-[11px] font-bold">
+                                    <CheckCircle2 className="w-3 h-3 text-[#E8A700]" />
+                                    <span>Đã thanh toán</span>
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <div className="divide-y divide-[#1E4752]/10 rounded-xl bg-white px-3 py-1 border border-[#1E4752]/10">
+                                {booking.bundledPaidServices.map((bs) => (
+                                  <div
+                                    key={`card-bs-${bs.snapshotId}`}
+                                    className="py-2 flex items-start justify-between gap-2"
+                                  >
+                                    <div>
+                                      <p className="font-bold text-[#1E4752]">
+                                        {bs.serviceName} × {bs.paidQuantity} {bs.unit}
+                                      </p>
+                                      <p className="text-[11px] text-[#1E4752]/70 mt-0.5">
+                                        {bs.fulfillmentStatus === 'READY_TO_SERVE'
+                                          ? 'Lễ tân đã xác nhận — Sẵn sàng phục vụ tại phòng của bạn'
+                                          : bs.isRoomCheckedIn
+                                            ? 'Đã nhận phòng — Lễ tân sẽ hỏi bạn trước khi kích hoạt Sẵn sàng phục vụ'
+                                            : bs.fulfillmentStatus === 'PAID'
+                                              ? 'Đã thanh toán gộp cùng phòng — Phục vụ sau khi Check-in nhận phòng'
+                                              : bs.phaseNoteVi}
+                                      </p>
+                                    </div>
+                                    <div className="flex flex-col items-end gap-1 shrink-0">
+                                      <BundledServiceStatusBadge item={bs} />
+                                      <span className="font-bold text-[#1E4752]">
+                                        {bs.netPaidAmount.toLocaleString('vi-VN')} ₫
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
 
                         {isPaidOrder && (
                           <BookingBenefitPanel
@@ -1009,6 +1506,20 @@ export default function BookingHistory() {
                                 <CheckCircle2 className="w-3.5 h-3.5 text-[#E8A700]" />
                                 <span>Đã thanh toán {booking.vnpTransactionNo ? `(#${booking.vnpTransactionNo})` : ''}</span>
                               </span>
+                            ) : isCancelledOrder ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4752]/10 px-3 py-1 text-xs font-bold text-[#1E4752]/80">
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>
+                                  {Number(booking.cancellationRefundAmount || 0) > 0
+                                    ? `Đã hủy & hoàn ${Number(booking.cancellationRefundAmount).toLocaleString('vi-VN')} ₫`
+                                    : 'Đã hủy bỏ (Chưa thu tiền)'}
+                                </span>
+                              </span>
+                            ) : isCancellationPending ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8A700]/25 px-3 py-1 text-xs font-bold text-[#1E4752]">
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>Chưa thanh toán • Chờ lễ tân xác nhận hủy</span>
+                              </span>
                             ) : isActiveUnpaidOrder ? (
                               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8A700]/20 px-3 py-1 text-xs font-bold text-[#1E4752]">
                                 <Clock className="w-3.5 h-3.5" />
@@ -1017,7 +1528,7 @@ export default function BookingHistory() {
                             ) : isFailedOrder ? (
                               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8A700]/25 px-3 py-1 text-xs font-bold text-[#1E4752]">
                                 <XCircle className="w-3.5 h-3.5" />
-                                <span>Thanh toán thất bại</span>
+                                <span>Đã gửi đơn • Chưa thanh toán</span>
                               </span>
                             ) : isExpiredOrder ? (
                               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4752]/12 px-3 py-1 text-xs font-bold text-[#1E4752]">
@@ -1049,9 +1560,7 @@ export default function BookingHistory() {
                             </button>
 
                             {booking.status !== 'CANCELLED' &&
-                              booking.status !== 'REJECTED' &&
-                              !isExpiredOrder &&
-                              !isFailedOrder && (
+                              booking.status !== 'REJECTED' && (
                                 <button
                                   type="button"
                                   onClick={() => handleOpenSupportModal(booking)}
@@ -1062,17 +1571,14 @@ export default function BookingHistory() {
                                 </button>
                               )}
 
-                            {isPaidOrder &&
-                              (booking.status === 'PENDING' ||
-                                booking.status === 'CONFIRMED' ||
-                                booking.status === 'CHECKED_IN') && (
+                            {isPaidOrder && isGuestCurrentlyInStay && (
                                 <button
                                   type="button"
                                   onClick={() => setServiceOrderBooking(booking)}
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#1E4752] text-white hover:bg-[#16363f] transition cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#1E4752] text-white hover:bg-[#16363f] transition cursor-pointer shadow-2xs"
                                 >
                                   <ShoppingBag className="w-3.5 h-3.5 text-[#E8A700]" />
-                                  <span>Mua thêm dịch vụ phòng</span>
+                                  <span>Đặt mua sử dụng dịch vụ phòng</span>
                                 </button>
                               )}
 
@@ -1087,28 +1593,44 @@ export default function BookingHistory() {
                               </button>
                             )}
 
-                            {isPaidOrder &&
-                              (booking.status === 'PENDING' || booking.status === 'CONFIRMED') && (
+                            {isCancellationPending && (
+                              <span className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#E8A700]/25 text-[#1E4752] border border-[#E8A700]/50">
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>Chờ xác nhận hủy</span>
+                              </span>
+                            )}
+
+                            {/* LUỒNG 2 (ĐƠN ĐÃ THANH TOÁN): Cho hủy khi còn > 2 tiếng trước Check-in và chưa Check-in; CHẶN HẲN khi còn <= 2 tiếng, đã Check-in, Check-in muộn, No-show hoặc đang trong kỳ lưu trú */}
+                            {!isCancellationPending &&
+                              isPaidOrder &&
+                              !isCancelledOrder &&
+                              booking.status !== 'REJECTED' &&
+                              paidCancellationEval &&
+                              (paidCancellationEval.canCancelPaidOrder ? (
                                 <button
-                                  onClick={() => handleOpenCancelModal(booking)}
-                                  disabled={new Date() >= new Date(booking.checkInAt)}
+                                  type="button"
+                                  onClick={() => handleOpenPaidRefundCancelModal(booking)}
                                   title={
-                                    new Date() >= new Date(booking.checkInAt)
-                                      ? 'Đơn đã đến hoặc qua giờ nhận phòng nên không thể yêu cầu hủy/hoàn'
+                                    paidCancellationEval.cutoffDate
+                                      ? `Được phép yêu cầu hủy trước ${formatDate(paidCancellationEval.cutoffDate.toISOString())} (trước giờ Check-in ${PAID_CANCELLATION_CUTOFF_HOURS} tiếng)`
                                       : 'Gửi yêu cầu hủy và hoàn tiền'
                                   }
-                                  className={`lux-press px-3.5 py-2 text-xs font-bold rounded-xl shadow-xs transition ${
-                                    new Date() >= new Date(booking.checkInAt)
-                                      ? 'bg-[#1E4752]/5 text-[#1E4752]/35 border border-[#1E4752]/10 cursor-not-allowed'
-                                      : 'border border-[#1E4752]/25 text-[#1E4752] hover:bg-[#1E4752]/5 cursor-pointer'
-                                  }`}
+                                  className="lux-press px-3.5 py-2 text-xs font-bold rounded-xl shadow-xs transition border border-[#1E4752]/25 text-[#1E4752] hover:bg-[#1E4752]/5 cursor-pointer"
                                 >
-                                  Yêu cầu hủy
+                                  Yêu cầu hủy & hoàn tiền
                                 </button>
-                              )}
+                              ) : paidCancellationEval.shortLockBadge ? (
+                                <span
+                                  title={paidCancellationEval.reasonMessage || undefined}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 text-[11px] font-bold rounded-xl bg-[#1E4752]/[0.05] text-[#1E4752]/55 border border-[#1E4752]/12 select-none"
+                                >
+                                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{paidCancellationEval.shortLockBadge}</span>
+                                </span>
+                              ) : null)}
 
-                            {/* TRƯỜNG HỢP 1: Khách thoát ra khi phiên thanh toán VẪN CÒN HẠN -> Cho quay về tiếp tục thanh toán */}
-                            {isActiveUnpaidOrder && (
+                            {/* LUỒNG 1 — TÌNH HUỐNG 1: Đơn vừa tạo đang chờ thanh toán (còn hạn 20 phút) -> Tiếp tục thanh toán + Hủy đơn hàng */}
+                            {!isCancellationPending && isActiveUnpaidOrder && (
                               <>
                                 <Link
                                   href={`/process-order?bookingId=${encodeURIComponent(booking.id)}`}
@@ -1127,7 +1649,7 @@ export default function BookingHistory() {
                               </>
                             )}
 
-                            {/* TRƯỜNG HỢP 2: Quá thời hạn thanh toán 20 phút HOẶC Thanh toán thất bại -> Hiển thị nút "Thanh toán lại" mở lượt mới */}
+                            {/* LUỒNG 1 — TÌNH HUỐNG 2 & 3: Đã gửi đơn nhưng chưa thanh toán / thất bại HOẶC Đã hết hạn thanh toán -> Vừa có "Thanh toán lại" vừa có "Hủy đơn hàng" */}
                             {canReopenUnpaidOrder && (
                               <button
                                 type="button"
@@ -1138,10 +1660,227 @@ export default function BookingHistory() {
                                 {retryingId === booking.id ? 'Đang mở lượt mới...' : 'Thanh toán lại'}
                               </button>
                             )}
+
+                            {/* LUỒNG 1 — NÚT HỦY ĐƠN HÀNG RIÊNG CHO CẢ 3 TÌNH HUỐNG CHƯA THANH TOÁN */}
+                            {canCancelUnpaidOrder && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenUnpaidCancelModal(booking)}
+                                className="lux-press inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-bold rounded-xl border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 shadow-xs transition cursor-pointer"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>Hủy đơn hàng</span>
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
                     </div>
+                  </div>
+
+                  {/* CỘT NẰM CẠNH: CÁC HÓA ĐƠN ĐẶT MUA DỊCH VỤ TRẢ PHÍ TRONG CÙNG ĐỢT LƯU TRÚ */}
+                  {hasCompanionServiceInvoices && (
+                    <div className="p-5 sm:p-6 bg-[#1E4752]/[0.018] flex flex-col justify-between space-y-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div>
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#1E4752]/65">
+                              Hóa đơn dịch vụ cùng đợt lưu trú
+                            </p>
+                            <h4 className="font-display text-base font-bold text-[#1E4752] flex items-center gap-1.5 mt-0.5">
+                              <ShoppingBag className="w-4 h-4 text-[#E8A700]" />
+                              <span>
+                                Dịch vụ phòng phát sinh ({companionServiceInvoices.length})
+                              </span>
+                            </h4>
+                          </div>
+                          {isGuestCurrentlyInStay && (
+                            <button
+                              type="button"
+                              onClick={() => setServiceOrderBooking(booking)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#E8A700] hover:bg-[#d99b00] text-[#1E4752] text-xs font-extrabold transition cursor-pointer"
+                            >
+                              <ShoppingBag className="w-3.5 h-3.5" />
+                              <span>+ Đặt thêm DV</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                          {companionServiceInvoices.map((inv) => {
+                            const isActing = actingServiceInvoiceId === inv.id;
+                            const canRetrySvcPay =
+                              isGuestCurrentlyInStay &&
+                              inv.orderStatus !== 'CANCELLED' &&
+                              (inv.paymentStatus === 'PAYMENT_PENDING' ||
+                                inv.paymentStatus === 'PAYMENT_FAILED' ||
+                                inv.paymentStatus === 'PAYMENT_EXPIRED');
+                            const canCustomerCancelSvc =
+                              inv.orderStatus !== 'CANCELLED' &&
+                              inv.orderStatus !== 'READY_TO_SERVE';
+
+                            return (
+                              <div
+                                key={inv.id}
+                                className="rounded-2xl border border-[#1E4752]/15 bg-white p-4 space-y-2.5 shadow-2xs tabular-nums text-xs"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <p className="font-mono font-extrabold text-sm text-[#1E4752]">
+                                      #{inv.invoiceCode}
+                                    </p>
+                                    <p className="text-[11px] text-[#1E4752]/70 mt-0.5">
+                                      {inv.roomNumber
+                                        ? `Phòng ${inv.roomNumber} — ${inv.roomTypeName}`
+                                        : `Phòng ${inv.roomTypeName}`}{' '}
+                                      • {formatDate(inv.createdAt)}
+                                    </p>
+                                  </div>
+                                  <CompanionServiceStatusBadge
+                                    orderStatus={inv.orderStatus}
+                                    paymentStatus={inv.paymentStatus}
+                                  />
+                                </div>
+
+                                <div className="divide-y divide-[#1E4752]/10 rounded-xl bg-[#1E4752]/[0.025] px-3 py-1.5">
+                                  {inv.items.map((line, idx) => (
+                                    <div
+                                      key={`${inv.id}-${line.serviceId}-${idx}`}
+                                      className="py-1.5 flex items-start justify-between gap-2"
+                                    >
+                                      <div>
+                                        <p className="font-bold text-[#1E4752]">
+                                          {line.serviceName} × {line.requestedQuantity}{' '}
+                                          {line.unit}
+                                        </p>
+                                        {line.directDiscountAmount > 0 && (
+                                          <p className="text-[11px] text-emerald-700 font-semibold">
+                                            Giảm KM{' '}
+                                            {line.appliedCampaign
+                                              ? `(${line.appliedCampaign.campaignCode})`
+                                              : ''}
+                                            : -
+                                            {line.directDiscountAmount.toLocaleString(
+                                              'vi-VN',
+                                            )}{' '}
+                                            ₫
+                                          </p>
+                                        )}
+                                      </div>
+                                      <span className="font-bold text-[#1E4752] shrink-0">
+                                        {line.netAmountAfterPromo.toLocaleString('vi-VN')} ₫
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                <div className="space-y-1 pt-1">
+                                  {inv.directDiscountAmount > 0 && (
+                                    <div className="flex justify-between text-[11px] text-emerald-700 font-semibold">
+                                      <span>Tổng giảm giá chương trình KM:</span>
+                                      <span>
+                                        -{inv.directDiscountAmount.toLocaleString('vi-VN')} ₫
+                                      </span>
+                                    </div>
+                                  )}
+                                  {inv.benefitBalanceApplied > 0 && (
+                                    <div className="flex justify-between text-[11px] text-sky-700 font-semibold">
+                                      <span>Trừ số dư ưu đãi:</span>
+                                      <span>
+                                        -{inv.benefitBalanceApplied.toLocaleString('vi-VN')} ₫
+                                      </span>
+                                    </div>
+                                  )}
+                                  <div className="flex justify-between items-center font-extrabold text-sm text-[#1E4752]">
+                                    <span>Thanh toán VNPay:</span>
+                                    <span>
+                                      {inv.finalPayableAmount.toLocaleString('vi-VN')} ₫
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {inv.paymentStatus === 'PAID' && (
+                                  <div className="rounded-xl bg-[#1E4752]/[0.03] border border-[#1E4752]/10 px-3 py-2 text-[11px] space-y-0.5 text-[#1E4752]/85">
+                                    {inv.vnpTransactionNo && (
+                                      <p className="flex items-center gap-1.5">
+                                        <CreditCard className="w-3.5 h-3.5 shrink-0 text-[#1E4752]" />
+                                        <span>
+                                          Mã GD VNPay:{' '}
+                                          <strong className="font-mono">
+                                            #{inv.vnpTransactionNo}
+                                          </strong>
+                                        </span>
+                                      </p>
+                                    )}
+                                    {inv.emailSentAt && (
+                                      <p className="flex items-center gap-1.5 text-emerald-700 font-medium">
+                                        <MailCheck className="w-3.5 h-3.5 shrink-0" />
+                                        <span>Đã gửi Gmail xác nhận & cảm ơn quý khách</span>
+                                      </p>
+                                    )}
+                                    {inv.orderStatus === 'READY_TO_SERVE' && (
+                                      <p className="text-emerald-800 font-bold pt-0.5">
+                                        Lễ tân xác nhận
+                                        {inv.confirmedByName
+                                          ? ` (${inv.confirmedByName})`
+                                          : ''}
+                                        : Dịch vụ đã sẵn sàng đáp ứng!
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+
+                                {inv.orderStatus === 'CANCELLED' && (
+                                  <div className="rounded-xl bg-rose-50/70 border border-rose-200 px-3 py-2 text-[11px] text-rose-800">
+                                    {inv.paymentStatus === 'REFUNDED'
+                                      ? `Đã hủy & hoàn tiền ${inv.refundAmount.toLocaleString('vi-VN')} ₫ qua cổng VNPay.`
+                                      : 'Hóa đơn dịch vụ đã hủy bỏ khi chưa thanh toán (0 ₫).'}
+                                  </div>
+                                )}
+
+                                {(canRetrySvcPay || canCustomerCancelSvc) && (
+                                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                                    {canRetrySvcPay && (
+                                      <button
+                                        type="button"
+                                        disabled={isActing}
+                                        onClick={() =>
+                                          handleRetryServiceInvoicePayment(inv)
+                                        }
+                                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1E4752] hover:bg-[#16363f] text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                                      >
+                                        <RotateCcw className="w-3 h-3" />
+                                        <span>
+                                          {inv.paymentStatus === 'PAYMENT_PENDING'
+                                            ? 'Thanh toán VNPay'
+                                            : 'Thanh toán lại VNPay'}
+                                        </span>
+                                      </button>
+                                    )}
+                                    {canCustomerCancelSvc && (
+                                      <button
+                                        type="button"
+                                        disabled={isActing}
+                                        onClick={() => handleCancelServiceInvoice(inv)}
+                                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                                      >
+                                        <Ban className="w-3 h-3" />
+                                        <span>
+                                          {inv.paymentStatus === 'PAID'
+                                            ? 'Hủy & Hoàn tiền'
+                                            : 'Hủy đơn DV'}
+                                        </span>
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   </div>
                 </div>
                 );
@@ -1151,55 +1890,168 @@ export default function BookingHistory() {
         )}
       </section>
 
-      {/* MODAL YÊU CẦU HỦY & HOÀN TIỀN */}
-      {cancelModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E4752]/55 p-4 backdrop-blur-xs">
-          <div className="lux-scale-in w-full max-w-md rounded-3xl border border-[#1E4752]/15 bg-white p-6 shadow-xl">
-            <h3 className="font-display text-lg font-bold text-[#1E4752]">
-              Yêu Cầu Hủy Đơn & Hoàn Tiền
-            </h3>
-            <p className="mt-1 text-xs text-[#1E4752]/70">
-              Mã đơn: <strong className="font-mono">{cancelModal.booking?.bookingCode || cancelModal.booking?.id}</strong>
-            </p>
+      {/* MODAL LUỒNG 1 (ĐỘC LẬP): HỦY ĐƠN ĐẶT PHÒNG CHƯA THANH TOÁN (0 ₫) */}
+      {unpaidCancelModal.isOpen && (() => {
+        const quickUnpaidReasons = [
+          'Đặt nhầm ngày hoặc nhầm hạng phòng, muốn đổi lại',
+          'Mới gửi đơn nhưng chưa có nhu cầu thanh toán ngay',
+          'Muốn đổi sang phòng hoặc dịch vụ khác',
+          'Đơn hàng đã hết hạn thanh toán, muốn hủy bỏ đơn',
+        ];
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E4752]/55 p-4 backdrop-blur-xs">
+            <div className="lux-scale-in w-full max-w-md rounded-3xl border border-[#1E4752]/15 bg-white p-6 shadow-xl">
+              <h3 className="font-display text-lg font-bold text-[#1E4752]">
+                Hủy Đơn Đặt Phòng Chưa Thanh Toán
+              </h3>
+              <p className="mt-1 text-xs text-[#1E4752]/70">
+                Mã đơn:{' '}
+                <strong className="font-mono">
+                  {unpaidCancelModal.booking?.bookingCode || unpaidCancelModal.booking?.id}
+                </strong>
+              </p>
 
-            <div className="mt-4 rounded-xl bg-[#E8A700]/15 p-3 text-xs text-[#1E4752] border border-[#E8A700]/40">
-              Lưu ý: Yêu cầu của bạn sẽ được gửi tới khách sạn để duyệt hoàn tiền theo chính sách. Số tiền hoàn sẽ được hoàn qua cổng thanh toán VNPay.
-            </div>
+              <div className="mt-4 rounded-xl bg-[#E8A700]/15 p-3 text-xs text-[#1E4752] border border-[#E8A700]/40 leading-relaxed">
+                Lưu ý: Đơn hàng này chưa phát sinh giao dịch thu tiền (0 ₫). Khi bạn gửi yêu cầu hủy, đơn sẽ chuyển sang trạng thái <strong>Chờ xác nhận hủy</strong>. Ngay khi nhân viên lễ tân xác nhận cho hủy, phòng và dịch vụ trong hóa đơn được trả về trống và đơn chuyển sang <strong>Đã hủy bỏ</strong>.
+              </div>
 
-            <div className="mt-4 space-y-1">
-              <label className="block text-xs font-bold text-[#1E4752]">
-                Lý do hủy đặt phòng <span className="text-[#E8A700]">*</span>:
-              </label>
-              <textarea
-                rows={3}
-                value={cancelModal.reason}
-                onChange={(e) => setCancelModal((prev) => ({ ...prev, reason: e.target.value }))}
-                placeholder="Nhập lý do chi tiết..."
-                className="w-full rounded-xl border border-[#1E4752]/20 p-2.5 text-xs text-[#1E4752] focus:outline-none focus:ring-2 focus:ring-[#E8A700]/45"
-              />
-            </div>
+              <div className="mt-3.5 space-y-1.5">
+                <p className="text-[11px] font-bold text-[#1E4752]/75">Chọn nhanh lý do hủy:</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {quickUnpaidReasons.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setUnpaidCancelModal((prev) => ({ ...prev, reason: preset }))}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                        unpaidCancelModal.reason === preset
+                          ? 'border-[#1E4752] bg-[#1E4752] text-white'
+                          : 'border-[#1E4752]/20 bg-[#1E4752]/[0.03] text-[#1E4752] hover:bg-[#1E4752]/10'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={cancelModal.submitting}
-                onClick={() => setCancelModal((prev) => ({ ...prev, isOpen: false }))}
-                className="lux-press rounded-xl border border-[#1E4752]/20 px-4 py-2 text-xs font-bold text-[#1E4752] hover:bg-[#1E4752]/5 cursor-pointer"
-              >
-                Đóng
-              </button>
-              <button
-                type="button"
-                disabled={!cancelModal.reason.trim() || cancelModal.submitting}
-                onClick={handleSubmitCancel}
-                className="lux-press rounded-xl bg-[#1E4752] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#1E4752]/90 disabled:opacity-50 cursor-pointer"
-              >
-                {cancelModal.submitting ? 'Đang gửi...' : 'Gửi Yêu Cầu'}
-              </button>
+              <div className="mt-4 space-y-1">
+                <label className="block text-xs font-bold text-[#1E4752]">
+                  Lý do hủy đặt phòng <span className="text-[#E8A700]">*</span>:
+                </label>
+                <textarea
+                  rows={3}
+                  value={unpaidCancelModal.reason}
+                  onChange={(e) =>
+                    setUnpaidCancelModal((prev) => ({ ...prev, reason: e.target.value }))
+                  }
+                  placeholder="Nhập lý do hủy đơn (VD: Đặt nhầm loại phòng, muốn hủy để đặt đơn mới...)"
+                  className="w-full rounded-xl border border-[#1E4752]/20 p-2.5 text-xs text-[#1E4752] focus:outline-none focus:ring-2 focus:ring-[#E8A700]/45"
+                />
+              </div>
+
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={unpaidCancelModal.submitting}
+                  onClick={() => setUnpaidCancelModal((prev) => ({ ...prev, isOpen: false }))}
+                  className="lux-press rounded-xl border border-[#1E4752]/20 px-4 py-2 text-xs font-bold text-[#1E4752] hover:bg-[#1E4752]/5 cursor-pointer"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  disabled={!unpaidCancelModal.reason.trim() || unpaidCancelModal.submitting}
+                  onClick={handleSubmitUnpaidCancel}
+                  className="lux-press rounded-xl bg-[#1E4752] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#1E4752]/90 disabled:opacity-50 cursor-pointer"
+                >
+                  {unpaidCancelModal.submitting ? 'Đang gửi...' : 'Xác Nhận Gửi Hủy Đơn'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* MODAL LUỒNG 2 (ĐỘC LẬP): YÊU CẦU HỦY & HOÀN TIỀN ĐƠN ĐÃ THANH TOÁN (> 2 TIẾNG TRƯỚC CHECK-IN) */}
+      {paidRefundCancelModal.isOpen && (() => {
+        const modalEval = paidRefundCancelModal.booking
+          ? evaluateClientPaidCancellationEligibility(paidRefundCancelModal.booking, new Date(nowMs))
+          : null;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E4752]/55 p-4 backdrop-blur-xs">
+            <div className="lux-scale-in w-full max-w-md rounded-3xl border border-[#1E4752]/15 bg-white p-6 shadow-xl">
+              <h3 className="font-display text-lg font-bold text-[#1E4752]">
+                Yêu Cầu Hủy Đơn Đã Thanh Toán & Hoàn Tiền
+              </h3>
+              <p className="mt-1 text-xs text-[#1E4752]/70">
+                Mã đơn:{' '}
+                <strong className="font-mono">
+                  {paidRefundCancelModal.booking?.bookingCode || paidRefundCancelModal.booking?.id}
+                </strong>
+              </p>
+
+              <div className="mt-4 rounded-xl bg-[#E8A700]/15 p-3 text-xs text-[#1E4752] border border-[#E8A700]/40 leading-relaxed space-y-1">
+                <p>
+                  {paidRefundCancelModal.booking?.responsibleContact?.publicName ? (
+                    <>
+                      Yêu cầu hủy đơn sẽ được chuyển trực tiếp tới nhân viên lễ tân phụ trách{' '}
+                      <strong>{paidRefundCancelModal.booking.responsibleContact.publicName}</strong> (cùng Quản lý khách sạn) để xác nhận hủy bỏ đơn và hoàn tiền qua cổng VNPay.
+                    </>
+                  ) : (
+                    'Yêu cầu của bạn sẽ được gửi tới nhân viên lễ tân phụ trách hóa đơn và Quản lý khách sạn để xác nhận hủy và hoàn tiền qua VNPay.'
+                  )}
+                </p>
+                {modalEval?.cutoffDate && (
+                  <p className="font-semibold tabular-nums">
+                    Hạn chót cho phép yêu cầu hủy đơn này: trước{' '}
+                    {formatDate(modalEval.cutoffDate.toISOString())} (cách giờ Check-in tối thiểu{' '}
+                    {PAID_CANCELLATION_CUTOFF_HOURS} tiếng).
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-4 space-y-1">
+                <label className="block text-xs font-bold text-[#1E4752]">
+                  Lý do hủy đặt phòng & hoàn tiền <span className="text-[#E8A700]">*</span>:
+                </label>
+                <textarea
+                  rows={3}
+                  value={paidRefundCancelModal.reason}
+                  onChange={(e) =>
+                    setPaidRefundCancelModal((prev) => ({ ...prev, reason: e.target.value }))
+                  }
+                  placeholder="Nhập lý do chi tiết..."
+                  className="w-full rounded-xl border border-[#1E4752]/20 p-2.5 text-xs text-[#1E4752] focus:outline-none focus:ring-2 focus:ring-[#E8A700]/45"
+                />
+              </div>
+
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={paidRefundCancelModal.submitting}
+                  onClick={() => setPaidRefundCancelModal((prev) => ({ ...prev, isOpen: false }))}
+                  className="lux-press rounded-xl border border-[#1E4752]/20 px-4 py-2 text-xs font-bold text-[#1E4752] hover:bg-[#1E4752]/5 cursor-pointer"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    !paidRefundCancelModal.reason.trim() ||
+                    paidRefundCancelModal.submitting ||
+                    Boolean(modalEval && !modalEval.canCancelPaidOrder)
+                  }
+                  onClick={handleSubmitPaidRefundCancel}
+                  className="lux-press rounded-xl bg-[#1E4752] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#1E4752]/90 disabled:opacity-50 cursor-pointer"
+                >
+                  {paidRefundCancelModal.submitting ? 'Đang gửi...' : 'Gửi Yêu Cầu Hoàn Tiền'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL BÁO DỰ KIẾN ĐẾN MUỘN (ARRIVAL INTENT) */}
       {lateNoticeModal.isOpen && (
@@ -1421,13 +2273,77 @@ export default function BookingHistory() {
                       </p>
                     )}
                     <p className="text-xs font-semibold text-[#1E4752] mt-1.5">
-                      Hạng phòng: <strong>{detailModal.detail.roomName || `#${detailModal.detail.roomId}`}</strong> •{' '}
+                      Hạng phòng: <strong>{detailModal.detail.roomSummaryLabel || detailModal.detail.roomName || `#${detailModal.detail.roomId}`}</strong> •{' '}
                       {detailModal.detail.quantity || detailModal.detail.requestedRoomCount} phòng •{' '}
                       {detailModal.detail.totalGuests} khách
                     </p>
                   </div>
-                  <BookingStatus status={detailModal.detail.status} />
+                  <BookingStatus
+                    status={
+                      detailModal.detail.cancellationStatus === 'PENDING' &&
+                      detailModal.detail.status !== 'CANCELLED' &&
+                      detailModal.detail.status !== 'REJECTED'
+                        ? 'CANCELLATION_PENDING'
+                        : detailModal.detail.status
+                    }
+                  />
                 </div>
+
+                {detailModal.detail.cancellationStatus === 'PENDING' &&
+                  detailModal.detail.status !== 'CANCELLED' && (
+                    <div className="rounded-2xl border border-[#E8A700]/55 bg-[#E8A700]/15 p-4 text-xs text-[#1E4752] space-y-1">
+                      <p className="font-bold flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 shrink-0" />
+                        <span>Trạng thái yêu cầu hủy: Đang chờ lễ tân xác nhận hủy</span>
+                      </p>
+                      {detailModal.detail.cancellationReason && (
+                        <p>
+                          <strong>Lý do hủy:</strong> {detailModal.detail.cancellationReason}
+                        </p>
+                      )}
+                      {detailModal.detail.cancellationRequestedAt && (
+                        <p className="text-[#1E4752]/70 tabular-nums">
+                          Thời điểm gửi: {formatDate(detailModal.detail.cancellationRequestedAt)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                {detailModal.detail.status === 'CANCELLED' && (
+                  <div className="rounded-2xl border border-[#1E4752]/20 bg-[#1E4752]/[0.04] p-4 text-xs text-[#1E4752] space-y-1.5 tabular-nums">
+                    <p className="font-bold flex items-center gap-1.5">
+                      <Ban className="w-4 h-4 shrink-0" />
+                      <span>Thông tin đối chiếu hóa đơn Đã hủy bỏ</span>
+                    </p>
+                    <p className="text-[#1E4752]/80">
+                      Phòng đã chọn trong hóa đơn và toàn bộ dịch vụ đi kèm đã được hoàn trả về trạng thái trống ban đầu.
+                    </p>
+                    {detailModal.detail.cancellationReason && (
+                      <p>
+                        <strong>Lý do hủy đơn:</strong> {detailModal.detail.cancellationReason}
+                      </p>
+                    )}
+                    {detailModal.detail.cancellationReviewedByName && (
+                      <p>
+                        <strong>Người xác nhận hủy:</strong> {detailModal.detail.cancellationReviewedByName}
+                      </p>
+                    )}
+                    {(detailModal.detail.cancellationReviewedAt || detailModal.detail.cancelledAt) && (
+                      <p>
+                        <strong>Thời điểm hủy đơn:</strong>{' '}
+                        {formatDate(
+                          (detailModal.detail.cancellationReviewedAt ||
+                            detailModal.detail.cancelledAt) as string,
+                        )}
+                      </p>
+                    )}
+                    {detailModal.detail.cancellationReviewNote && (
+                      <p>
+                        <strong>Ghi chú đối soát:</strong> {detailModal.detail.cancellationReviewNote}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <div className="grid sm:grid-cols-2 gap-3 tabular-nums">
                   <div className="rounded-xl border border-[#1E4752]/12 p-3.5">
@@ -1476,6 +2392,9 @@ export default function BookingHistory() {
                         const isPureFree =
                           paidQty === 0 &&
                           (Boolean(snap.isComplimentary) || netPaid === 0 || Number(snap.basePrice || 0) === 0);
+                        const matchedBundled = (
+                          detailModal.detail?.bundledPaidServices || []
+                        ).find((x) => String(x.snapshotId) === String(snap.id));
                         return (
                           <div key={`snap-${snap.id}`} className="py-2 flex items-start justify-between gap-3 text-xs">
                             <div>
@@ -1493,14 +2412,29 @@ export default function BookingHistory() {
                                 </p>
                               )}
                               {snap.note && <p className="text-[11px] text-[#1E4752]/70 mt-0.5">{snap.note}</p>}
+                              {matchedBundled &&
+                                detailModal.detail?.status !== 'CANCELLED' &&
+                                snap.status !== 'FORFEITED' && (
+                                  <p className="text-[11px] text-[#1E4752]/75 mt-1">
+                                    {matchedBundled.phaseNoteVi}
+                                  </p>
+                                )}
+                              {(detailModal.detail?.status === 'CANCELLED' || snap.status === 'FORFEITED') && (
+                                <p className="text-[11px] font-semibold text-rose-700 mt-0.5">
+                                  Trạng thái đối soát: Đã hoàn trả nguyên dịch vụ khi hủy hóa đơn
+                                </p>
+                              )}
                             </div>
-                            <span className="shrink-0 font-bold tabular-nums">
-                              {isPureFree
-                                ? 'Đã bao gồm (0 ₫)'
-                                : paidQty > 0
-                                  ? `${netPaid.toLocaleString('vi-VN')} ₫`
-                                  : `${unitPrice.toLocaleString('vi-VN')} ₫ / ${snap.unit || 'lần'}`}
-                            </span>
+                            <div className="shrink-0 flex flex-col items-end gap-1 tabular-nums">
+                              {matchedBundled && <BundledServiceStatusBadge item={matchedBundled} />}
+                              <span className="font-bold">
+                                {isPureFree
+                                  ? 'Đã bao gồm (0 ₫)'
+                                  : paidQty > 0
+                                    ? `${netPaid.toLocaleString('vi-VN')} ₫`
+                                    : `${unitPrice.toLocaleString('vi-VN')} ₫ / ${snap.unit || 'lần'}`}
+                              </span>
+                            </div>
                           </div>
                         );
                       })}
@@ -1510,7 +2444,10 @@ export default function BookingHistory() {
                             <p className="font-semibold text-[#1E4752]">
                               {sr.serviceName} (×{sr.quantity})
                             </p>
-                            <p className="text-[11px] text-[#1E4752]/65">Trạng thái phục vụ: {sr.status}</p>
+                            <p className="text-[11px] text-[#1E4752]/65">
+                              Trạng thái phục vụ:{' '}
+                              {translateServiceRequestStatusVi(sr.status)}
+                            </p>
                           </div>
                           <span className="shrink-0 font-bold tabular-nums">
                             {Number(sr.totalPrice || 0).toLocaleString('vi-VN')} ₫
@@ -1530,17 +2467,66 @@ export default function BookingHistory() {
                   </div>
                   {detailModal.detail.vnpTransactionNo && (
                     <div className="flex justify-between">
-                      <span className="text-[#1E4752]/70">Mã giao dịch VNPay:</span>
+                      <span className="text-[#1E4752]/70">Mã giao dịch VNPay (Đơn phòng):</span>
                       <span className="font-mono font-bold">#{detailModal.detail.vnpTransactionNo}</span>
                     </div>
                   )}
                   <div className="flex justify-between pt-2 border-t border-[#1E4752]/10 text-sm">
-                    <span className="font-bold">Tổng tiền hóa đơn:</span>
+                    <span className="font-bold">Tổng tiền hóa đơn đặt thuê phòng:</span>
                     <span className="font-extrabold text-base text-[#1E4752]">
                       {Number(detailModal.detail.estimatedTotal || 0).toLocaleString('vi-VN')} ₫
                     </span>
                   </div>
                 </div>
+
+                {Array.isArray(detailModal.detail.inStayServiceInvoices) &&
+                  detailModal.detail.inStayServiceInvoices.length > 0 && (
+                    <div className="rounded-2xl border border-[#E8A700]/45 bg-[#E8A700]/[0.07] p-4 space-y-3 tabular-nums text-xs">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <p className="font-extrabold uppercase tracking-wider text-[#1E4752] flex items-center gap-1.5">
+                          <ShoppingBag className="w-3.5 h-3.5 text-[#1E4752]" />
+                          <span>
+                            Hóa đơn đặt mua dịch vụ phòng cùng đợt lưu trú ({detailModal.detail.inStayServiceInvoices.length})
+                          </span>
+                        </p>
+                      </div>
+                      <div className="space-y-2.5">
+                        {detailModal.detail.inStayServiceInvoices.map((inv) => (
+                          <div
+                            key={inv.id}
+                            className="rounded-xl border border-[#1E4752]/15 bg-white p-3.5 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-mono font-extrabold text-[#1E4752]">
+                                #{inv.invoiceCode}{' '}
+                                {inv.roomNumber ? `• Phòng ${inv.roomNumber}` : `• ${inv.roomTypeName}`}
+                              </span>
+                              <CompanionServiceStatusBadge
+                                orderStatus={inv.orderStatus}
+                                paymentStatus={inv.paymentStatus}
+                              />
+                            </div>
+                            <div className="text-[#1E4752]/85">
+                              {inv.items
+                                .map(
+                                  (l) =>
+                                    `${l.serviceName} ×${l.requestedQuantity} ${l.unit}`,
+                                )
+                                .join(', ')}
+                            </div>
+                            <div className="flex items-center justify-between pt-1 border-t border-[#1E4752]/10 font-bold text-[#1E4752]">
+                              <span>
+                                {inv.directDiscountAmount > 0
+                                  ? `Đã giảm KM -${inv.directDiscountAmount.toLocaleString('vi-VN')} ₫`
+                                  : 'Thanh toán qua VNPay'}
+                              </span>
+                              <span>{inv.finalPayableAmount.toLocaleString('vi-VN')} ₫</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                 {detailModal.detail.statusLogs && detailModal.detail.statusLogs.length > 0 && (
                   <div className="rounded-2xl border border-[#1E4752]/12 p-4 space-y-2">
@@ -1554,7 +2540,9 @@ export default function BookingHistory() {
                           className="rounded-xl bg-[#1E4752]/[0.03] px-3 py-2 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1"
                         >
                           <div>
-                            <span className="font-bold">{log.newStatus}</span>
+                            <span className="font-bold">
+                              {translateBookingStatusVi(log.newStatus)}
+                            </span>
                             {log.note && <span className="text-[#1E4752]/75"> — {log.note}</span>}
                           </div>
                           <span className="text-[11px] text-[#1E4752]/60 tabular-nums shrink-0">
@@ -1579,17 +2567,106 @@ export default function BookingHistory() {
           bookingCode={serviceOrderBooking.bookingCode}
           onInvoiceCreated={(created) => {
             toast.success(
-              'Đã tạo hóa đơn dịch vụ mới',
-              created.directPromotionDiscountAmount > 0
-                ? `${created.serviceName} (${created.invoiceCode}): đã giảm ngay -${created.directPromotionDiscountAmount.toLocaleString('vi-VN')} ₫ theo chương trình khuyến mãi. Thực thu: ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`
-                : `${created.serviceName} (${created.invoiceCode}): ${created.finalPayableAmount.toLocaleString('vi-VN')} ₫.`,
+              'Đã tạo hóa đơn dịch vụ phòng',
+              `Hóa đơn #${created.invoiceCode} đã được ghi nhận và đang chờ lễ tân kiểm tra xác nhận sang Sẵn sàng đáp ứng.`,
             );
+            void reloadCustomerBookings();
           }}
         />
       )}
 
       <Footer />
     </div>
+  );
+}
+
+function CompanionServiceStatusBadge({
+  orderStatus,
+  paymentStatus,
+}: {
+  orderStatus: string;
+  paymentStatus: string;
+}) {
+  if (orderStatus === 'READY_TO_SERVE') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 px-2.5 py-0.5 text-[11px] font-extrabold">
+        <CheckCircle2 className="w-3 h-3" />
+        <span>Sẵn sàng phục vụ</span>
+      </span>
+    );
+  }
+  if (orderStatus === 'AWAITING_RECEPTION_CONFIRMATION') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-[#E8A700]/25 text-[#1E4752] border border-[#E8A700]/55 px-2.5 py-0.5 text-[11px] font-extrabold">
+        <Clock className="w-3 h-3" />
+        <span>Đã TT • Chờ lễ tân xác nhận</span>
+      </span>
+    );
+  }
+  if (orderStatus === 'CANCELLED') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-800 px-2.5 py-0.5 text-[11px] font-bold">
+        <Ban className="w-3 h-3" />
+        <span>
+          {paymentStatus === 'REFUNDED' ? 'Đã hủy & Hoàn tiền' : 'Đã hủy bỏ'}
+        </span>
+      </span>
+    );
+  }
+  if (paymentStatus === 'PAYMENT_EXPIRED') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-[#1E4752]/12 text-[#1E4752] px-2.5 py-0.5 text-[11px] font-bold">
+        <Clock className="w-3 h-3" />
+        <span>Hết hạn TT VNPay</span>
+      </span>
+    );
+  }
+  if (paymentStatus === 'PAYMENT_FAILED') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-900 px-2.5 py-0.5 text-[11px] font-bold">
+        <XCircle className="w-3 h-3" />
+        <span>Chưa hoàn tất TT</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-[#E8A700]/20 text-[#1E4752] px-2.5 py-0.5 text-[11px] font-bold">
+      <Clock className="w-3 h-3" />
+      <span>Chờ thanh toán VNPay</span>
+    </span>
+  );
+}
+
+function BundledServiceStatusBadge({ item }: { item: BundledPaidServiceItem }) {
+  if (item.fulfillmentStatus === 'READY_TO_SERVE') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 px-2.5 py-0.5 text-[11px] font-extrabold">
+        <CheckCircle2 className="w-3 h-3" />
+        <span>Sẵn sàng phục vụ</span>
+      </span>
+    );
+  }
+  if (item.fulfillmentStatus === 'PAID') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-[#1E4752] text-white px-2.5 py-0.5 text-[11px] font-bold">
+        <CheckCircle2 className="w-3 h-3 text-[#E8A700]" />
+        <span>Đã thanh toán</span>
+      </span>
+    );
+  }
+  if (item.fulfillmentStatus === 'CANCELLED') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-800 px-2.5 py-0.5 text-[11px] font-bold">
+        <Ban className="w-3 h-3" />
+        <span>Đã hủy bỏ</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-[#E8A700]/20 text-[#1E4752] px-2.5 py-0.5 text-[11px] font-bold">
+      <Clock className="w-3 h-3" />
+      <span>Chờ thanh toán</span>
+    </span>
   );
 }
 
@@ -1640,10 +2717,15 @@ function BookingStatus({ status }: { status: string }) {
       bg: 'bg-[#1E4752]',
       text: 'text-white',
     },
+    CANCELLATION_PENDING: {
+      label: 'Chờ xác nhận hủy',
+      bg: 'bg-[#E8A700]/30 border border-[#E8A700]/60',
+      text: 'text-[#1E4752]',
+    },
     CANCELLED: {
-      label: 'Đã hủy',
+      label: 'Đã hủy bỏ',
       bg: 'bg-[#1E4752]/10',
-      text: 'text-[#1E4752]/75',
+      text: 'text-[#1E4752]/80',
     },
     PAYMENT_EXPIRED: {
       label: 'Hết hạn thanh toán (20 phút)',
@@ -1673,7 +2755,7 @@ function BookingStatus({ status }: { status: string }) {
   };
 
   const config = statusConfig[status] ?? {
-    label: status,
+    label: translateBookingStatusVi(status),
     bg: 'bg-[#1E4752]/10',
     text: 'text-[#1E4752]',
   };
