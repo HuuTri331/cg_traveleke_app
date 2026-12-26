@@ -38,6 +38,8 @@ import {
   type SelectedServiceSelectionPayload,
 } from '@/services/api/promotions.api';
 import { roomsApi } from '@/services/api/rooms.api';
+import { useCustomerWallet, WalletPaymentOption } from '@/components/booking/CustomerWallet';
+import { walletAmountForInvoice } from '@/services/api/customer-wallet.api';
 import type { Room, RoomAssignedService } from '@/types/room';
 import {
   clearInvoiceCart,
@@ -46,6 +48,12 @@ import {
   type InvoiceCartRoomItem,
   type InvoiceCartState,
 } from '@/utils/invoice-cart-storage';
+import {
+  CHILD_UNDER_AGE,
+  describeCapacity,
+  fitGuests,
+  maxGuestsOf,
+} from '@/utils/room-capacity';
 
 function extractApiErr(err: unknown, fallback: string): string {
   if (typeof err === 'object' && err !== null) {
@@ -86,6 +94,8 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
   const [mobileOverride, setMobileOverride] = useState<string | null>(null);
   const [specialNote, setSpecialNote] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [useWallet, setUseWallet] = useState<boolean>(true);
+  const wallet = useCustomerWallet(isCustomerAuthenticated);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   const defaultNameParts = useMemo(() => {
@@ -279,13 +289,10 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
           if (nextCount <= 0) return null;
           const maxAvail = Math.max(1, Number(it.availableRooms || 20));
           const bounded = Math.min(maxAvail, Math.max(1, nextCount));
-          const maxAdultsAllowed = Math.max(1, it.maxAdults || 2) * bounded;
-          const maxChildrenAllowed = Math.max(0, it.maxChildren || 0) * bounded;
           return {
             ...it,
             roomCount: bounded,
-            adultsCount: Math.min(maxAdultsAllowed, Math.max(bounded, it.adultsCount)),
-            childrenCount: Math.min(maxChildrenAllowed, it.childrenCount),
+            ...fitGuests(it, bounded, it.adultsCount, it.childrenCount),
           };
         })
         .filter((x): x is InvoiceCartRoomItem => x !== null);
@@ -303,11 +310,9 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
       items: prev.items.map((it) => {
         if (it.clientItemId !== clientItemId) return it;
         if (field === 'adultsCount') {
-          const maxAdults = Math.max(1, it.maxAdults || 2) * it.roomCount;
-          return { ...it, adultsCount: Math.min(maxAdults, Math.max(it.roomCount, nextVal)) };
+          return { ...it, ...fitGuests(it, it.roomCount, nextVal, it.childrenCount) };
         }
-        const maxChildren = Math.max(0, it.maxChildren || 0) * it.roomCount;
-        return { ...it, childrenCount: Math.min(maxChildren, Math.max(0, nextVal)) };
+        return { ...it, ...fitGuests(it, it.roomCount, it.adultsCount, nextVal) };
       }),
     }));
   };
@@ -349,7 +354,12 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
         nextItems[existingIdx] = {
           ...cur,
           roomCount: nextCount,
-          adultsCount: Math.min((cur.maxAdults || 2) * nextCount, cur.adultsCount + Math.min(2, cur.maxAdults || 2)),
+          ...fitGuests(
+            cur,
+            nextCount,
+            cur.adultsCount + Math.min(2, cur.maxAdults || 2),
+            cur.childrenCount,
+          ),
         };
         return { ...prev, items: nextItems };
       }
@@ -364,6 +374,7 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
         childrenCount: 0,
         maxAdults: Math.max(1, room.maxAdults || 2),
         maxChildren: Math.max(0, room.maxChildren ?? 0),
+        maxGuests: maxGuestsOf(room),
         availableRooms: room.availableRooms,
         bedCount: room.bedCount,
         bedType: room.bedType,
@@ -412,7 +423,9 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
 
     setIsSubmitting(true);
     try {
-      const idemKey = `multi_inv_${cart.hotelId}_${serverQuote.id}_${serverQuote.version}`;
+      const payWithWallet =
+        useWallet && walletAmountForInvoice(wallet, Number(serverQuote.payableTotal)) > 0;
+      const idemKey = `multi_inv_${cart.hotelId}_${serverQuote.id}_${serverQuote.version}${payWithWallet ? '_wallet' : ''}`;
       const res = (await bookingApi.create({
         hotelId: String(cart.hotelId),
         checkInAt: cart.checkInAt,
@@ -426,6 +439,7 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
         quoteId: String(serverQuote.id),
         quoteVersion: serverQuote.version,
         priceHash: serverQuote.priceHash,
+        useWalletBalance: payWithWallet || undefined,
       })) as { paymentUrl?: string; data?: { paymentUrl?: string } };
 
       const paymentUrl = res.paymentUrl || res.data?.paymentUrl;
@@ -567,8 +581,7 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
                           <span>{item.roomName}</span>
                         </h3>
                         <p className="text-xs text-[#1E4752]/70 tabular-nums mt-0.5">
-                          Đơn giá gốc: <strong>{formatVND(item.roomPrice)}</strong> / phòng / đêm · Sức chứa tối đa mỗi phòng: {item.maxAdults} người lớn
-                          {item.maxChildren > 0 ? `, ${item.maxChildren} trẻ em` : ''}
+                          Đơn giá gốc: <strong>{formatVND(item.roomPrice)}</strong> / phòng / đêm · Mỗi phòng: {describeCapacity(item)}
                         </p>
                       </div>
 
@@ -632,7 +645,11 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
                             onClick={() =>
                               handleChangeGuests(item.clientItemId, 'adultsCount', item.adultsCount + 1)
                             }
-                            className="w-6 h-6 rounded border border-[#1E4752]/20 flex items-center justify-center cursor-pointer"
+                            disabled={
+                              item.adultsCount >= item.maxAdults * item.roomCount ||
+                              item.adultsCount + item.childrenCount >= maxGuestsOf(item) * item.roomCount
+                            }
+                            className="w-6 h-6 rounded border border-[#1E4752]/20 flex items-center justify-center disabled:opacity-40 cursor-pointer"
                           >
                             +
                           </button>
@@ -641,7 +658,8 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
 
                       <div className="flex items-center justify-between rounded-xl border border-[#1E4752]/12 px-3.5 py-2.5">
                         <span className="font-semibold">
-                          Trẻ em (tối đa {item.maxChildren * item.roomCount})
+                          Trẻ dưới {CHILD_UNDER_AGE} tuổi (còn{' '}
+                          {maxGuestsOf(item) * item.roomCount - item.adultsCount - item.childrenCount} chỗ)
                         </span>
                         <div className="inline-flex items-center gap-2">
                           <button
@@ -660,7 +678,9 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
                             onClick={() =>
                               handleChangeGuests(item.clientItemId, 'childrenCount', item.childrenCount + 1)
                             }
-                            disabled={item.childrenCount >= item.maxChildren * item.roomCount}
+                            disabled={
+                              item.adultsCount + item.childrenCount >= maxGuestsOf(item) * item.roomCount
+                            }
                             className="w-6 h-6 rounded border border-[#1E4752]/20 flex items-center justify-center disabled:opacity-40 cursor-pointer"
                           >
                             +
@@ -1019,6 +1039,13 @@ export function MultiRoomInvoiceCheckoutView({ hotelIdParam }: { hotelIdParam?: 
                       {formatVND(serverQuote.payableTotal)}
                     </span>
                   </div>
+                  <WalletPaymentOption
+                    wallet={wallet}
+                    invoiceTotal={Number(serverQuote.payableTotal)}
+                    checked={useWallet}
+                    disabled={isSubmitting}
+                    onChange={setUseWallet}
+                  />
                   <p className="text-[11px] text-[#1E4752]/65 flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5 shrink-0" />
                     Giữ chỗ đồng thời toàn bộ {totalRoomsInCart} phòng trong 20 phút khi chuyển sang VNPay.

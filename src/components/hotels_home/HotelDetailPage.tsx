@@ -8,6 +8,7 @@ import Footer from '@/components/common/FooterCommon';
 import LuxuryHotelSearch from '@/components/hotel-shared/LuxuryHotelSearch';
 import { hotelDetailApi, type HotelDetail } from '@/services/api/hotel-detail.api';
 import { promotionsApi, type PromotionCampaignItem } from '@/services/api/promotions.api';
+import { countStayNightsInCampaign } from '@/components/promotions/campaign-stay-nights';
 import type { Room, RoomAssignedService } from '@/types/room';
 import { useCustomerAuth } from '@/features/auth/context/CustomerAuthContext';
 import { analyticsApi } from '@/services/api/analytics.api';
@@ -47,6 +48,7 @@ import {
   Receipt,
   Trash2,
 } from 'lucide-react';
+import { describeCapacity, fitGuests, maxGuestsOf } from '@/utils/room-capacity';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:3001';
 const PLACEHOLDER_IMAGE = '/images/hotel-placeholder.png';
@@ -502,8 +504,7 @@ function HotelRoomCard({
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-[#1E4752]/65 shrink-0" />
                 <span>
-                  Tối đa: {room.maxAdults} người lớn
-                  {room.maxChildren ? `, ${room.maxChildren} trẻ em` : ''}
+                  {describeCapacity(room)}
                 </span>
               </div>
             </div>
@@ -806,6 +807,7 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
       bedType: room.bedType,
       maxAdults: room.maxAdults,
       maxChildren: room.maxChildren ?? 0,
+      maxGuests: maxGuestsOf(room),
       includedServices: room.services || [],
       availableRooms: room.availableRooms,
       checkInTime: hotel.checkInTime || '14:00:00',
@@ -902,9 +904,14 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
           nextItems[existingIdx] = {
             ...cur,
             roomCount: bounded,
-            adultsCount: Math.min(
-              Math.max(1, room.maxAdults || 2) * bounded,
-              Math.max(bounded, cur.adultsCount + (delta > 0 ? Math.min(2, room.maxAdults || 2) : 0)),
+            maxAdults: Math.max(1, room.maxAdults || 2),
+            maxChildren: Math.max(0, room.maxChildren ?? 0),
+            maxGuests: maxGuestsOf(room),
+            ...fitGuests(
+              room,
+              bounded,
+              cur.adultsCount + (delta > 0 ? Math.min(2, room.maxAdults || 2) : 0),
+              cur.childrenCount,
             ),
           };
         }
@@ -919,6 +926,7 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
           childrenCount: 0,
           maxAdults: Math.max(1, room.maxAdults || 2),
           maxChildren: Math.max(0, room.maxChildren ?? 0),
+          maxGuests: maxGuestsOf(room),
           availableRooms: room.availableRooms,
           bedCount: room.bedCount,
           bedType: room.bedType,
@@ -963,6 +971,15 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
     const d2 = new Date(bookingParams.checkOutAt || defaults.defaultCheckOutIso);
     return Math.max(1, Math.round((d2.getTime() - d1.getTime()) / (24 * 3600 * 1000)));
   })();
+  // Chỉ hiện giá khuyến mãi của chương trình có đêm trùng với kỳ ở khách đang chọn
+  const campaignsInStay = activeCampaigns.filter(
+    (c) =>
+      countStayNightsInCampaign(
+        c,
+        bookingParams.checkInAt || defaults.defaultCheckInIso,
+        bookingParams.checkOutAt || defaults.defaultCheckOutIso,
+      ) > 0,
+  );
   const estimatedCartRoomTotal = activeHotelCart
     ? activeHotelCart.items.reduce((sum, i) => sum + i.roomPrice * i.roomCount * cartNights, 0)
     : 0;
@@ -1211,7 +1228,7 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
                   <div className="space-y-6">
                     <RoomTierComparisonTable
                       rooms={rooms}
-                      activeCampaigns={activeCampaigns}
+                      activeCampaigns={campaignsInStay}
                     />
                     <div className="space-y-5">
                       {rooms.map((room) => {
@@ -1225,7 +1242,7 @@ function HotelDetailContent({ hotelId }: { hotelId: string }) {
                             hotel={hotel}
                             bookingParams={bookingParams}
                             isCustomerAuthenticated={isCustomerAuthenticated}
-                            activeCampaigns={activeCampaigns}
+                            activeCampaigns={campaignsInStay}
                             cartQuantity={inCartQty}
                             onAddOrAdjustCart={handleAddOrAdjustCart}
                             onBookRoom={handleBookRoom}

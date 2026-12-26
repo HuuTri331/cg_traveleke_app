@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   PlusCircle,
 } from 'lucide-react';
+import { describeCapacity } from '@/utils/room-capacity';
 
 export interface RoomDetailModalProps {
   room: Room | null;
@@ -198,7 +199,7 @@ export function RoomDetailModal({
                   Sức chứa
                 </p>
                 <p className="text-xs font-semibold text-gray-800 dark:text-gray-200 mt-0.5">
-                  {room.maxAdults} NL {room.maxChildren > 0 ? `• ${room.maxChildren} TE` : ''}
+                  {describeCapacity(room)}
                 </p>
               </div>
             </div>

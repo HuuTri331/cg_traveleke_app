@@ -14,9 +14,7 @@ import {
 import {
   Building2,
   Users,
-  Headset,
-  ConciergeBell,
-  ArrowRightLeft,
+  Trophy,
   Filter,
   Search,
   RefreshCw,
@@ -28,17 +26,19 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import {
   analyticsApi,
   type AccessibleStatisticsHotelItem,
   type HotelTeamStaffPerformanceResponse,
+  type StaffScoreCriterion,
   type TeamStaffRankingRow,
 } from '@/services/api/analytics.api';
-import { TopSevenConsultationStaffChartCard } from '@/features/staff-performance/components/TopSevenConsultationStaffChartCard';
-import { TopSevenInStayServingStaffChartCard } from '@/features/staff-performance/components/TopSevenInStayServingStaffChartCard';
-import { formatCurrency, cn } from '@/lib/utils';
+import { StaffCriterionScoreCards } from '@/features/staff-performance/components/StaffCriterionScoreCards';
+import { StaffScoreCaseLogPanel } from '@/features/staff-performance/components/StaffScoreCaseLogPanel';
+import { TopSevenStaffChartCard } from '@/features/staff-performance/components/TopSevenStaffChartCard';
+import { STAFF_SCORE_CRITERIA_META } from '@/features/staff-performance/staff-score-criteria';
+import { cn } from '@/lib/utils';
 
 ChartJS.register(
   ArcElement,
@@ -51,29 +51,11 @@ ChartJS.register(
 );
 
 type TeamPeriodTab = 'CURRENT_MONTH' | 'PREVIOUS_MONTH';
-type LeaderboardSortBy = 'TOTAL_COMBINED' | 'CONSULTATION_FIRST' | 'INSTAY_FIRST';
-type DetailFlowTab = 'BOTH_FLOWS' | 'CONSULTATION_ONLY' | 'INSTAY_ONLY';
+type LeaderboardSortBy = 'TOTAL_POINTS' | StaffScoreCriterion;
 
-function formatViDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function formatViShortDate(ymd?: string | null): string {
-  if (!ymd) return '—';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
-    const [y, m, d] = ymd.split('-');
-    return `${d}/${m}/${y}`;
-  }
-  return ymd;
+function criterionScore(row: TeamStaffRankingRow, criterion: StaffScoreCriterion) {
+  const item = row.score.criteria.find((c) => c.criterion === criterion);
+  return { cases: item?.casesCount ?? 0, points: item?.points ?? 0 };
 }
 
 export default function StaffPerformanceManagementPage() {
@@ -96,9 +78,8 @@ export default function StaffPerformanceManagementPage() {
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
 
   const [activePeriodTab, setActivePeriodTab] = useState<TeamPeriodTab>('CURRENT_MONTH');
-  const [sortBy, setSortBy] = useState<LeaderboardSortBy>('TOTAL_COMBINED');
+  const [sortBy, setSortBy] = useState<LeaderboardSortBy>('TOTAL_POINTS');
   const [selectedStaffFilterId, setSelectedStaffFilterId] = useState<string>('ALL');
-  const [detailFlowTab, setDetailFlowTab] = useState<DetailFlowTab>('BOTH_FLOWS');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
 
   const [teamData, setTeamData] = useState<HotelTeamStaffPerformanceResponse | null>(null);
@@ -191,68 +172,36 @@ export default function StaffPerformanceManagementPage() {
     return activePeriodTab === 'PREVIOUS_MONTH' ? teamData.previousMonth : teamData.currentMonth;
   }, [teamData, activePeriodTab]);
 
-  // Sắp xếp danh sách toàn bộ nhân viên ưu tiên người nhiều nhất lên đầu, người càng ít càng xếp về cuối
+  // Mặc định theo tổng điểm; chọn một tiêu chí thì xếp theo điểm của tiêu chí đó, bằng điểm thì xét tổng.
   const sortedLeaderboard = useMemo(() => {
-    const base = activeMonthStats?.staffLeaderboard || [];
-    const cloned = [...base];
-    cloned.sort((a: TeamStaffRankingRow, b: TeamStaffRankingRow) => {
-      if (sortBy === 'CONSULTATION_FIRST') {
-        if (b.consultationOrdersCount !== a.consultationOrdersCount) {
-          return b.consultationOrdersCount - a.consultationOrdersCount;
-        }
-        return b.inStayServedOrdersCount - a.inStayServedOrdersCount;
-      }
-      if (sortBy === 'INSTAY_FIRST') {
-        if (b.inStayServedOrdersCount !== a.inStayServedOrdersCount) {
-          return b.inStayServedOrdersCount - a.inStayServedOrdersCount;
-        }
-        return b.consultationOrdersCount - a.consultationOrdersCount;
-      }
-      if (b.totalCombinedCasesCount !== a.totalCombinedCasesCount) {
-        return b.totalCombinedCasesCount - a.totalCombinedCasesCount;
-      }
-      return b.inStayServedOrdersCount - a.inStayServedOrdersCount;
-    });
-    return cloned;
+    const rows = [...(activeMonthStats?.staffLeaderboard || [])];
+    if (sortBy === 'TOTAL_POINTS') return rows;
+    return rows.sort(
+      (a, b) =>
+        criterionScore(b, sortBy).points - criterionScore(a, sortBy).points ||
+        b.score.totalPoints - a.score.totalPoints,
+    );
   }, [activeMonthStats, sortBy]);
 
-  const maxCombinedCases = useMemo(() => {
-    if (sortedLeaderboard.length === 0) return 1;
-    return Math.max(1, ...sortedLeaderboard.map((r) => r.totalCombinedCasesCount));
-  }, [sortedLeaderboard]);
+  const maxTotalPoints = useMemo(
+    () => Math.max(1, ...sortedLeaderboard.map((r) => r.score.totalPoints)),
+    [sortedLeaderboard],
+  );
 
-  const filteredConsultationLogs = useMemo(() => {
-    const list = activeMonthStats?.consultationLogs || [];
+  const filteredCaseLogs = useMemo(() => {
     const kw = searchKeyword.trim().toLowerCase();
-    return list.filter((item) => {
-      if (selectedStaffFilterId !== 'ALL' && item.consultantStaffId !== selectedStaffFilterId) {
+    return (activeMonthStats?.caseLogs || []).filter((log) => {
+      if (selectedStaffFilterId !== 'ALL' && log.staffUserId !== selectedStaffFilterId) {
         return false;
       }
       if (!kw) return true;
-      return (
-        item.bookingCode.toLowerCase().includes(kw) ||
-        item.consultantStaffName.toLowerCase().includes(kw) ||
-        item.customerName.toLowerCase().includes(kw) ||
-        item.ticketCodes.some((t) => t.toLowerCase().includes(kw))
-      );
-    });
-  }, [activeMonthStats, selectedStaffFilterId, searchKeyword]);
-
-  const filteredInStayLogs = useMemo(() => {
-    const list = activeMonthStats?.inStayServingLogs || [];
-    const kw = searchKeyword.trim().toLowerCase();
-    return list.filter((item) => {
-      if (selectedStaffFilterId !== 'ALL' && item.servingStaffId !== selectedStaffFilterId) {
-        return false;
-      }
-      if (!kw) return true;
-      return (
-        item.bookingCode.toLowerCase().includes(kw) ||
-        item.servingStaffName.toLowerCase().includes(kw) ||
-        item.customerName.toLowerCase().includes(kw) ||
-        item.ticketCodes.some((t) => t.toLowerCase().includes(kw)) ||
-        (item.initialConsultantStaffName || '').toLowerCase().includes(kw)
-      );
+      return [
+        log.bookingCode,
+        log.staffName,
+        log.customerName,
+        log.initialConsultantStaffName || '',
+        ...log.ticketCodes,
+      ].some((text) => text.toLowerCase().includes(kw));
     });
   }, [activeMonthStats, selectedStaffFilterId, searchKeyword]);
 
@@ -273,7 +222,7 @@ export default function StaffPerformanceManagementPage() {
             ? `Hiệu suất làm việc nhân viên — ${teamData.hotel.name}`
             : 'Thống kê hiệu suất làm việc nhân viên'
         }
-        description="Trung tâm giám sát toàn diện khối lượng ca Hỗ trợ tư vấn đặt phòng & ca Phục vụ khách lưu trú của toàn bộ nhân sự (dành riêng cho Quản lý khách sạn & Quản trị viên)."
+        description="Điểm của từng nhân viên theo 4 tiêu chí, cộng dồn từ những việc chính họ đã làm."
         items={[
           { label: isAdmin ? 'Quản trị hệ thống' : 'Chủ / Quản lý khách sạn' },
           { label: 'Thống kê hiệu suất nhân viên' },
@@ -364,67 +313,43 @@ export default function StaffPerformanceManagementPage() {
         </div>
       )}
 
-      {/* 4 Thẻ KPI tổng quan đội ngũ */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 tabular-nums">
+      {/* Tổng quan đội ngũ */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 tabular-nums">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Tổng nhân sự cơ sở</span>
+            <span className="text-xs font-medium text-slate-500">
+              Tổng điểm toàn đội ({activeMonthStats?.periodLabel || '—'})
+            </span>
+            <Trophy className="h-4.5 w-4.5 text-brand-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-slate-100">
+            {activeMonthStats?.score.totalPoints ?? 0}{' '}
+            <span className="text-xs font-semibold text-slate-500">
+              điểm từ {activeMonthStats?.score.totalCases ?? 0} ca
+            </span>
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Nhân sự có ca trong kỳ</span>
             <Users className="h-4.5 w-4.5 text-brand-600" />
           </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-slate-100">
-            {activeMonthStats?.totalStaffCount ?? 0}{' '}
-            <span className="text-xs font-semibold text-slate-500">nhân viên</span>
+            {activeMonthStats?.activeParticipatingStaffCount ?? 0}{' '}
+            <span className="text-xs font-semibold text-slate-500">
+              / {activeMonthStats?.totalStaffCount ?? 0} nhân viên
+            </span>
           </div>
-          <p className="mt-1 text-[11px] text-slate-500">
-            Có phát sinh ca trong kỳ:{' '}
-            <strong>{activeMonthStats?.activeParticipatingStaffCount ?? 0} người</strong>
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-sky-200/80 dark:border-sky-800/50 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Tổng ca Hỗ trợ tư vấn</span>
-            <Headset className="h-4.5 w-4.5 text-sky-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-sky-700 dark:text-sky-300">
-            {activeMonthStats?.totalConsultationCasesCount ?? 0}{' '}
-            <span className="text-xs font-semibold text-slate-500">ca đặt phòng</span>
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500">
-            Tháng trước ({teamData?.previousMonth.periodLabel || '—'}):{' '}
-            <strong>{teamData?.previousMonth.totalConsultationCasesCount ?? 0} ca</strong>
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Tổng ca Phục vụ lưu trú</span>
-            <ConciergeBell className="h-4.5 w-4.5 text-emerald-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-400">
-            {activeMonthStats?.totalInStayServingCasesCount ?? 0}{' '}
-            <span className="text-xs font-semibold text-slate-500">hóa đơn lưu trú</span>
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500">
-            Tháng trước ({teamData?.previousMonth.periodLabel || '—'}):{' '}
-            <strong>{teamData?.previousMonth.totalInStayServingCasesCount ?? 0} ca</strong>
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-800/50 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Ca hỗ trợ thay đồng nghiệp</span>
-            <ArrowRightLeft className="h-4.5 w-4.5 text-indigo-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-indigo-700 dark:text-indigo-300">
-            {activeMonthStats?.totalHandoverStayCasesCount ?? 0}{' '}
-            <span className="text-xs font-semibold text-slate-500">ca chuyển giao</span>
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500">
-            NV A tư vấn đặt phòng → NV B làm Check-in & phục vụ lưu trú
-          </p>
         </div>
       </div>
+
+      <StaffCriterionScoreCards
+        score={activeMonthStats?.score}
+        previousScore={
+          activePeriodTab === 'PREVIOUS_MONTH' ? undefined : teamData?.previousMonth.score
+        }
+        loading={isBusy}
+      />
 
       {/* ========================================================================
           KHU VỰC THỐNG NHẤT TOÀN ĐỘI NGŨ (MASTER-DETAIL HYBRID TABLE + VISUAL BAR + CHI TIẾT HÓA ĐƠN)
@@ -438,8 +363,7 @@ export default function StaffPerformanceManagementPage() {
                 Khu vực tổng hợp & đối chiếu chi tiết toàn bộ nhân viên
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Hàng trên xếp hạng <strong>toàn bộ nhân sự từ nhiều ca nhất xuống ít ca nhất</strong>{' '}
-                kèm thanh tỷ trọng trực quan; hàng dưới tra cứu chi tiết từng hóa đơn tư vấn và hóa đơn phục vụ lưu trú (nhấn vào một nhân viên để lọc nhanh).
+                Nhấn vào một nhân viên để xem riêng các ca đã được cộng điểm của người đó.
               </p>
             </div>
 
@@ -484,13 +408,10 @@ export default function StaffPerformanceManagementPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-slate-500 font-medium">Ưu tiên xếp từ cao về thấp theo:</span>
-              {(
-                [
-                  { id: 'TOTAL_COMBINED', label: 'Tổng ca (Tư vấn + Phục vụ)' },
-                  { id: 'CONSULTATION_FIRST', label: 'Số ca Hỗ trợ tư vấn' },
-                  { id: 'INSTAY_FIRST', label: 'Số ca Phục vụ lưu trú' },
-                ] as const
-              ).map((opt) => (
+              {[
+                { id: 'TOTAL_POINTS' as const, label: 'Tổng điểm' },
+                ...STAFF_SCORE_CRITERIA_META.map((m) => ({ id: m.id, label: m.shortLabel })),
+              ].map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -538,24 +459,18 @@ export default function StaffPerformanceManagementPage() {
                 <tr>
                   <th className="px-4 py-3 w-14">Hạng</th>
                   <th className="px-4 py-3">Nhân viên</th>
-                  <th className="px-3 py-3 text-center">Ca tư vấn đặt phòng</th>
-                  <th className="px-3 py-3 text-center">Ca phục vụ lưu trú</th>
-                  <th className="px-3 py-3 text-center">Nhận hỗ trợ thay ca</th>
-                  <th className="px-4 py-3 min-w-[210px]">Tổng khối lượng & Tỷ trọng</th>
+                  {STAFF_SCORE_CRITERIA_META.map((meta) => (
+                    <th key={meta.id} className="px-3 py-3 text-center" title={meta.label}>
+                      {meta.shortLabel}
+                    </th>
+                  ))}
+                  <th className="px-4 py-3 min-w-[210px]">Tổng điểm</th>
                   <th className="px-4 py-3 text-right">Tra cứu chi tiết</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
                 {sortedLeaderboard.map((staff, index) => {
                   const isSelected = selectedStaffFilterId === staff.staffUserId;
-                  const consultWidthPct =
-                    maxCombinedCases > 0
-                      ? Math.round((staff.consultationOrdersCount / maxCombinedCases) * 100)
-                      : 0;
-                  const serveWidthPct =
-                    maxCombinedCases > 0
-                      ? Math.round((staff.inStayServedOrdersCount / maxCombinedCases) * 100)
-                      : 0;
 
                   return (
                     <tr
@@ -589,59 +504,50 @@ export default function StaffPerformanceManagementPage() {
                           {staff.fullName}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {staff.email} • {staff.activeWorkingDaysCount} ngày hoạt động
+                          {staff.email}
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-center">
-                        <span className="inline-flex items-center rounded-lg bg-sky-50 dark:bg-sky-950/40 px-2.5 py-1 font-bold text-sky-700 dark:text-sky-300">
-                          {staff.consultationOrdersCount} ca
-                        </span>
-                        {activePeriodTab === 'CURRENT_MONTH' && (
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            Kỳ trước: {staff.previousMonthConsultationCount}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        <span className="inline-flex items-center rounded-lg bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 font-bold text-emerald-700 dark:text-emerald-400">
-                          {staff.inStayServedOrdersCount} ca
-                        </span>
-                        {activePeriodTab === 'CURRENT_MONTH' && (
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            Kỳ trước: {staff.previousMonthInStayServedCount}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        {staff.handoverAssistedOrdersCount > 0 ? (
-                          <Badge variant="brand" size="sm">
-                            +{staff.handoverAssistedOrdersCount} ca thay
-                          </Badge>
-                        ) : (
-                          <span className="text-slate-400">0</span>
-                        )}
-                      </td>
+                      {STAFF_SCORE_CRITERIA_META.map((meta) => {
+                        const { cases, points } = criterionScore(staff, meta.id);
+                        return (
+                          <td key={meta.id} className="px-3 py-3 text-center">
+                            <div className={cn('font-bold', cases > 0 ? meta.textClass : 'text-slate-400')}>
+                              {points} điểm
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">{cases} ca</div>
+                          </td>
+                        );
+                      })}
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-between text-xs mb-1">
                           <span className="font-bold text-slate-900 dark:text-slate-100">
-                            {staff.totalCombinedCasesCount} tổng ca
+                            {staff.score.totalPoints} điểm
                           </span>
                           <span className="text-[11px] text-slate-500">
-                            {staff.workloadSharePercent}% toàn đội
+                            {staff.pointsSharePercent}% toàn đội
                           </span>
                         </div>
                         <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
-                          <div
-                            className="h-full bg-sky-500 transition-all"
-                            style={{ width: `${consultWidthPct}%` }}
-                            title={`Tư vấn: ${staff.consultationOrdersCount} ca`}
-                          />
-                          <div
-                            className="h-full bg-emerald-500 transition-all"
-                            style={{ width: `${serveWidthPct}%` }}
-                            title={`Phục vụ lưu trú: ${staff.inStayServedOrdersCount} ca`}
-                          />
+                          {STAFF_SCORE_CRITERIA_META.map((meta) => {
+                            const { cases, points } = criterionScore(staff, meta.id);
+                            return (
+                              <div
+                                key={meta.id}
+                                className="h-full"
+                                style={{
+                                  width: `${(points / maxTotalPoints) * 100}%`,
+                                  backgroundColor: meta.color,
+                                }}
+                                title={`${meta.shortLabel}: ${cases} ca, ${points} điểm`}
+                              />
+                            );
+                          })}
                         </div>
+                        {activePeriodTab === 'CURRENT_MONTH' && (
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                            Tháng trước: {staff.previousMonthTotalPoints} điểm
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <span
@@ -652,7 +558,7 @@ export default function StaffPerformanceManagementPage() {
                               : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700',
                           )}
                         >
-                          {isSelected ? 'Đang xem' : 'Lọc hóa đơn'}
+                          {isSelected ? 'Đang xem' : 'Xem ca'}
                         </span>
                       </td>
                     </tr>
@@ -663,42 +569,12 @@ export default function StaffPerformanceManagementPage() {
           )}
         </div>
 
-        {/* PHẦN DƯỚI TRONG CÙNG KHU VỰC: NHẬT KÝ ĐỐI CHIẾU CHI TIẾT TỪNG CA TƯ VẤN & TỪNG CA PHỤC VỤ LƯU TRÚ */}
+        {/* Nhật ký từng ca được cộng điểm */}
         <div className="p-6 space-y-4 bg-slate-50/30 dark:bg-slate-950/20">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  {
-                    id: 'BOTH_FLOWS',
-                    label: `Song song cả 2 luồng (${filteredConsultationLogs.length + filteredInStayLogs.length})`,
-                  },
-                  {
-                    id: 'CONSULTATION_ONLY',
-                    label: `Chỉ ca Hỗ trợ tư vấn (${filteredConsultationLogs.length})`,
-                  },
-                  {
-                    id: 'INSTAY_ONLY',
-                    label: `Chỉ ca Phục vụ lưu trú (${filteredInStayLogs.length})`,
-                  },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setDetailFlowTab(t.id)}
-                  className={cn(
-                    'rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer tabular-nums',
-                    detailFlowTab === t.id
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300',
-                  )}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Chi tiết từng ca được cộng điểm ({activeMonthStats?.periodLabel || '—'})
+            </h3>
             <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Lọc nhật ký theo nhân viên"
@@ -709,7 +585,7 @@ export default function StaffPerformanceManagementPage() {
                 <option value="ALL">Tất cả nhân viên ({sortedLeaderboard.length})</option>
                 {sortedLeaderboard.map((s) => (
                   <option key={s.staffUserId} value={s.staffUserId}>
-                    {s.fullName} ({s.consultationOrdersCount} TV / {s.inStayServedOrdersCount} PV)
+                    {s.fullName} ({s.score.totalPoints} điểm)
                   </option>
                 ))}
               </select>
@@ -727,160 +603,14 @@ export default function StaffPerformanceManagementPage() {
             </div>
           </div>
 
-          <div
-            className={cn(
-              'grid gap-5 items-start',
-              detailFlowTab === 'BOTH_FLOWS' ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1',
-            )}
-          >
-            {(detailFlowTab === 'BOTH_FLOWS' || detailFlowTab === 'CONSULTATION_ONLY') && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                <div className="bg-sky-50/70 dark:bg-sky-950/30 px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Headset className="h-4 w-4 text-sky-600" />
-                    <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Chi tiết ca Hỗ trợ tư vấn đặt phòng ({activeMonthStats?.periodLabel || '—'})
-                    </h3>
-                  </div>
-                  <Badge variant="info" size="sm">
-                    {filteredConsultationLogs.length} ca
-                  </Badge>
-                </div>
-
-                <div className="max-h-[380px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs tabular-nums">
-                  {filteredConsultationLogs.length === 0 ? (
-                    <div className="p-6 text-center text-slate-400">
-                      Không có ca hỗ trợ tư vấn đặt phòng nào khớp bộ lọc hiện tại.
-                    </div>
-                  ) : (
-                    filteredConsultationLogs.map((c) => (
-                      <div
-                        key={`team-consult-${c.consultantStaffId}-${c.bookingId}`}
-                        className="p-3.5 space-y-1.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded-md bg-sky-100 dark:bg-sky-950/70 px-2 py-0.5 font-bold text-sky-800 dark:text-sky-300">
-                              NV tư vấn: {c.consultantStaffName}
-                            </span>
-                            <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
-                              #{c.bookingCode}
-                            </span>
-                            {c.ticketCodes.length > 0 && (
-                              <span className="text-[11px] text-slate-500">
-                                ({c.ticketCodes.join(', ')})
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[11px] text-slate-500">
-                            {formatViDateTime(c.consultedAt)}
-                          </span>
-                        </div>
-
-                        <p className="text-slate-600 dark:text-slate-300">
-                          Khách: <strong>{c.customerName}</strong> • {c.roomSummary} •{' '}
-                          <strong>{formatCurrency(c.estimatedTotalVnd)}</strong>
-                        </p>
-
-                        {c.wasHandedOverForStay && c.inStayServedByStaffNames.length > 0 && (
-                          <div className="inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                            <ArrowRightLeft className="h-3 w-3" />
-                            <span>
-                              Khi khách lưu trú đã chuyển sang phục vụ bởi:{' '}
-                              <strong>{c.inStayServedByStaffNames.join(', ')}</strong>
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-
-            {(detailFlowTab === 'BOTH_FLOWS' || detailFlowTab === 'INSTAY_ONLY') && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                <div className="bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <ConciergeBell className="h-4 w-4 text-emerald-600" />
-                    <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Chi tiết ca Phục vụ khách lưu trú ({activeMonthStats?.periodLabel || '—'})
-                    </h3>
-                  </div>
-                  <Badge variant="success" size="sm">
-                    {filteredInStayLogs.length} ca
-                  </Badge>
-                </div>
-
-                <div className="max-h-[380px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs tabular-nums">
-                  {filteredInStayLogs.length === 0 ? (
-                    <div className="p-6 text-center text-slate-400">
-                      Không có ca phục vụ khách lưu trú nào khớp bộ lọc hiện tại.
-                    </div>
-                  ) : (
-                    filteredInStayLogs.map((s) => (
-                      <div
-                        key={`team-serve-${s.servingStaffId}-${s.bookingId}`}
-                        className="p-3.5 space-y-1.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/70 px-2 py-0.5 font-bold text-emerald-800 dark:text-emerald-300">
-                              NV phục vụ: {s.servingStaffName}
-                            </span>
-                            <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
-                              #{s.bookingCode}
-                            </span>
-                            {s.ticketCodes.length > 0 && (
-                              <span className="text-[11px] text-slate-500">
-                                ({s.ticketCodes.join(', ')})
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[11px] text-slate-500">
-                            Ngày phục vụ: <strong>{formatViShortDate(s.servedLocalDate)}</strong>
-                          </span>
-                        </div>
-
-                        <p className="text-slate-600 dark:text-slate-300">
-                          Khách: <strong>{s.customerName}</strong> • {s.roomSummary} •{' '}
-                          <strong>{formatCurrency(s.estimatedTotalVnd)}</strong>
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          {s.performedActions.map((act) => (
-                            <span
-                              key={act}
-                              className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] text-slate-700 dark:text-slate-300"
-                            >
-                              {act}
-                            </span>
-                          ))}
-                          {s.isHandoverFromAnotherConsultant &&
-                            s.initialConsultantStaffName && (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-                                <ArrowRightLeft className="h-3 w-3" />
-                                Phục vụ thay ca tư vấn của {s.initialConsultantStaffName}
-                              </span>
-                            )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+          <StaffScoreCaseLogPanel logs={filteredCaseLogs} showStaffName />
         </div>
       </section>
 
-      {/* ========================================================================
-          NGAY BÊN DƯỚI (1 HÀNG NGANG 2 BIỂU ĐỒ):
-          BIỂU ĐỒ TOP 7 NHÂN VIÊN TƯ VẤN ĐẶT PHÒNG & BIỂU ĐỒ TOP 7 NHÂN VIÊN PHỤC VỤ LƯU TRÚ
-          ======================================================================== */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
-        <TopSevenConsultationStaffChartCard data={teamData} loading={isBusy} />
-        <TopSevenInStayServingStaffChartCard data={teamData} loading={isBusy} />
+        {STAFF_SCORE_CRITERIA_META.map((meta) => (
+          <TopSevenStaffChartCard key={meta.id} criterion={meta} data={teamData} loading={isBusy} />
+        ))}
       </div>
     </div>
   );

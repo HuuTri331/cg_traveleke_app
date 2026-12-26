@@ -16,20 +16,24 @@ import {
   Room,
   RoomAssignedService,
   RoomImage,
+  RoomPriceEditLock,
   RoomServiceTierAssignmentInput,
   RoomStatus,
   UpdateRoomInput,
 } from '@/types/room';
 import { Hotel } from '@/types/hotel';
-import { BedDouble, Users, DollarSign } from 'lucide-react';
+import { BedDouble, DollarSign } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
+import { findCapacityError, RoomCapacityFields } from './RoomCapacityFields';
+import { maxGuestsOf } from '@/utils/room-capacity';
 
 export interface RoomEditModalProps {
   room: Room | null;
   hotels: Hotel[];
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  /** Nhận cảnh báo các chương trình giảm giá cần xem lại mức giảm sau khi đổi giá phòng */
+  onSuccess: (promotionWarnings: string[]) => void;
 }
 
 function extractApiErrorMessage(err: unknown, fallback: string): string {
@@ -58,6 +62,8 @@ export function RoomEditModal({
   const [existingImages, setExistingImages] = useState<RoomImage[]>([]);
   const [newFiles, setNewFiles] = useState<File[]>([]);
   const [primaryNewIndex, setPrimaryNewIndex] = useState<number>(0);
+  // null: chưa biết giá có bị khoá không nên chưa cho sửa
+  const [priceLock, setPriceLock] = useState<RoomPriceEditLock | null>(null);
   const [serviceAssignments, setServiceAssignments] = useState<RoomServiceTierAssignmentInput[]>([]);
   const [policyValidation, setPolicyValidation] = useState<{
     isValid: boolean;
@@ -117,6 +123,7 @@ export function RoomEditModal({
     checkOutTime: '12:00:00',
     maxAdults: 2,
     maxChildren: 1,
+    maxGuests: 3,
     totalRooms: 1,
     availableRooms: 1,
     bedCount: 1,
@@ -153,6 +160,7 @@ export function RoomEditModal({
         checkOutTime: room.checkOutTime,
         maxAdults: room.maxAdults,
         maxChildren: room.maxChildren,
+        maxGuests: maxGuestsOf(room),
         totalRooms: room.totalRooms,
         availableRooms: room.availableRooms,
         bedCount: room.bedCount,
@@ -166,6 +174,23 @@ export function RoomEditModal({
       setNewFiles([]);
       setPrimaryNewIndex(0);
       fetchImages();
+
+      setPriceLock(null);
+      roomsApi
+        .getPriceEditLock(room.id)
+        .then((lock) => {
+          if (!cancelled) setPriceLock(lock);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setPriceLock({
+            locked: true,
+            message: extractApiErrorMessage(
+              err,
+              'Chưa kiểm tra được điều kiện sửa giá. Vui lòng đóng và mở lại cửa sổ này.',
+            ),
+          });
+        });
 
       // Luôn tải cấu hình mới nhất từ API /rooms/:id/services để đảm bảo đủ offerMode, định mức và giá riêng
       apiClient
@@ -222,6 +247,12 @@ export function RoomEditModal({
       return;
     }
 
+    const capacityError = findCapacityError(formData);
+    if (capacityError) {
+      error('Sức chứa chưa đúng', capacityError);
+      return;
+    }
+
     try {
       setIsSubmitting(true);
 
@@ -238,12 +269,14 @@ export function RoomEditModal({
         }
       }
 
-      await roomsApi.update(room.id, {
+      const isPriceChanged = Number(formData.pricePerNight) !== Number(room.pricePerNight);
+      const updated = await roomsApi.update(room.id, {
         ...formData,
         hotelId: Number(formData.hotelId),
-        pricePerNight: Number(formData.pricePerNight),
+        pricePerNight: isPriceChanged ? Number(formData.pricePerNight) : undefined,
         maxAdults: Number(formData.maxAdults),
         maxChildren: Number(formData.maxChildren),
+        maxGuests: Number(formData.maxGuests),
         totalRooms: Number(formData.totalRooms),
         availableRooms: Number(formData.availableRooms),
         bedCount: Number(formData.bedCount),
@@ -252,7 +285,7 @@ export function RoomEditModal({
       });
 
       success('Thành công', `Đã cập nhật phòng "${formData.name}" thành công!`);
-      onSuccess();
+      onSuccess(updated.promotionWarnings ?? []);
       onClose();
     } catch (err: unknown) {
       error('Không thể cập nhật phòng', extractApiErrorMessage(err, 'Không thể cập nhật phòng.'));
@@ -336,6 +369,12 @@ export function RoomEditModal({
               setFormData((prev) => ({ ...prev, pricePerNight: Number(e.target.value) }))
             }
             required
+            disabled={priceLock?.locked !== false}
+            helperText={
+              priceLock === null
+                ? 'Đang kiểm tra điều kiện sửa giá…'
+                : priceLock.message || 'Giá mới chỉ áp dụng cho đơn đặt sau này. Đơn đã đặt giữ nguyên giá cũ.'
+            }
             leftIcon={<DollarSign className="h-4 w-4" />}
           />
           <Input
@@ -370,28 +409,11 @@ export function RoomEditModal({
           />
         </div>
 
-        {/* Hàng 5: Người lớn & Trẻ em */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Input
-            label="Người lớn"
-            type="number"
-            min={1}
-            value={formData.maxAdults || 2}
-            onChange={(e) =>
-              setFormData((prev) => ({ ...prev, maxAdults: Number(e.target.value) }))
-            }
-            leftIcon={<Users className="h-4 w-4" />}
-          />
-          <Input
-            label="Trẻ em"
-            type="number"
-            min={0}
-            value={formData.maxChildren || 0}
-            onChange={(e) =>
-              setFormData((prev) => ({ ...prev, maxChildren: Number(e.target.value) }))
-            }
-          />
-        </div>
+        {/* Hàng 5: Sức chứa */}
+        <RoomCapacityFields
+          value={formData}
+          onChange={(capacity) => setFormData((prev) => ({ ...prev, ...capacity }))}
+        />
 
         {/* Hàng 6: Tổng số phòng & Còn trống */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

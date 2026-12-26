@@ -49,10 +49,17 @@ import {
   type PromotionCampaignItem,
   type SelectedServiceSelectionPayload,
 } from '@/services/api/promotions.api';
+import {
+  countStayNightsInCampaign,
+  formatCampaignStayPeriod,
+} from '@/components/promotions/campaign-stay-nights';
 import { roomsApi } from '@/services/api/rooms.api';
 import type { RoomAssignedService } from '@/types/room';
 import { MultiRoomInvoiceCheckoutView } from '@/features/checkout/components/MultiRoomInvoiceCheckoutView';
 import { writeInvoiceCart } from '@/utils/invoice-cart-storage';
+import { useCustomerWallet, WalletPaymentOption } from '@/components/booking/CustomerWallet';
+import { walletAmountForInvoice } from '@/services/api/customer-wallet.api';
+import { CHILD_UNDER_AGE, maxGuestsOf } from '@/utils/room-capacity';
 
 interface PendingBookingData {
   hotelId?: string | number | null;
@@ -67,6 +74,7 @@ interface PendingBookingData {
   bedType?: string;
   maxAdults?: number;
   maxChildren?: number;
+  maxGuests?: number | null;
   includedServices?: RoomAssignedService[];
   availableRooms?: number;
   checkInTime?: string;
@@ -130,6 +138,7 @@ function ProcessOrderContent() {
   const searchParams = useSearchParams();
   const toast = useToast();
   const { customer, isCustomerAuthenticated, isCustomerLoading } = useCustomerAuth();
+  const wallet = useCustomerWallet(isCustomerAuthenticated);
 
   const bookingIdParam = searchParams.get('bookingId');
   const roomIdParam = searchParams.get('roomId');
@@ -183,6 +192,7 @@ function ProcessOrderContent() {
   // UI state
   const [isPriceOpen, setIsPriceOpen] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [useWallet, setUseWallet] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Pre-filled defaults derived cleanly from authenticated customer without setState-in-effect
@@ -407,6 +417,7 @@ function ProcessOrderContent() {
           bedType: matchedRoom.bedType || 'Giường Đôi',
           maxAdults: matchedRoom.maxAdults || 2,
           maxChildren: matchedRoom.maxChildren ?? 0,
+          maxGuests: maxGuestsOf(matchedRoom),
           includedServices: matchedRoom.services || sessionCandidate?.includedServices || [],
           availableRooms: matchedRoom.availableRooms ?? 1,
           checkInTime: h.checkInTime || '14:00:00',
@@ -470,8 +481,7 @@ function ProcessOrderContent() {
   const maxAdultsPerRoom = Math.max(1, Number(bookingData?.maxAdults || 2));
   const maxChildrenPerRoom = Math.max(0, Number(bookingData?.maxChildren ?? 0));
   const maxAdultsTotal = maxAdultsPerRoom * effectiveQty;
-  const maxChildrenExtra = maxChildrenPerRoom * effectiveQty;
-  const maxCombinedCapacity = maxAdultsTotal + maxChildrenExtra;
+  const maxGuestsPerRoom = maxGuestsOf({ ...bookingData, maxAdults: maxAdultsPerRoom });
 
   const defaultAdults = Math.min(
     maxAdultsTotal,
@@ -480,6 +490,7 @@ function ProcessOrderContent() {
   const effectiveAdults = Math.max(1, adultsInput ?? defaultAdults);
   const effectiveChildren = hasChildrenToggle ? Math.max(0, childrenCount) : 0;
   const effectiveTotalGuests = effectiveAdults + effectiveChildren;
+  const maxCombinedCapacity = Math.min(effectiveAdults, effectiveQty) * maxGuestsPerRoom;
 
   const capacityError = useMemo(() => {
     if (!bookingData) return null;
@@ -490,10 +501,12 @@ function ProcessOrderContent() {
       return `Số người lớn (${effectiveAdults}) vượt quá sức chứa tối đa của ${effectiveQty} phòng "${bookingData.roomName}" (tối đa ${maxAdultsTotal} người lớn). Vui lòng tăng số lượng phòng.`;
     }
     if (effectiveTotalGuests > maxCombinedCapacity) {
-      return `Tổng số khách (${effectiveAdults} người lớn + ${effectiveChildren} trẻ em = ${effectiveTotalGuests} người) vượt quá sức chứa của ${effectiveQty} phòng "${bookingData.roomName}" (tối đa ${maxAdultsTotal} người lớn + ${maxChildrenExtra} trẻ em). Vui lòng đặt thêm phòng.`;
+      return `Tổng số khách (${effectiveAdults} người lớn + ${effectiveChildren} trẻ em = ${effectiveTotalGuests} người) vượt quá sức chứa của ${effectiveQty} phòng "${bookingData.roomName}" (tối đa ${maxGuestsPerRoom} người mỗi phòng${
+        effectiveAdults < effectiveQty ? `, trẻ dưới ${CHILD_UNDER_AGE} tuổi phải ở cùng phòng với người lớn` : ''
+      }). Vui lòng ${effectiveAdults < effectiveQty ? 'giảm số phòng hoặc thêm người lớn' : 'đặt thêm phòng'}.`;
     }
     return null;
-  }, [bookingData, effectiveAdults, effectiveChildren, effectiveTotalGuests, effectiveQty, maxAdultsTotal, maxChildrenExtra, maxCombinedCapacity]);
+  }, [bookingData, effectiveAdults, effectiveChildren, effectiveTotalGuests, effectiveQty, maxAdultsTotal, maxGuestsPerRoom, maxCombinedCapacity]);
 
   // Dates
   const bookingCheckInAt = bookingData?.checkInAt;
@@ -774,6 +787,7 @@ function ProcessOrderContent() {
   const servicesNetTotal = serverQuote ? Math.round(Number(serverQuote.servicesNetTotal ?? 0)) : 0;
   const noncashBenefitValue = serverQuote ? Math.round(Number(serverQuote.noncashBenefitValue ?? 0)) : 0;
   const totalPrice = serverQuote ? Math.round(Number(serverQuote.payableTotal)) : roomBaseTotal;
+  const payWithWallet = useWallet && walletAmountForInvoice(wallet, totalPrice) > 0;
 
   const checkInDateStr = useMemo(
     () =>
@@ -906,7 +920,7 @@ function ProcessOrderContent() {
             : `${s.serviceId}x${s.quantity}`,
       )
       .join(',');
-    const idempotencyContext = `${effectiveHotelId}_${effectiveRoomId}_${effectiveCheckIn}_${effectiveCheckOut}_${effectiveQty}_a${effectiveAdults}_c${effectiveChildren}_${servicesKey}_${quoteHashPart}`;
+    const idempotencyContext = `${effectiveHotelId}_${effectiveRoomId}_${effectiveCheckIn}_${effectiveCheckOut}_${effectiveQty}_a${effectiveAdults}_c${effectiveChildren}_${servicesKey}_${quoteHashPart}${payWithWallet ? '_wallet' : ''}`;
 
     let stableIdempotencyKey = '';
     if (typeof window !== 'undefined') {
@@ -949,6 +963,7 @@ function ProcessOrderContent() {
       quoteId: serverQuote.id ? String(serverQuote.id) : serverQuote.quoteCode ? String(serverQuote.quoteCode) : undefined,
       quoteVersion: serverQuote.version ? Number(serverQuote.version) : undefined,
       priceHash: serverQuote.priceHash ? String(serverQuote.priceHash) : undefined,
+      useWalletBalance: payWithWallet || undefined,
     };
 
     bookingApi
@@ -1254,11 +1269,16 @@ function ProcessOrderContent() {
                 <div className="inline-block font-mono tabular-nums text-2xl font-extrabold text-[#1E4752] bg-[#E8A700]/15 px-5 py-2 rounded-2xl border border-[#E8A700]/45 mb-5">
                   {timerDisplay}
                 </div>
-                <div className="rounded-2xl bg-[#1E4752]/4 border border-[#1E4752]/15 p-4 mb-6 flex items-center justify-between text-sm">
-                  <span className="font-semibold text-[#1E4752]/80">Tổng tiền cần thanh toán:</span>
-                  <strong className="font-display text-lg font-extrabold text-[#1E4752] tabular-nums">
-                    {Number(existingOrderGate.estimatedTotal).toLocaleString('vi-VN')} VND
-                  </strong>
+                <div className="rounded-2xl bg-[#1E4752]/4 border border-[#1E4752]/15 p-4 mb-6 space-y-2 text-sm">
+                  <ExistingOrderWalletRow gate={existingOrderGate} />
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#1E4752]/80">Tổng tiền cần thanh toán:</span>
+                    <strong className="font-display text-lg font-extrabold text-[#1E4752] tabular-nums">
+                      {Number(
+                        existingOrderGate.gatewayAmount ?? existingOrderGate.estimatedTotal,
+                      ).toLocaleString('vi-VN')} VND
+                    </strong>
+                  </div>
                 </div>
                 <div className="flex flex-col gap-3">
                   <button
@@ -1332,12 +1352,17 @@ function ProcessOrderContent() {
                         </div>
                       )}
 
+                    <ExistingOrderWalletRow gate={existingOrderGate} />
+
                     <div className="pt-2 border-t border-[#1E4752]/15 flex items-center justify-between text-sm">
                       <span className="font-bold text-[#1E4752]">
                         Tổng thanh toán lại (VNPay 20 phút):
                       </span>
                       <strong className="text-base font-extrabold text-[#1E4752]">
-                        {existingOrderGate.retryPricing.payableTotal.toLocaleString('vi-VN')} ₫
+                        {(
+                          existingOrderGate.gatewayAmount ??
+                          existingOrderGate.retryPricing.payableTotal
+                        ).toLocaleString('vi-VN')} ₫
                       </strong>
                     </div>
                   </div>
@@ -1421,6 +1446,14 @@ function ProcessOrderContent() {
     (c) => !c.chargeComponentType || c.chargeComponentType === 'ROOM_NIGHT' || c.chargeComponentType === 'PACKAGE_COMPONENT',
   );
   const servicePromotions = activeCampaigns.filter((c) => c.chargeComponentType === 'SERVICE_ITEM');
+  const renderPromotionPeriod = (camp: Partial<PromotionCampaignItem>) => (
+    <span className="block text-[11px] text-[#1E4752]/75 mt-0.5 tabular-nums">
+      Áp dụng cho đêm ở: {formatCampaignStayPeriod(camp)}
+      {countStayNightsInCampaign(camp, checkInDateObj, checkOutDateObj) === 0 && (
+        <strong className="block text-[#1E4752]">Kỳ ở của bạn không có đêm nào trong đợt này.</strong>
+      )}
+    </span>
+  );
 
   return (
     <div className="luxury-site min-h-screen bg-white font-sans antialiased text-[#1E4752] selection:bg-[#E8A700]/25">
@@ -1468,8 +1501,9 @@ function ProcessOrderContent() {
               </div>
               <p className="text-xs text-[#1E4752]/70 ml-8 mb-4">
                 Sức chứa tiêu chuẩn mỗi phòng <strong>{bookingData.roomName}</strong>: tối đa{' '}
-                <strong>{maxAdultsPerRoom} người lớn</strong>
-                {maxChildrenPerRoom > 0 ? ` và ${maxChildrenPerRoom} trẻ em` : ' (trẻ em dùng chung suất giường trống nếu còn)'}.
+                <strong>{maxGuestsPerRoom} người</strong>, trong đó tối đa {maxAdultsPerRoom} người lớn
+                {maxChildrenPerRoom > 0 ? ` và ${maxChildrenPerRoom} trẻ em` : ''}. Trẻ dưới{' '}
+                {CHILD_UNDER_AGE} tuổi ở cùng bố mẹ; từ {CHILD_UNDER_AGE} tuổi tính như người lớn.
               </p>
 
               <div className="bg-[#1E4752]/4 border border-[#1E4752]/15 rounded-2xl p-4 sm:p-5 space-y-4">
@@ -1524,7 +1558,10 @@ function ProcessOrderContent() {
                       <button
                         type="button"
                         onClick={() => setAdultsInput(effectiveAdults + 1)}
-                        disabled={effectiveAdults >= maxAdultsTotal}
+                        disabled={
+                          effectiveAdults >= maxAdultsTotal ||
+                          effectiveTotalGuests >= maxGuestsPerRoom * effectiveQty
+                        }
                         className="w-7 h-7 rounded-lg border border-[#1E4752]/20 flex items-center justify-center text-[#1E4752] disabled:opacity-35 hover:bg-[#1E4752]/5 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -1537,7 +1574,7 @@ function ProcessOrderContent() {
                     <div>
                       <span className="text-xs font-bold text-[#1E4752] flex items-center gap-1">
                         <Baby className="w-3.5 h-3.5 text-[#E8A700]" />
-                        Trẻ em
+                        Trẻ dưới {CHILD_UNDER_AGE} tuổi
                       </span>
                       <span className="text-[11px] text-[#1E4752]/65">
                         {hasChildrenToggle ? 'Có trẻ em đi kèm' : 'Không có trẻ em'}
@@ -1620,6 +1657,7 @@ function ProcessOrderContent() {
                                 ? 'Tặng gói suất dịch vụ miễn phí'
                                 : `Giảm ${Number(camp.discountValue || 0).toLocaleString('vi-VN')}đ / đêm`}
                         </span>
+                        {renderPromotionPeriod(camp)}
                       </div>
                     ))}
                     {servicePromotions.map((camp) => (
@@ -1636,6 +1674,7 @@ function ProcessOrderContent() {
                             ? `Giảm ${camp.discountValue}% phí dịch vụ đi kèm`
                             : `Giảm ${Number(camp.discountValue || 0).toLocaleString('vi-VN')}đ / suất dịch vụ`}
                         </span>
+                        {renderPromotionPeriod(camp)}
                       </div>
                     ))}
                   </div>
@@ -2398,6 +2437,16 @@ function ProcessOrderContent() {
                       {quoteLoading ? 'Đang tính...' : `${totalPrice.toLocaleString('vi-VN')} ₫`}
                     </span>
                   </div>
+
+                  {serverQuote && !quoteLoading && (
+                    <WalletPaymentOption
+                      wallet={wallet}
+                      invoiceTotal={totalPrice}
+                      checked={useWallet}
+                      disabled={isSubmitting}
+                      onChange={setUseWallet}
+                    />
+                  )}
                 </div>
               )}
             </div>
@@ -2448,6 +2497,7 @@ function ProcessOrderContent() {
                           childrenCount: kids,
                           maxAdults: Math.max(1, Number(bookingData.maxAdults || 2)),
                           maxChildren: Math.max(0, Number(bookingData.maxChildren || 0)),
+                          maxGuests: maxGuestsPerRoom,
                           availableRooms: bookingData.availableRooms,
                           bedCount: bookingData.bedCount,
                           bedType: bookingData.bedType,
@@ -2475,6 +2525,16 @@ function ProcessOrderContent() {
       </main>
 
       <FooterCommon />
+    </div>
+  );
+}
+
+function ExistingOrderWalletRow({ gate }: { gate: BookingPaymentGateStatus }) {
+  if (!gate.walletAmount) return null;
+  return (
+    <div className="flex items-center justify-between text-[#1E4752]">
+      <span>Đã trừ số dư ví:</span>
+      <span className="font-bold tabular-nums">-{gate.walletAmount.toLocaleString('vi-VN')} ₫</span>
     </div>
   );
 }

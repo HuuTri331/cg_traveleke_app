@@ -20,27 +20,31 @@ import {
   BarChart3,
   Layers,
   TrendingUp,
-  Info,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import type {
   HotelMonthlyStatisticsResponse,
   CampaignDiscountScopeCategory,
+  PromotionSubsidyAmounts,
+  PromotionSubsidySourceKey,
 } from '@/services/api/analytics.api';
 import { formatCurrency, cn } from '@/lib/utils';
 
-const CHART_PALETTE = [
-  '#1E4752',
-  '#E8A700',
-  '#059669',
-  '#0284C7',
-  '#D97706',
-  '#E11D48',
-  '#4F46E5',
-  '#0D9488',
-  '#9333EA',
-  '#EA580C',
-];
+/** Bốn nguồn tiền giảm giá, cùng thứ tự với `data.sources`. */
+const SOURCES = {
+  DIRECT_ROOM: { amountKey: 'directRoomAmount', name: 'Giảm phòng', color: '#1E4752' },
+  DIRECT_SERVICE: { amountKey: 'directServiceAmount', name: 'Giảm dịch vụ', color: '#059669' },
+  COMPENSATED_ROOM: { amountKey: 'compensatedRoomAmount', name: 'Bù phòng', color: '#E8A700' },
+  COMPENSATED_SERVICE: {
+    amountKey: 'compensatedServiceAmount',
+    name: 'Bù dịch vụ',
+    color: '#0284C7',
+  },
+} as const satisfies Record<
+  PromotionSubsidySourceKey,
+  { amountKey: keyof PromotionSubsidyAmounts; name: string; color: string }
+>;
+const SOURCE_LIST = Object.values(SOURCES);
 
 type PromoChartMode =
   | 'DOUGHNUT'
@@ -79,18 +83,19 @@ function formatViDate(isoOrYmd?: string | null): string {
   });
 }
 
-function getScopeBadge(cat: CampaignDiscountScopeCategory): {
+function getScopeBadge(cat: CampaignDiscountScopeCategory | null): {
   label: string;
   variant: 'brand' | 'info' | 'warning';
-} {
+} | null {
   switch (cat) {
     case 'BOTH_ROOM_AND_SERVICE':
       return { label: 'Phòng + Dịch vụ trả phí', variant: 'warning' };
     case 'SERVICE_ONLY':
       return { label: 'Chỉ dịch vụ trả phí', variant: 'info' };
     case 'ROOM_ONLY':
-    default:
       return { label: 'Chỉ thuê phòng', variant: 'brand' };
+    default:
+      return null;
   }
 }
 
@@ -108,16 +113,16 @@ export function PromotionSubsidiesChartCard({
   const [chartMode, setChartMode] = useState<PromoChartMode>('DOUGHNUT');
   const [showCampaignsAudit, setShowCampaignsAudit] = useState(false);
 
-  const slices = useMemo(() => data?.pieItemizedSlices || [], [data?.pieItemizedSlices]);
+  const slices = useMemo(() => (data?.sources || []).filter((s) => s.amount > 0), [data?.sources]);
 
   const circleData = useMemo(
     () => ({
       labels: slices.map((s) => s.label),
       datasets: [
         {
-          label: 'Số tiền hỗ trợ giảm giá (VNĐ)',
+          label: 'Giá trị giảm giá (VNĐ)',
           data: slices.map((s) => s.amount),
-          backgroundColor: slices.map((_, i) => CHART_PALETTE[i % CHART_PALETTE.length]),
+          backgroundColor: slices.map((s) => SOURCES[s.key].color),
           borderColor: '#ffffff',
           borderWidth: 2,
           hoverOffset: 8,
@@ -136,12 +141,12 @@ export function PromotionSubsidiesChartCard({
             : typeof (ctx.parsed as { r?: number })?.r === 'number'
               ? Number((ctx.parsed as { r: number }).r)
               : 0;
-        const grand = data?.grandTotalSubsidyAmount || 0;
+        const grand = data?.totalAmount || 0;
         const pct = grand > 0 ? ((rawVal / grand) * 100).toFixed(1) : '0.0';
         return ` ${ctx.label || ''}: ${formatCurrency(rawVal)} (${pct}%)`;
       },
     }),
-    [data?.grandTotalSubsidyAmount],
+    [data?.totalAmount],
   );
 
   const doughnutOptions: ChartOptions<'doughnut'> = useMemo(
@@ -180,21 +185,39 @@ export function PromotionSubsidiesChartCard({
     [tooltipCallbacks],
   );
 
-  const horizontalBarData = useMemo(
-    () => ({
-      labels: slices.map((s) => s.shortLabel || s.label),
+  const horizontalBarData = useMemo(() => {
+    const rows = [
+      {
+        label: 'Tiền phòng',
+        direct: data?.directRoomAmount ?? 0,
+        compensated: data?.compensatedRoomAmount ?? 0,
+      },
+      ...(data?.services || []).map((s) => ({
+        label: s.serviceName,
+        direct: s.directServiceAmount,
+        compensated: s.compensatedServiceAmount,
+      })),
+    ].filter((row) => row.direct + row.compensated > 0);
+    return {
+      labels: rows.map((row) => row.label),
       datasets: [
         {
-          label: 'Tiền ưu đãi đã hỗ trợ (VNĐ)',
-          data: slices.map((s) => s.amount),
-          backgroundColor: slices.map((_, i) => CHART_PALETTE[i % CHART_PALETTE.length]),
+          label: 'Giảm trực tiếp trên hóa đơn',
+          data: rows.map((row) => row.direct),
+          backgroundColor: '#1E4752',
+          borderRadius: 6,
+          barThickness: 20,
+        },
+        {
+          label: 'Bù sau thanh toán',
+          data: rows.map((row) => row.compensated),
+          backgroundColor: '#E8A700',
           borderRadius: 6,
           barThickness: 20,
         },
       ],
-    }),
-    [slices],
-  );
+    };
+  }, [data]);
 
   const horizontalBarOptions: ChartOptions<'bar'> = useMemo(
     () => ({
@@ -202,32 +225,28 @@ export function PromotionSubsidiesChartCard({
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: { display: false },
+        legend: { position: 'top' as const, labels: { boxWidth: 11, font: { size: 11 } } },
         tooltip: {
           callbacks: {
-            label: (ctx) => ` Hỗ trợ: ${formatCurrency(Number(ctx.parsed.x || 0))}`,
+            label: (ctx) => ` ${ctx.dataset.label}: ${formatCurrency(Number(ctx.parsed.x || 0))}`,
           },
         },
       },
       scales: {
         x: {
+          stacked: true,
           ticks: { callback: (v) => formatShortVnd(Number(v)) },
           grid: { color: 'rgba(148, 163, 184, 0.15)' },
         },
-        y: { grid: { display: false } },
+        y: { stacked: true, grid: { display: false } },
       },
     }),
     [],
   );
 
-  const campaignStackedRows = useMemo(
-    () =>
-      (data?.campaignsBreakdown || []).map((c) => ({
-        code: c.code,
-        roomDiscountAmount: c.roomDiscountAmount,
-        serviceDiscountAmount: c.serviceDiscountAmount,
-      })),
-    [data?.campaignsBreakdown],
+  const campaignRows = useMemo(
+    () => (data?.campaigns || []).filter((c) => c.totalAmount > 0),
+    [data?.campaigns],
   );
 
   return (
@@ -241,18 +260,21 @@ export function PromotionSubsidiesChartCard({
                 2
               </span>
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                Tổng tiền ưu đãi giảm giá sự kiện hỗ trợ khách ({periodLabel})
+                Tổng giá trị chương trình giảm giá ({periodLabel})
               </h2>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Cắt đúng khung ngày diễn ra trong tháng (loại trừ đơn ngoài tháng), bóc tách rõ{' '}
-              <strong className="text-slate-700 dark:text-slate-200">tiền giảm thuê phòng</strong>{' '}
-              và <strong className="text-slate-700 dark:text-slate-200">từng dịch vụ trả phí</strong>
-              .
+              Gồm tiền{' '}
+              <strong className="text-slate-700 dark:text-slate-200">
+                giảm trực tiếp trên hóa đơn
+              </strong>{' '}
+              và tiền{' '}
+              <strong className="text-slate-700 dark:text-slate-200">bù sau thanh toán</strong>. Khách
+              dùng số dư đã được bù thì không cộng thêm lần nữa.
             </p>
           </div>
           <Badge variant="warning" size="sm">
-            {data?.overlappingCampaignsCount ?? 0} chương trình
+            {data?.campaignsCount ?? 0} chương trình
           </Badge>
         </div>
 
@@ -263,9 +285,9 @@ export function PromotionSubsidiesChartCard({
               { id: 'DOUGHNUT', label: 'Tròn tâm tổng', icon: PieChartIcon },
               { id: 'PIE', label: 'Tròn đặc', icon: PieChartIcon },
               { id: 'POLAR', label: 'Biểu đồ Cực', icon: PieChartIcon },
-              { id: 'CAMPAIGN_STACKED_BAR', label: 'Cột chồng CT', icon: BarChart3 },
-              { id: 'ITEM_HORIZONTAL_BAR', label: 'Thanh ngang', icon: Layers },
-              { id: 'DAILY_AREA', label: 'Miền ngày', icon: TrendingUp },
+              { id: 'CAMPAIGN_STACKED_BAR', label: 'Theo chương trình', icon: BarChart3 },
+              { id: 'ITEM_HORIZONTAL_BAR', label: 'Phòng & dịch vụ', icon: Layers },
+              { id: 'DAILY_AREA', label: 'Theo ngày', icon: TrendingUp },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -314,13 +336,13 @@ export function PromotionSubsidiesChartCard({
                           <Doughnut data={circleData} options={doughnutOptions} />
                           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
                             <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                              Tổng vùng tròn
+                              Tổng giá trị
                             </span>
                             <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
-                              {formatCurrency(data?.grandTotalSubsidyAmount ?? 0)}
+                              {formatCurrency(data?.totalAmount ?? 0)}
                             </span>
                             <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
-                              {data?.totalParticipatingInvoicesCount ?? 0} hóa đơn
+                              {data?.customersCount ?? 0} khách hưởng lợi
                             </span>
                           </div>
                         </>
@@ -332,14 +354,14 @@ export function PromotionSubsidiesChartCard({
                     </div>
                   ) : (
                     <div className="h-full flex items-center justify-center text-center text-xs text-slate-500 px-4">
-                      Chưa phát sinh hóa đơn hưởng ưu đãi giảm giá trong khung tháng này.
+                      Chưa có khách nào được giảm giá trong tháng này.
                     </div>
                   ))}
 
                 {chartMode === 'CAMPAIGN_STACKED_BAR' &&
-                  (campaignStackedRows.length > 0 ? (
+                  (campaignRows.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={campaignStackedRows}>
+                      <BarChart data={campaignRows}>
                         <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
                         <XAxis dataKey="code" tick={{ fontSize: 10 }} />
                         <YAxis
@@ -353,31 +375,26 @@ export function PromotionSubsidiesChartCard({
                           ]}
                         />
                         <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
-                        <Bar
-                          dataKey="roomDiscountAmount"
-                          stackId="sub"
-                          name="Giảm thuê phòng"
-                          fill="#1E4752"
-                          maxBarSize={42}
-                        />
-                        <Bar
-                          dataKey="serviceDiscountAmount"
-                          stackId="sub"
-                          name="Giảm dịch vụ trả phí"
-                          fill="#059669"
-                          radius={[4, 4, 0, 0]}
-                          maxBarSize={42}
-                        />
+                        {SOURCE_LIST.map((source) => (
+                          <Bar
+                            key={source.amountKey}
+                            dataKey={source.amountKey}
+                            stackId="sub"
+                            name={source.name}
+                            fill={source.color}
+                            maxBarSize={42}
+                          />
+                        ))}
                       </BarChart>
                     </ResponsiveContainer>
                   ) : (
                     <div className="h-full flex items-center justify-center text-xs text-slate-500">
-                      Chưa có chương trình khuyến mãi nào có lịch giao với tháng này.
+                      Chưa có chương trình nào giảm giá cho khách trong tháng này.
                     </div>
                   ))}
 
                 {chartMode === 'ITEM_HORIZONTAL_BAR' &&
-                  (slices.length > 0 ? (
+                  ((data?.totalAmount ?? 0) > 0 ? (
                     <ChartJsBar data={horizontalBarData} options={horizontalBarOptions} />
                   ) : (
                     <div className="h-full flex items-center justify-center text-xs text-slate-500">
@@ -387,7 +404,7 @@ export function PromotionSubsidiesChartCard({
 
                 {chartMode === 'DAILY_AREA' && (
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={data?.dailySubsidyTimeline || []}>
+                    <AreaChart data={data?.daily || []}>
                       <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
                       <XAxis dataKey="dayLabel" tick={{ fontSize: 10 }} interval={2} />
                       <YAxis
@@ -401,22 +418,18 @@ export function PromotionSubsidiesChartCard({
                         ]}
                       />
                       <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
-                      <Area
-                        type="monotone"
-                        dataKey="roomDiscountAmount"
-                        stackId="1"
-                        name="Giảm thuê phòng"
-                        stroke="#1E4752"
-                        fill="rgba(30, 71, 82, 0.30)"
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="serviceDiscountAmount"
-                        stackId="1"
-                        name="Giảm dịch vụ trả phí"
-                        stroke="#059669"
-                        fill="rgba(5, 150, 105, 0.28)"
-                      />
+                      {SOURCE_LIST.map((source) => (
+                        <Area
+                          key={source.amountKey}
+                          type="monotone"
+                          dataKey={source.amountKey}
+                          stackId="1"
+                          name={source.name}
+                          stroke={source.color}
+                          fill={source.color}
+                          fillOpacity={0.3}
+                        />
+                      ))}
                     </AreaChart>
                   </ResponsiveContainer>
                 )}
@@ -425,61 +438,31 @@ export function PromotionSubsidiesChartCard({
               {/* Itemized List right next to Circle Chart */}
               {(chartMode === 'DOUGHNUT' || chartMode === 'PIE' || chartMode === 'POLAR') && (
                 <div className="md:col-span-6 space-y-2 max-h-[245px] overflow-y-auto pr-1 custom-scrollbar tabular-nums">
-                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="h-3 w-3 rounded-xs shrink-0"
-                        style={{ backgroundColor: CHART_PALETTE[0] }}
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                          Giảm giá đặt thuê phòng
-                        </p>
-                        <p className="text-[10px] text-slate-500">
-                          {data?.roomRentalDiscountedInvoicesCount ?? 0} hóa đơn
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 shrink-0">
-                      {formatCurrency(data?.roomRentalDiscountAmount ?? 0)}
-                    </span>
-                  </div>
-
-                  {(data?.paidServicesBreakdown || []).map((svc, idx) => {
-                    const colorIdx = (data?.roomRentalDiscountAmount ?? 0) > 0 ? idx + 1 : idx;
-                    return (
-                      <div
-                        key={svc.serviceId}
-                        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 flex items-center justify-between gap-2"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="h-3 w-3 rounded-xs shrink-0"
-                            style={{
-                              backgroundColor: CHART_PALETTE[colorIdx % CHART_PALETTE.length],
-                            }}
-                          />
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                              DV: {svc.serviceName}
-                            </p>
-                            <p className="text-[10px] text-slate-500">
-                              {svc.invoicesCount} đơn • {svc.percentageOfTotalSubsidy}% vùng tròn
-                            </p>
-                          </div>
+                  {(data?.sources || []).map((source) => (
+                    <div
+                      key={source.key}
+                      className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-3 w-3 rounded-xs shrink-0"
+                          style={{ backgroundColor: SOURCES[source.key].color }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                            {source.label}
+                          </p>
+                          <p className="text-[10px] text-slate-500">
+                            {source.customersCount} khách • {source.ordersCount} đơn •{' '}
+                            {source.percentage}%
+                          </p>
                         </div>
-                        <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0">
-                          {formatCurrency(svc.discountAmount)}
-                        </span>
                       </div>
-                    );
-                  })}
-
-                  {(data?.paidServicesBreakdown.length ?? 0) === 0 && (
-                    <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 px-3 py-2 text-[11px] text-slate-500">
-                      Dịch vụ trả phí: 0 ₫
+                      <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 shrink-0">
+                        {formatCurrency(source.amount)}
+                      </span>
                     </div>
-                  )}
+                  ))}
                 </div>
               )}
             </div>
@@ -489,33 +472,42 @@ export function PromotionSubsidiesChartCard({
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5">
                   <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                    Tổng giảm thuê phòng
+                    Giảm trực tiếp trên hóa đơn
                   </span>
                   <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    {formatCurrency(data?.roomRentalDiscountAmount ?? 0)}
+                    {formatCurrency(
+                      (data?.directRoomAmount ?? 0) + (data?.directServiceAmount ?? 0),
+                    )}
                   </span>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5">
                   <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                    Tổng giảm {data?.paidServicesBreakdown.length ?? 0} dịch vụ trả phí
+                    Bù vào số dư sau thanh toán
                   </span>
-                  <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                    {formatCurrency(data?.paidServicesDiscountAmount ?? 0)}
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {formatCurrency(
+                      (data?.compensatedRoomAmount ?? 0) + (data?.compensatedServiceAmount ?? 0),
+                    )}
                   </span>
+                  {(data?.compensationUsedAmount ?? 0) > 0 && (
+                    <span className="block text-[10px] text-slate-500">
+                      Khách đã dùng {formatCurrency(data?.compensationUsedAmount)} (không cộng thêm)
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="rounded-xl bg-amber-500/15 dark:bg-amber-500/15 border border-amber-300/80 dark:border-amber-700/60 px-4 py-3 flex items-center justify-between gap-2">
                 <div>
                   <p className="text-[11px] font-medium text-amber-900 dark:text-amber-200">
-                    Tổng chi phí hỗ trợ cả vùng ô tròn ({data?.totalParticipatingInvoicesCount ?? 0}{' '}
-                    hóa đơn trong tháng)
+                    Tổng giá trị chương trình giảm giá ({data?.customersCount ?? 0} khách •{' '}
+                    {data?.ordersCount ?? 0} đơn)
                   </p>
                   <p className="text-lg font-extrabold text-amber-800 dark:text-amber-300">
-                    {formatCurrency(data?.grandTotalSubsidyAmount ?? 0)}
+                    {formatCurrency(data?.totalAmount ?? 0)}
                   </p>
                 </div>
-                {(data?.campaignsBreakdown.length ?? 0) > 0 && (
+                {(data?.campaigns.length ?? 0) > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowCampaignsAudit((prev) => !prev)}
@@ -526,18 +518,18 @@ export function PromotionSubsidiesChartCard({
                 )}
               </div>
 
-              {showCampaignsAudit && (data?.campaignsBreakdown.length ?? 0) > 0 && (
+              {showCampaignsAudit && (data?.campaigns.length ?? 0) > 0 && (
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto max-h-60 overflow-y-auto custom-scrollbar">
                   <table className="w-full text-left text-xs tabular-nums">
                     <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold sticky top-0">
                       <tr>
                         <th className="px-3 py-2">Chương trình</th>
-                        <th className="px-3 py-2">Khung tính trong tháng</th>
-                        <th className="px-3 py-2 text-right">Hỗ trợ</th>
+                        <th className="px-3 py-2">Thời gian diễn ra</th>
+                        <th className="px-3 py-2 text-right">Giá trị</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {data!.campaignsBreakdown.map((camp) => {
+                      {data!.campaigns.map((camp) => {
                         const badge = getScopeBadge(camp.scopeCategory);
                         return (
                           <tr key={camp.campaignId} className="align-top">
@@ -546,40 +538,38 @@ export function PromotionSubsidiesChartCard({
                                 {camp.name}
                               </div>
                               <div className="mt-1 flex flex-wrap items-center gap-1">
-                                <Badge variant={badge.variant} size="sm">
-                                  {badge.label}
-                                </Badge>
+                                {badge && (
+                                  <Badge variant={badge.variant} size="sm">
+                                    {badge.label}
+                                  </Badge>
+                                )}
                                 <span className="text-[11px] text-slate-500">
-                                  • {camp.participatingInvoicesCount} đơn
+                                  • {camp.ordersCount} đơn
                                 </span>
                               </div>
                             </td>
                             <td className="px-3 py-2">
                               <div className="font-semibold text-slate-800 dark:text-slate-200">
-                                {formatViDate(camp.effectiveStartDate)} →{' '}
-                                {formatViDate(camp.effectiveEndInclusiveDate)}
+                                {formatViDate(camp.startDate)} → {formatViDate(camp.endInclusiveDate)}
                               </div>
-                              {camp.isClippedToMonthBoundary && (
-                                <div className="text-[10px] text-amber-700 dark:text-amber-300 flex items-center gap-1 mt-0.5">
-                                  <Info className="h-3 w-3 shrink-0" />
-                                  <span>
-                                    Gốc: {formatViDate(camp.originalStartDate)}–
-                                    {formatViDate(camp.originalEndInclusiveDate)}
-                                    {camp.excludedOutOfMonthInvoicesCount > 0
-                                      ? ` (Loại ${camp.excludedOutOfMonthInvoicesCount} đơn ngoài tháng)`
-                                      : ''}
-                                  </span>
-                                </div>
-                              )}
+                              <div className="text-[10px] text-slate-500">
+                                {camp.discountSummaryText}
+                              </div>
                             </td>
                             <td className="px-3 py-2 text-right">
                               <div className="font-bold text-slate-900 dark:text-slate-100">
-                                {formatCurrency(camp.totalDiscountAmount)}
+                                {formatCurrency(camp.totalAmount)}
                               </div>
-                              <div className="text-[10px] text-slate-500">
-                                Phòng: {formatCurrency(camp.roomDiscountAmount)} | DV:{' '}
-                                {formatCurrency(camp.serviceDiscountAmount)}
-                              </div>
+                              {SOURCE_LIST.filter((source) => camp[source.amountKey] > 0).map(
+                                (source) => (
+                                  <div
+                                    key={source.amountKey}
+                                    className="text-[10px] text-slate-500 whitespace-nowrap"
+                                  >
+                                    {source.name}: {formatCurrency(camp[source.amountKey])}
+                                  </div>
+                                ),
+                              )}
                             </td>
                           </tr>
                         );

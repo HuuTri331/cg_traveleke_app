@@ -23,27 +23,27 @@ import {
   Legend as RechartsLegend,
 } from 'recharts';
 import {
-  Zap,
-  Headset,
-  ConciergeBell,
+  Trophy,
   Calendar,
   Building2,
   RefreshCw,
   Lock,
-  ArrowUpRight,
-  ArrowDownRight,
-  Minus,
   BarChart3,
   PieChart as PieChartIcon,
-  ArrowRightLeft,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import {
   analyticsApi,
   type PersonalStaffPerformanceResponse,
+  type StaffDailyScorePoint,
+  type StaffScoreCriterion,
+  type StaffScoreSummary,
 } from '@/services/api/analytics.api';
-import { formatCurrency, cn } from '@/lib/utils';
+import { cn } from '@/lib/utils';
+import { STAFF_SCORE_CRITERIA_META } from '../staff-score-criteria';
+import { StaffCriterionScoreCards } from './StaffCriterionScoreCards';
+import { StaffScoreCaseLogPanel } from './StaffScoreCaseLogPanel';
 
 ChartJS.register(
   ArcElement,
@@ -56,28 +56,6 @@ ChartJS.register(
 
 type PersonalPeriodTab = 'CURRENT_MONTH' | 'PREVIOUS_MONTH' | 'COMPARE_BOTH';
 type PersonalChartMode = 'DAILY_BAR' | 'DOUGHNUT';
-
-function formatViDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function formatViShortDate(ymd?: string | null): string {
-  if (!ymd) return '—';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
-    const [y, m, d] = ymd.split('-');
-    return `${d}/${m}/${y}`;
-  }
-  return ymd;
-}
 
 export function PersonalStaffPerformanceSection() {
   const now = useMemo(() => new Date(), []);
@@ -137,35 +115,25 @@ export function PersonalStaffPerformanceSection() {
 
   const twoMonthsCompareRows = useMemo(() => {
     if (!perfData) return [];
-    return [
-      {
-        metric: 'Tư vấn đặt phòng',
-        previousCount: perfData.previousMonth.consultationOrdersCount,
-        currentCount: perfData.currentMonth.consultationOrdersCount,
-      },
-      {
-        metric: 'Phục vụ kỳ lưu trú',
-        previousCount: perfData.previousMonth.inStayServedOrdersCount,
-        currentCount: perfData.currentMonth.inStayServedOrdersCount,
-      },
-      {
-        metric: 'Ngày hoạt động',
-        previousCount: perfData.previousMonth.activeWorkingDaysCount,
-        currentCount: perfData.currentMonth.activeWorkingDaysCount,
-      },
-    ];
+    const casesOf = (score: StaffScoreSummary, id: StaffScoreCriterion) =>
+      score.criteria.find((c) => c.criterion === id)?.casesCount ?? 0;
+    return STAFF_SCORE_CRITERIA_META.map((meta) => ({
+      metric: meta.shortLabel,
+      previousCount: casesOf(perfData.previousMonth.score, meta.id),
+      currentCount: casesOf(perfData.currentMonth.score, meta.id),
+    }));
   }, [perfData]);
 
   const doughnutData = useMemo(
     () => ({
-      labels: ['Ca hỗ trợ tư vấn đặt phòng', 'Ca phục vụ hóa đơn trong kỳ lưu trú'],
+      labels: STAFF_SCORE_CRITERIA_META.map((meta) => meta.shortLabel),
       datasets: [
         {
-          data: [
-            activeMonthStats?.consultationOrdersCount ?? 0,
-            activeMonthStats?.inStayServedOrdersCount ?? 0,
-          ],
-          backgroundColor: ['#0284C7', '#059669'],
+          data: STAFF_SCORE_CRITERIA_META.map(
+            (meta) =>
+              activeMonthStats?.score.criteria.find((c) => c.criterion === meta.id)?.points ?? 0,
+          ),
+          backgroundColor: STAFF_SCORE_CRITERIA_META.map((meta) => meta.color),
           borderColor: '#ffffff',
           borderWidth: 2,
           hoverOffset: 8,
@@ -193,24 +161,23 @@ export function PersonalStaffPerformanceSection() {
   const months = useMemo(() => Array.from({ length: 12 }, (_, idx) => idx + 1), []);
   const years = useMemo(() => [currentYear - 1, currentYear, currentYear + 1], [currentYear]);
 
-  const consultDelta = perfData?.comparisonSummary.consultationDelta ?? 0;
-  const stayDelta = perfData?.comparisonSummary.inStayServingDelta ?? 0;
+  const activeScore = activeMonthStats?.score;
 
   return (
     <section
       id="my-performance"
       className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs overflow-hidden"
     >
-      {/* Header của hàng Thống kê hiệu suất & năng lượng cá nhân */}
+      {/* Header thống kê điểm cá nhân */}
       <div className="border-b border-slate-200 dark:border-slate-800 px-6 py-4 space-y-3 bg-slate-50/60 dark:bg-slate-800/40">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand-600 text-[#E8A700]">
-                <Zap className="h-4 w-4" />
+                <Trophy className="h-4 w-4" />
               </span>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                Thống kê hiệu suất & năng lượng làm việc cá nhân
+                Điểm hiệu suất làm việc cá nhân
               </h2>
               <Badge variant="brand" size="sm">
                 <Lock className="h-3 w-3 mr-1 inline" />
@@ -218,15 +185,8 @@ export function PersonalStaffPerformanceSection() {
               </Badge>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Ghi nhận minh bạch từng ngày bạn{' '}
-              <strong className="text-slate-700 dark:text-slate-200">
-                hỗ trợ tư vấn đơn đặt phòng
-              </strong>{' '}
-              và{' '}
-              <strong className="text-slate-700 dark:text-slate-200">
-                phục vụ hóa đơn khách trong kỳ lưu trú
-              </strong>{' '}
-              ở Tháng hiện tại và Tháng trước (tách biệt hoàn toàn dữ liệu cá nhân, không ai xem chéo được của đồng nghiệp khác).
+              Điểm cộng dồn từ những việc chính bạn đã làm theo 4 tiêu chí. Đơn bị khách hủy sẽ không
+              còn được tính điểm.
             </p>
           </div>
 
@@ -319,8 +279,7 @@ export function PersonalStaffPerformanceSection() {
                 )}
               >
                 {perfData?.currentMonth.periodLabel || '—'} •{' '}
-                {perfData?.currentMonth.consultationOrdersCount ?? 0} tư vấn /{' '}
-                {perfData?.currentMonth.inStayServedOrdersCount ?? 0} phục vụ
+                {perfData?.currentMonth.score.totalPoints ?? 0} điểm
               </span>
             </button>
 
@@ -346,8 +305,7 @@ export function PersonalStaffPerformanceSection() {
                 )}
               >
                 {perfData?.previousMonth.periodLabel || '—'} •{' '}
-                {perfData?.previousMonth.consultationOrdersCount ?? 0} tư vấn /{' '}
-                {perfData?.previousMonth.inStayServedOrdersCount ?? 0} phục vụ
+                {perfData?.previousMonth.score.totalPoints ?? 0} điểm
               </span>
             </button>
 
@@ -393,7 +351,7 @@ export function PersonalStaffPerformanceSection() {
                 )}
               >
                 <PieChartIcon className="h-3.5 w-3.5" />
-                <span>Tỷ trọng ca</span>
+                <span>Tỷ trọng điểm</span>
               </button>
             </div>
           )}
@@ -407,104 +365,35 @@ export function PersonalStaffPerformanceSection() {
           </div>
         )}
 
-        {/* 3 Thẻ tổng kết hiệu suất & năng lượng làm việc cá nhân */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 tabular-nums">
-          <div className="rounded-xl border border-sky-200/80 dark:border-sky-800/50 bg-sky-50/40 dark:bg-sky-950/20 p-4">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-800 dark:text-sky-300">
-                <Headset className="h-4 w-4" />
-                Đơn hỗ trợ tư vấn đặt phòng
-              </span>
-              {consultDelta > 0 ? (
-                <span className="inline-flex items-center text-xs font-bold text-emerald-600">
-                  <ArrowUpRight className="h-3.5 w-3.5" />+{consultDelta}
-                </span>
-              ) : consultDelta < 0 ? (
-                <span className="inline-flex items-center text-xs font-bold text-rose-600">
-                  <ArrowDownRight className="h-3.5 w-3.5" />
-                  {consultDelta}
-                </span>
-              ) : (
-                <span className="inline-flex items-center text-xs text-slate-400">
-                  <Minus className="h-3 w-3" />0
-                </span>
-              )}
-            </div>
-            {loading ? (
-              <div className="mt-2 h-8 w-24 rounded ops-skeleton" />
-            ) : (
-              <div className="mt-2 text-2xl font-bold text-sky-700 dark:text-sky-300">
-                {activeMonthStats?.consultationOrdersCount ?? 0}{' '}
-                <span className="text-xs font-semibold text-slate-500">đơn đặt phòng</span>
-              </div>
-            )}
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Tháng trước ({perfData?.previousMonth.periodLabel || '—'}):{' '}
-              <strong>{perfData?.previousMonth.consultationOrdersCount ?? 0} đơn</strong>
+        <div className="flex flex-wrap items-end justify-between gap-3 tabular-nums">
+          <div>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Tổng điểm {activeMonthStats?.periodLabel || '—'}
             </p>
-          </div>
-
-          <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/40 dark:bg-emerald-950/20 p-4">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                <ConciergeBell className="h-4 w-4" />
-                Đơn phục vụ trong kỳ lưu trú
-              </span>
-              {stayDelta > 0 ? (
-                <span className="inline-flex items-center text-xs font-bold text-emerald-600">
-                  <ArrowUpRight className="h-3.5 w-3.5" />+{stayDelta}
-                </span>
-              ) : stayDelta < 0 ? (
-                <span className="inline-flex items-center text-xs font-bold text-rose-600">
-                  <ArrowDownRight className="h-3.5 w-3.5" />
-                  {stayDelta}
-                </span>
-              ) : (
-                <span className="inline-flex items-center text-xs text-slate-400">
-                  <Minus className="h-3 w-3" />0
-                </span>
-              )}
-            </div>
             {loading ? (
-              <div className="mt-2 h-8 w-24 rounded ops-skeleton" />
+              <div className="mt-1 h-10 w-32 rounded ops-skeleton" />
             ) : (
-              <div className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-400">
-                {activeMonthStats?.inStayServedOrdersCount ?? 0}{' '}
-                <span className="text-xs font-semibold text-slate-500">hóa đơn lưu trú</span>
-              </div>
+              <p className="text-4xl font-bold text-slate-900 dark:text-slate-100">
+                {activeScore?.totalPoints ?? 0}{' '}
+                <span className="text-sm font-semibold text-slate-500">điểm</span>
+              </p>
             )}
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Tháng trước: <strong>{perfData?.previousMonth.inStayServedOrdersCount ?? 0} đơn</strong>{' '}
-              • Hỗ trợ thay ca: <strong>{activeMonthStats?.handoverAssistedOrdersCount ?? 0} đơn</strong>
-            </p>
           </div>
-
-          <div className="rounded-xl border border-amber-200/80 dark:border-amber-800/50 bg-amber-50/40 dark:bg-amber-950/20 p-4">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
-                <Zap className="h-4 w-4" />
-                Năng lượng & nhịp độ làm việc
-              </span>
-              <Badge variant="warning" size="sm">
-                {activeMonthStats?.activeWorkingDaysCount ?? 0} ngày hoạt động
-              </Badge>
-            </div>
-            {loading ? (
-              <div className="mt-2 h-8 w-28 rounded ops-skeleton" />
-            ) : (
-              <div className="mt-2 text-2xl font-bold text-amber-700 dark:text-amber-300">
-                {activeMonthStats?.energyScore ?? 0}
-                <span className="text-xs font-semibold text-slate-500"> / 100 điểm năng lượng</span>
-              </div>
-            )}
-            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-              {activeMonthStats?.energyLevelLabel || '—'} ({activeMonthStats?.totalInStayActionsCount ?? 0}{' '}
-              tác vụ lưu trú)
-            </p>
-          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {activeScore?.totalCases ?? 0} ca đã thực hiện • Tháng trước:{' '}
+            <strong>{perfData?.previousMonth.score.totalPoints ?? 0} điểm</strong>
+          </p>
         </div>
 
-        {/* Biểu đồ nhịp độ năng lượng làm việc theo ngày của riêng nhân viên */}
+        <StaffCriterionScoreCards
+          score={activeScore}
+          previousScore={
+            activePeriodTab === 'PREVIOUS_MONTH' ? undefined : perfData?.previousMonth.score
+          }
+          loading={loading}
+        />
+
+        {/* Số ca theo từng ngày của riêng nhân viên */}
         <div className="h-[240px] w-full rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 p-3">
           {loading ? (
             <div className="h-full w-full rounded-lg ops-skeleton" />
@@ -548,166 +437,26 @@ export function PersonalStaffPerformanceSection() {
                 <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                 <RechartsTooltip />
                 <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
-                <Bar
-                  dataKey="consultationOrdersCount"
-                  name="Đơn hỗ trợ tư vấn đặt phòng"
-                  stackId="personal"
-                  fill="#0284C7"
-                  radius={[0, 0, 0, 0]}
-                  maxBarSize={20}
-                />
-                <Bar
-                  dataKey="inStayServedOrdersCount"
-                  name="Đơn phục vụ trong kỳ lưu trú"
-                  stackId="personal"
-                  fill="#059669"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={20}
-                />
+                {STAFF_SCORE_CRITERIA_META.map((meta) => (
+                  <Bar
+                    key={meta.id}
+                    dataKey={(day: StaffDailyScorePoint) => day.casesByCriterion[meta.id]}
+                    name={meta.shortLabel}
+                    stackId="personal"
+                    fill={meta.color}
+                    maxBarSize={20}
+                  />
+                ))}
               </BarChart>
             </ResponsiveContainer>
           )}
         </div>
 
-        {/* 2 Bảng chi tiết từng hóa đơn song song trên 1 hàng ngang: Tư vấn đặt phòng vs Phục vụ lưu trú */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
-          {/* Bảng 1: Chi tiết từng đơn Hỗ trợ tư vấn đặt phòng */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="bg-sky-50/70 dark:bg-sky-950/30 px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Headset className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-                <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Chi tiết đơn hỗ trợ tư vấn ({activeMonthStats?.periodLabel || '—'})
-                </h3>
-              </div>
-              <Badge variant="info" size="sm">
-                {activeMonthStats?.consultationLogs.length ?? 0} đơn
-              </Badge>
-            </div>
-
-            <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs tabular-nums">
-              {(activeMonthStats?.consultationLogs || []).length === 0 ? (
-                <div className="p-6 text-center text-slate-400">
-                  Chưa phát sinh đơn hỗ trợ tư vấn đặt phòng nào trong kỳ này.
-                </div>
-              ) : (
-                (activeMonthStats?.consultationLogs || []).map((item) => (
-                  <div
-                    key={`consult-${item.bookingId}`}
-                    className="p-3.5 space-y-1.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono font-bold text-sky-700 dark:text-sky-300">
-                          #{item.bookingCode}
-                        </span>
-                        {item.ticketCodes.length > 0 && (
-                          <span className="text-[11px] text-slate-500">
-                            ({item.ticketCodes.join(', ')})
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-[11px] font-medium text-slate-500">
-                        Ngày tư vấn: <strong>{formatViDateTime(item.consultedAt)}</strong>
-                      </span>
-                    </div>
-
-                    <p className="text-slate-700 dark:text-slate-200">
-                      Khách: <strong>{item.customerName}</strong> • {item.roomSummary} •{' '}
-                      <strong>{formatCurrency(item.estimatedTotalVnd)}</strong>
-                    </p>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <Badge variant="default" size="sm">
-                        {item.bookingStatus}
-                      </Badge>
-                      {item.wasHandedOverForStay &&
-                        item.inStayServedByStaffNames.length > 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 text-[11px] text-amber-800 dark:text-amber-300">
-                            <ArrowRightLeft className="h-3 w-3" />
-                            Lưu trú phục vụ bởi: {item.inStayServedByStaffNames.join(', ')}
-                          </span>
-                        )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Bảng 2: Chi tiết từng hóa đơn Phục vụ trong kỳ lưu trú */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ConciergeBell className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Chi tiết hóa đơn phục vụ lưu trú ({activeMonthStats?.periodLabel || '—'})
-                </h3>
-              </div>
-              <Badge variant="success" size="sm">
-                {activeMonthStats?.inStayServingLogs.length ?? 0} đơn
-              </Badge>
-            </div>
-
-            <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs tabular-nums">
-              {(activeMonthStats?.inStayServingLogs || []).length === 0 ? (
-                <div className="p-6 text-center text-slate-400">
-                  Chưa phát sinh hóa đơn phục vụ trong kỳ lưu trú nào ở kỳ này.
-                </div>
-              ) : (
-                (activeMonthStats?.inStayServingLogs || []).map((item) => (
-                  <div
-                    key={`serve-${item.bookingId}`}
-                    className="p-3.5 space-y-1.5 hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                          #{item.bookingCode}
-                        </span>
-                        {item.ticketCodes.length > 0 && (
-                          <span className="text-[11px] text-slate-500">
-                            ({item.ticketCodes.join(', ')})
-                          </span>
-                        )}
-                        {item.allocatedRoomNumbers.length > 0 && (
-                          <Badge variant="default" size="sm">
-                            Phòng {item.allocatedRoomNumbers.join(', ')}
-                          </Badge>
-                        )}
-                      </div>
-                      <span className="text-[11px] font-medium text-slate-500">
-                        Ngày phục vụ: <strong>{formatViShortDate(item.servedLocalDate)}</strong>
-                      </span>
-                    </div>
-
-                    <p className="text-slate-700 dark:text-slate-200">
-                      Khách: <strong>{item.customerName}</strong> • {item.roomSummary} •{' '}
-                      <strong>{formatCurrency(item.estimatedTotalVnd)}</strong>
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {item.performedActions.map((act) => (
-                        <span
-                          key={act}
-                          className="rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/60 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:text-emerald-300"
-                        >
-                          {act}
-                        </span>
-                      ))}
-                      {item.isHandoverFromAnotherConsultant &&
-                        item.initialConsultantStaffName && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
-                            <ArrowRightLeft className="h-3 w-3" />
-                            Nhận phục vụ thay ca tư vấn của {item.initialConsultantStaffName}
-                          </span>
-                        )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+        <div className="space-y-3">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            Chi tiết từng ca được cộng điểm ({activeMonthStats?.periodLabel || '—'})
+          </h3>
+          <StaffScoreCaseLogPanel logs={activeMonthStats?.caseLogs || []} />
         </div>
       </div>
     </section>

@@ -64,7 +64,7 @@ export function MonthlyBookingCustomersChartCard({
         previousCount: data.previousMonth.singleBookingSingleTypeCustomersCount,
       },
       {
-        category: 'Đặt 3–4 loại / nhiều lần (=1)',
+        category: 'Nhiều phòng / nhiều đơn (=1)',
         currentCount: data.currentMonth.multiTypeOrRepeatCustomersCount,
         previousCount: data.previousMonth.multiTypeOrRepeatCustomersCount,
       },
@@ -137,7 +137,7 @@ export function MonthlyBookingCustomersChartCard({
 
   const horizontalBarData = useMemo(
     () => ({
-      labels: ['Đặt 1 phòng (1 lần)', 'Đặt nhiều loại phòng / nhiều lần (vẫn tính = 1 khách)'],
+      labels: ['Đặt 1 phòng (1 lần)', 'Đặt nhiều phòng / nhiều đơn (vẫn tính = 1 khách)'],
       datasets: [
         {
           label: activeMonthStats?.periodLabel || 'Số khách duy nhất',
@@ -195,10 +195,11 @@ export function MonthlyBookingCustomersChartCard({
               </h2>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Khử trùng <strong className="text-slate-700 dark:text-slate-200">100% theo từng tháng</strong>:
-              khách đặt 1 lần hay đặt 3–4 loại phòng / 3–4 đơn trong cùng tháng vẫn chỉ ghi nhận{' '}
-              <strong className="text-slate-700 dark:text-slate-200">= 1 khách</strong>; tháng nào không đặt thì tháng đó{' '}
-              <strong className="text-slate-700 dark:text-slate-200">= 0</strong>.
+              Tính theo tháng trả phòng, gồm đơn đã thanh toán và{' '}
+              <strong className="text-slate-700 dark:text-slate-200">đã trả phòng</strong>, hoặc{' '}
+              <strong className="text-slate-700 dark:text-slate-200">khách không đến mà không hủy vé</strong>{' '}
+              khi kỳ ở đã qua. Đặt nhiều phòng hay nhiều đơn vẫn là 1 khách. Đơn chưa nhận phòng, đang
+              ở, đã hủy hoặc đã hoàn tiền không tính.
             </p>
           </div>
 
@@ -340,7 +341,7 @@ export function MonthlyBookingCustomersChartCard({
 
           <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2.5">
             <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Đặt nhiều loại / 3–4 lần
+              Đặt nhiều phòng / nhiều đơn
             </div>
             <div className="mt-0.5 flex items-baseline gap-1.5">
               <span className="text-lg font-bold text-sky-700 dark:text-sky-300">
@@ -410,14 +411,14 @@ export function MonthlyBookingCustomersChartCard({
             <div className="h-full flex flex-col items-center justify-center text-center px-4">
               <UserCheck className="h-9 w-9 text-slate-300 dark:text-slate-600 mb-2" />
               <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                Chưa có khách hàng đặt thuê phòng trong {activeMonthStats?.periodLabel || 'kỳ này'}
+                Chưa có khách đặt phòng nào trả phòng trong {activeMonthStats?.periodLabel || 'kỳ này'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
-                Bạn có thể nhấn vào Tab Badge{' '}
+                Đơn đang chờ nhận phòng hoặc đang ở sẽ hiện sau khi khách trả phòng. Nhấn{' '}
                 <strong>
                   {activePeriodTab === 'CURRENT_MONTH' ? 'Tháng trước' : 'Tháng hiện tại'}
                 </strong>{' '}
-                ở phía trên để đối chiếu kỳ liền kề.
+                ở trên để xem tháng kia.
               </p>
             </div>
           ) : chartMode === 'DAILY_TIMELINE' ? (
@@ -435,7 +436,7 @@ export function MonthlyBookingCustomersChartCard({
                 <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
                 <Bar
                   dataKey="newUniqueCustomers"
-                  name="Khách đặt phòng mới trong tháng"
+                  name="Khách đặt phòng theo ngày trả phòng"
                   fill="#4F46E5"
                   radius={[4, 4, 0, 0]}
                   maxBarSize={22}
@@ -466,19 +467,23 @@ export function MonthlyBookingCustomersChartCard({
               Danh sách khách đặt phòng ({activeMonthStats?.periodLabel || '—'}) —{' '}
               {activeMonthStats?.totalValidBookingsCount ?? 0} đơn /{' '}
               {activeMonthStats?.totalRoomsBookedCount ?? 0} phòng
+              <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                {activeMonthStats?.checkedOutBookingsCount ?? 0} đơn đã trả phòng •{' '}
+                {activeMonthStats?.noShowBookingsCount ?? 0} đơn khách không đến
+              </span>
             </span>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
               Mới tháng này: <strong>{data?.comparisonSummary.newInCurrentMonthCustomersCount ?? 0}</strong> •
-              Đặt cả 2 tháng: <strong>{data?.comparisonSummary.returningInBothMonthsCustomersCount ?? 0}</strong>
+              Có ở cả 2 tháng: <strong>{data?.comparisonSummary.returningInBothMonthsCustomersCount ?? 0}</strong>
             </span>
           </div>
           <div className="max-h-[185px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs tabular-nums">
             {(activeMonthStats?.customers || []).length === 0 ? (
               <div className="px-3.5 py-4 text-center text-slate-400">
-                0 khách đặt thuê phòng trong kỳ đang chọn.
+                Chưa có khách nào trong kỳ đang chọn.
               </div>
             ) : (
-              (activeMonthStats?.customers || []).slice(0, 12).map((cust) => (
+              (activeMonthStats?.customers || []).map((cust) => (
                 <div
                   key={cust.customerKey}
                   className="px-3.5 py-2 flex items-center justify-between gap-2 hover:bg-slate-50/80 dark:hover:bg-slate-800/30"
@@ -490,7 +495,12 @@ export function MonthlyBookingCustomersChartCard({
                       </span>
                       {cust.alsoBookedInOtherMonth && (
                         <span className="rounded bg-sky-100 dark:bg-sky-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300 shrink-0">
-                          Có đặt kỳ kề
+                          Có ở tháng kia
+                        </span>
+                      )}
+                      {cust.noShowBookingsCount > 0 && (
+                        <span className="rounded bg-amber-100 dark:bg-amber-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 shrink-0">
+                          Không đến {cust.noShowBookingsCount} đơn
                         </span>
                       )}
                     </div>
@@ -499,6 +509,7 @@ export function MonthlyBookingCustomersChartCard({
                       {cust.distinctRoomTypesCount} loại:{' '}
                       {cust.roomTypeNames.join(', ') || 'Tiêu chuẩn'}) •{' '}
                       {formatCurrency(cust.totalBookedValueVnd)}
+                      {cust.surchargeVnd > 0 && ` (gồm ${formatCurrency(cust.surchargeVnd)} phụ thu)`}
                     </p>
                   </div>
 

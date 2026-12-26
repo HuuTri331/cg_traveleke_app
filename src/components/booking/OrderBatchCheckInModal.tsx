@@ -23,6 +23,12 @@ import {
   type ReadinessTicketItem,
 } from '@/services/api/orders-checkin.api';
 
+import {
+  ArrivingRoomGuests,
+  GuestCountFooter,
+  useGuestCounts,
+} from '@/components/booking/ArrivedGuestCount';
+
 interface OrderBatchCheckInModalProps {
   isOpen: boolean;
   orderId: string;
@@ -165,6 +171,13 @@ export function OrderBatchCheckInModal({
     return { readyToHandoverNow, cleaningWait50m, missingRoom, alreadyCheckedIn };
   }, [readiness, selectedUnitsByTicket]);
 
+  const guests = useGuestCounts({
+    bookingId: isOpen && readiness ? String(readiness.orderId) : null,
+    rooms: readiness?.tickets || [],
+    hotelId: readiness?.hotelId,
+    summary: readiness?.summary,
+  });
+
   const handleAutoPickOptimalRooms = () => {
     if (!readiness) return;
     const used = new Set<string>();
@@ -226,6 +239,7 @@ export function OrderBatchCheckInModal({
       const res = await ordersCheckInApi.batchCheckIn(orderId, {
         assignments,
         autoAssignIfUnassigned: true,
+        ticketGuestCounts: guests.payload,
         note: note.trim() || undefined,
         commandId: `batch_ci_${orderId}_${Date.now()}`,
       });
@@ -246,6 +260,7 @@ export function OrderBatchCheckInModal({
     setSuccessBanner(null);
     try {
       const res = await ordersCheckInApi.completeWaitingCheckIn(orderId, {
+        ticketGuestCounts: guests.payload,
         note: note.trim() || undefined,
         commandId: `wait_ci_${orderId}_${Date.now()}`,
       });
@@ -345,8 +360,16 @@ export function OrderBatchCheckInModal({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 tabular-nums">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="neutral" size="sm">
-                  Đại diện: {readiness.contactName} ({readiness.totalGuests} khách)
+                  Đại diện: {readiness.contactName} (đặt {guests.booked} khách)
                 </Badge>
+                <Badge variant="success" size="sm">
+                  Đang ở: {readiness.summary.inHouseGuestCount} khách
+                </Badge>
+                {readiness.summary.departedGuestCount > 0 && (
+                  <Badge variant="neutral" size="sm">
+                    Đã rời đi: {readiness.summary.departedGuestCount} khách
+                  </Badge>
+                )}
                 <Badge variant="success" size="sm">
                   Đã giao: {readiness.summary.alreadyCheckedInCount}/{readiness.summary.totalActiveTickets} phòng
                 </Badge>
@@ -476,6 +499,26 @@ export function OrderBatchCheckInModal({
                       {renderTicketStatusBadge(tk)}
                     </div>
 
+                    {isLockedTicket
+                      ? tk.ticketStatus !== 'CANCELLED' &&
+                        tk.checkedInAt && (
+                          <p className="text-slate-600 dark:text-slate-300">
+                            {tk.ticketStatus === 'CHECKED_OUT' ? 'Đã rời đi' : 'Đang ở'}:{' '}
+                            <strong>
+                              {tk.checkedInGuestCount ?? tk.bookedGuestCount}/{tk.bookedGuestCount}{' '}
+                              khách
+                            </strong>
+                          </p>
+                        )
+                      : (
+                          <div className="flex flex-wrap items-start justify-between gap-2 pt-1">
+                            <span className="font-semibold text-slate-700 dark:text-slate-300">
+                              Số khách thực tế vào phòng (đặt {tk.bookedGuestCount}):
+                            </span>
+                            <ArrivingRoomGuests guests={guests} room={tk} disabled={submitting} />
+                          </div>
+                        )}
+
                     {/* Physical Room Selector */}
                     {!isLockedTicket && candidates.length > 0 && (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
@@ -529,6 +572,18 @@ export function OrderBatchCheckInModal({
                 );
               })}
             </div>
+
+            {guests.hasArrivingRooms && (
+              <div className="tabular-nums text-slate-700 dark:text-slate-300">
+                <p>
+                  Tổng khách sau khi nhận phòng:{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {guests.arrived}/{guests.booked} khách
+                  </strong>
+                </p>
+                <GuestCountFooter guests={guests} disabled={submitting} />
+              </div>
+            )}
 
             {/* Live Action Preview Banner */}
             {(livePreviewCounts.readyToHandoverNow > 0 || livePreviewCounts.cleaningWait50m > 0) && (
@@ -592,7 +647,7 @@ export function OrderBatchCheckInModal({
                   <Button
                     size="sm"
                     variant="success"
-                    disabled={submitting || !readiness.canActorOperateCheckIn}
+                    disabled={submitting || guests.isInvalid || !readiness.canActorOperateCheckIn}
                     leftIcon={<KeyRound className="h-3.5 w-3.5" />}
                     onClick={handleHandoverWaitingRooms}
                   >
@@ -613,6 +668,7 @@ export function OrderBatchCheckInModal({
                     variant={readiness.arrivalWindow?.isLateArrival ? 'warning' : 'primary'}
                     disabled={
                       submitting ||
+                      guests.isInvalid ||
                       !readiness.isFinanciallyCommitted ||
                       !readiness.canActorOperateCheckIn ||
                       readiness.isStayExpired ||

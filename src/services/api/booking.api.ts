@@ -1,3 +1,5 @@
+import type { ExtraGuestInvoice } from './extra-guest-surcharge.api';
+import type { RefundProgress, TicketCancellationItem } from './cancellation.api';
 import { apiClient } from './client';
 import type { OrderTicketItem, OrderTicketSummary } from './orders-checkin.api';
 import type { InStayServiceInvoiceItem } from './in-stay-service-orders.api';
@@ -44,6 +46,7 @@ export interface CreateBookingData {
   quoteId?: string;
   quoteVersion?: number;
   priceHash?: string;
+  useWalletBalance?: boolean;
 }
 
 export interface RetryServiceLinePreview {
@@ -102,6 +105,10 @@ export interface BookingPaymentGateStatus {
   holdExpiresAt: string | null;
   paymentCutoffAt: string | null;
   estimatedTotal: number;
+  /** Phần hóa đơn trừ vào số dư ví. */
+  walletAmount?: number;
+  /** Phần còn trả qua VNPay. */
+  gatewayAmount?: number;
   retryPricing?: RetryPricingPreview | null;
   latestAttemptNo: number;
   vnpTransactionNo: string | null;
@@ -149,6 +156,7 @@ export interface BookingHistory {
   orderTickets?: OrderTicketItem[];
   ticketSummary?: OrderTicketSummary | null;
   inStayServiceInvoices?: InStayServiceInvoiceItem[];
+  extraGuestInvoices?: ExtraGuestInvoice[];
   bundledPaidServices?: BundledPaidServiceItem[];
   retryPricing?: RetryPricingPreview | null;
   roomImage?: string | null;
@@ -182,6 +190,10 @@ export interface BookingHistory {
   cancellationReviewedAt?: string | null;
   cancellationReviewNote?: string | null;
   cancellationRefundAmount?: string | number | null;
+  cancellationScope?: 'FULL' | 'PARTIAL' | null;
+  cancellationRoomIncidentId?: string | null;
+  cancellationRefundProgress?: RefundProgress | null;
+  ticketCancellations?: TicketCancellationItem[];
   cancellationRequestedAt?: string | null;
   responsibleContact?: {
     publicName: string;
@@ -226,6 +238,8 @@ export interface AdminBookingItem {
   handledByName?: string | null;
   handledByEmail?: string | null;
   handledByRole?: string | null;
+  /** Nhân viên hỗ trợ của đơn trên 3 vé, chỉ trả về cho nhân sự khách sạn. */
+  supportStaff?: { id: string; name: string | null } | null;
   canReassign?: boolean;
   reassignedAt?: string | null;
   reassignedBy?: string | null;
@@ -260,6 +274,7 @@ export interface AdminBookingItem {
   orderTickets?: OrderTicketItem[];
   ticketSummary?: OrderTicketSummary | null;
   inStayServiceInvoices?: InStayServiceInvoiceItem[];
+  extraGuestInvoices?: ExtraGuestInvoice[];
   bundledPaidServices?: BundledPaidServiceItem[];
   retryPricing?: RetryPricingPreview | null;
   cancellationRequestId?: string | null;
@@ -273,6 +288,10 @@ export interface AdminBookingItem {
   cancellationReviewedAt?: string | null;
   cancellationReviewNote?: string | null;
   cancellationRefundAmount?: string | number | null;
+  cancellationScope?: 'FULL' | 'PARTIAL' | null;
+  cancellationRoomIncidentId?: string | null;
+  cancellationRefundProgress?: RefundProgress | null;
+  ticketCancellations?: TicketCancellationItem[];
   cancellationRequestedAt?: string | null;
 }
 
@@ -362,41 +381,14 @@ export interface DashboardStatistics {
   closedNoShowBookings?: number;
   totalRevenue: number;
   cashCollected?: number;
+  /** Phần phụ thu khách ở thêm nằm trong cashCollected */
+  surchargeCollected?: number;
   estimatedGrossBookingValue?: number;
   bookedSales?: number;
   realizedRevenue?: number;
   websiteSales?: number;
   monthlyBookings: number;
   monthlyRevenue: number;
-}
-
-export interface StaffPerformanceData {
-  staff: {
-    id: string;
-    fullName?: string;
-    email?: string;
-    role?: string;
-    phone?: string;
-  };
-  operations: {
-    totalHandledBookings: number;
-    handledVolumeAmount: number;
-    checkedInCount: number;
-    completedCount: number;
-  };
-  services: {
-    totalRequests: number;
-    completedCount: number;
-    totalUpsellAmount: number;
-    slaBreachedCount: number;
-    onTimeRate: number;
-  };
-  shifts: {
-    totalShifts: number;
-    closedShifts: number;
-    openShifts: number;
-    totalCashVariance: number;
-  };
 }
 
 export interface ActivityLogItem {
@@ -544,20 +536,6 @@ export const bookingApi = {
     data: { staffUserId: string; note?: string }
   ): Promise<{ success: boolean; message: string; data?: unknown }> => {
     const response = await apiClient.patch(`/bookings/${bookingId}/reassign`, data);
-    return response.data;
-  },
-
-  // ===============================
-  // BÁO CÁO HIỆU SUẤT & KPI LỄ TÂN
-  // (Section 18 & 21)
-  // ===============================
-  getMyPerformance: async (): Promise<StaffPerformanceData> => {
-    const response = await apiClient.get('/bookings/performance/me');
-    return response.data;
-  },
-
-  getStaffPerformance: async (staffId: string): Promise<StaffPerformanceData> => {
-    const response = await apiClient.get(`/bookings/performance/staff/${staffId}`);
     return response.data;
   },
 };

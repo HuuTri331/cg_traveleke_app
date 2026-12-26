@@ -41,6 +41,7 @@ interface StaffAssignmentItem {
 }
 
 interface PresenceCountsPayload {
+  inHouseGuests?: number;
   inHouseRooms?: number;
   inHouseCount?: number;
   noShowCommittedRooms?: number;
@@ -61,6 +62,7 @@ export default function DashboardPage() {
     hotelId: '',
     hotelName: 'Khách sạn đang phụ trách',
     inHouseRooms: 0,
+    inHouseGuests: 0,
     noShowCommittedRooms: 0,
     reservedOrCommittedRooms: 0,
     sellableRooms: 0,
@@ -117,6 +119,7 @@ export default function DashboardPage() {
           roleLabel,
           hotelId: targetHotelId,
           hotelName: targetHotelName,
+          inHouseGuests: Number(counts.inHouseGuests ?? 0),
           inHouseRooms: Number(
             counts.inHouseRooms ?? counts.inHouseCount ?? statsRes.data?.checkedInBookings ?? 0,
           ),
@@ -171,7 +174,9 @@ export default function DashboardPage() {
       title: 'Thực thu đã đối soát',
       value: formatCurrency(statistics?.cashCollected ?? statistics?.totalRevenue ?? 0),
       meta: `${formatCurrency(statistics?.monthlyRevenue ?? 0)} / tháng`,
-      desc: 'tổng tiền thực thu sau thanh toán',
+      desc: statistics?.surchargeCollected
+        ? `gồm ${formatCurrency(statistics.surchargeCollected)} phụ thu khách ở thêm`
+        : 'tổng tiền thực thu sau thanh toán',
       icon: <TrendingUp className="h-5 w-5 text-amber-600 dark:text-amber-400" />,
       bg: 'bg-amber-50 dark:bg-amber-500/15',
     },
@@ -195,7 +200,7 @@ export default function DashboardPage() {
     },
     {
       href: '/my-kpi',
-      label: 'Bảng điểm KPI & minh chứng cá nhân',
+      label: 'Bảng điểm KPI cá nhân',
       icon: <Star className="h-4 w-4 text-amber-500" />,
     },
     {
@@ -301,12 +306,12 @@ export default function DashboardPage() {
               <div className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {staffRoleInfo.inHouseRooms}{' '}
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  phòng đã nhận
+                  phòng · {staffRoleInfo.inHouseGuests} khách đang ở
                 </span>
               </div>
             )}
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              Đã ghi nhận giờ nhận phòng thực tế tại quầy
+              Phòng nào trả rồi thì đã trừ cả phòng lẫn khách của phòng đó
             </p>
           </div>
 
@@ -487,7 +492,7 @@ export default function DashboardPage() {
               <span className="h-2 w-2 rounded-full bg-[#E8A700]" />
             </h3>
             <p className="mt-1.5 text-xs text-white/85 leading-relaxed">
-              Quản lý phân công nhân sự khả dụng, nhiệm vụ phục vụ theo ngưỡng SLA và nghiệm thu minh chứng KPI.
+              Quản lý phân công nhân sự khả dụng, nhiệm vụ phục vụ theo ngưỡng SLA và theo dõi điểm KPI theo 4 tiêu chí.
             </p>
             <div className="mt-4">
               <Link

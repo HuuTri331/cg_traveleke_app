@@ -381,6 +381,11 @@ export function PostPaymentRewardSettlementModal({
               <strong>Suite</strong> tặng 1 vé miễn phí (khách chỉ trả tiền 2 vé) thì{' '}
               <strong>chỉ tính bù đúng 2 vé trả phí</strong> vào số dư riêng của khách hàng.
             </li>
+            <li>
+              Chỉ bù các suất trả phí <strong>chưa phục vụ</strong> khi chương trình bắt đầu. Suất
+              khách đã dùng xong trước đó thì không bù.
+            </li>
+            <li>Khách dùng số dư này để giảm hóa đơn của lần đặt phòng tiếp theo.</li>
           </ul>
         </div>
 

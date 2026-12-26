@@ -17,6 +17,7 @@ import {
   type BookingRoomIncidentsResponse,
   type CheckInRoomIncidentDto,
 } from '@/services/api/booking-presence.api';
+import { RoomIncidentRefundPanel } from '@/components/booking/RoomIncidentRefund';
 import { AdminBookingDetail, AdminBookingItem } from '@/services/api/booking.api';
 
 interface CheckInRoomIncidentDialogProps {
@@ -76,10 +77,8 @@ export function CheckInRoomIncidentDialog({
   // Form Bước 2 & 3 theo từng incidentId
   const [managerNoteByIncident, setManagerNoteByIncident] = useState<Record<string, string>>({});
   const [substituteByIncident, setSubstituteByIncident] = useState<Record<string, string>>({});
-  const [allowEquivalentByIncident, setAllowEquivalentByIncident] = useState<
-    Record<string, boolean>
-  >({});
   const [swapNoteByIncident, setSwapNoteByIncident] = useState<Record<string, string>>({});
+  const [guestCountByIncident, setGuestCountByIncident] = useState<Record<string, string>>({});
 
   const bookingId = booking?.id ? String(booking.id) : '';
 
@@ -91,10 +90,7 @@ export function CheckInRoomIncidentDialog({
     const subInit: Record<string, string> = {};
     for (const inc of res.incidents) {
       const cands = res.substituteCandidatesBySourceType[String(inc.roomTypeId)] || [];
-      const exactSame = cands.find((c) => c.isExactSameTier) || cands[0];
-      if (exactSame) {
-        subInit[String(inc.id)] = String(exactSame.unitId);
-      }
+      if (cands[0]) subInit[String(inc.id)] = String(cands[0].unitId);
     }
     return { res, defaultDefective, subInit };
   }, [bookingId]);
@@ -107,7 +103,7 @@ export function CheckInRoomIncidentDialog({
       if (loaded) {
         setData(loaded.res);
         setDefectiveUnitId((prev) => prev || loaded.defaultDefective);
-        setSubstituteByIncident((prev) => ({ ...loaded.subInit, ...prev }));
+        setSubstituteByIncident(loaded.subInit);
       }
     } catch (err: unknown) {
       setErrorMsg(parseIncidentErr(err, 'Không thể tải dữ liệu sự cố phòng.'));
@@ -209,8 +205,8 @@ export function CheckInRoomIncidentDialog({
     try {
       const res = await bookingPresenceApi.compensateSwapAndCheckIn(inc.id, {
         substituteUnitId: chosenSubId,
-        allowEquivalentTierIfSameFull: Boolean(allowEquivalentByIncident[String(inc.id)]),
         managerRemediationNote: managerNoteByIncident[String(inc.id)]?.trim() || undefined,
+        arrivedGuestCount: Number(guestCountByIncident[String(inc.id)]) || undefined,
         note: swapNoteByIncident[String(inc.id)]?.trim() || undefined,
         commandId: makeIncidentCommandId('swap_ci', inc.id),
       });
@@ -218,7 +214,7 @@ export function CheckInRoomIncidentDialog({
       onUpdated(res.message);
       await reloadData();
     } catch (err: unknown) {
-      setErrorMsg(parseIncidentErr(err, 'Không thể đổi phòng bù trừ và Check-in cho khách.'));
+      setErrorMsg(parseIncidentErr(err, 'Không thể đổi phòng và Check-in cho khách.'));
     } finally {
       setSubmitting(false);
     }
@@ -250,7 +246,7 @@ export function CheckInRoomIncidentDialog({
       isOpen={isOpen}
       onClose={() => !submitting && onClose()}
       title={`Báo Sự Cố Phòng Khi Check-in & Đổi Phòng Cùng Hạng · ${booking.bookingCode}`}
-      subtitle="Quy trình 3 bước chuẩn: (1) Lễ tân báo Quản lý tạm khóa phòng lỗi -> (2) Quản lý đình chỉ để xử lý triệt để -> (3) Bù trừ đổi phòng khác cùng hạng tương tự (0đ phụ thu) & Check-in ngay cho khách."
+      subtitle="Quy trình 3 bước chuẩn: (1) Lễ tân báo Quản lý tạm khóa phòng lỗi -> (2) Quản lý đình chỉ để xử lý triệt để -> (3) Đổi sang phòng khác đúng cùng hạng (0đ phụ thu) & Check-in ngay cho khách. Hết phòng cùng hạng thì lập yêu cầu hoàn tiền để khách xác nhận."
       maxWidth="2xl"
     >
       <div className="space-y-4 text-xs">
@@ -382,12 +378,14 @@ export function CheckInRoomIncidentDialog({
                 </div>
               ) : (
                 data.incidents.map((inc) => {
-                  const allCandidates =
+                  const candidates =
                     data.substituteCandidatesBySourceType[String(inc.roomTypeId)] || [];
-                  const allowEquiv = Boolean(allowEquivalentByIncident[String(inc.id)]);
-                  const visibleCandidates = allowEquiv
-                    ? allCandidates
-                    : allCandidates.filter((c) => c.isExactSameTier);
+                  const isUnresolved =
+                    inc.status === 'MANAGER_PAUSED_REMEDIATING' ||
+                    inc.status === 'REPORTED_AWAITING_MANAGER';
+                  const pendingRefund =
+                    data.pendingRefund?.incidentId === String(inc.id) ? data.pendingRefund : null;
+                  const needsRefund = isUnresolved && (pendingRefund || candidates.length === 0);
                   const canExecuteSwap =
                     inc.status === 'MANAGER_PAUSED_REMEDIATING' ||
                     (inc.status === 'REPORTED_AWAITING_MANAGER' && data.isActorManagerOrAdmin);
@@ -426,6 +424,11 @@ export function CheckInRoomIncidentDialog({
                         {inc.status === 'COMPENSATED_SWAPPED_CHECKED_IN' && (
                           <Badge variant="success" size="sm">
                             Đã đổi sang P.#{inc.substituteRoomNumber} & Check-in (0đ)
+                          </Badge>
+                        )}
+                        {inc.status === 'REFUNDED_NO_ROOM' && (
+                          <Badge variant="neutral" size="sm">
+                            Hết phòng cùng hạng · Khách đã nhận hoàn tiền
                           </Badge>
                         )}
                         {inc.status === 'DEFECTIVE_ROOM_RESOLVED' && (
@@ -486,30 +489,31 @@ export function CheckInRoomIncidentDialog({
                         </div>
                       )}
 
-                      {/* BƯỚC 3: BÙ TRỪ ĐỔI PHÒNG CÙNG HẠNG & HOÀN TẤT CHECK-IN CHO KHÁCH */}
-                      {(inc.status === 'MANAGER_PAUSED_REMEDIATING' ||
-                        inc.status === 'REPORTED_AWAITING_MANAGER') && (
+                      {needsRefund && (
+                        <RoomIncidentRefundPanel
+                          incident={inc}
+                          pendingRefund={pendingRefund}
+                          cleaningRooms={
+                            data.cleaningRoomsBySourceType[String(inc.roomTypeId)] || []
+                          }
+                          onChanged={async (message) => {
+                            setSuccessMsg(message);
+                            onUpdated(message);
+                            await reloadData();
+                          }}
+                        />
+                      )}
+
+                      {/* BƯỚC 3: ĐỔI PHÒNG ĐÚNG CÙNG HẠNG & HOÀN TẤT CHECK-IN CHO KHÁCH */}
+                      {isUnresolved && !needsRefund && (
                         <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 dark:border-emerald-900/60 dark:bg-emerald-950/20 p-3 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="font-bold text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
                               <ArrowRightLeft className="h-3.5 w-3.5 text-emerald-600" />
                               <span>
-                                Bước 3 · Bù trừ phòng khác hạng tương tự (0đ phụ thu) & Check-in ngay cho khách
+                                Bước 3 · Đổi sang phòng khác đúng cùng hạng (0đ phụ thu) & Check-in ngay cho khách
                               </span>
                             </p>
-                            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={allowEquiv}
-                                onChange={(e) =>
-                                  setAllowEquivalentByIncident((prev) => ({
-                                    ...prev,
-                                    [String(inc.id)]: e.target.checked,
-                                  }))
-                                }
-                              />
-                              <span>Cho phép hạng tương đương (0đ phụ thu) nếu hết cùng hạng</span>
-                            </label>
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -525,12 +529,11 @@ export function CheckInRoomIncidentDialog({
                               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold"
                             >
                               <option value="">
-                                -- Chọn phòng trống sẵn sàng thay thế ({visibleCandidates.length} phòng) --
+                                -- Chọn phòng trống sẵn sàng thay thế ({candidates.length} phòng) --
                               </option>
-                              {visibleCandidates.map((cand) => (
+                              {candidates.map((cand) => (
                                 <option key={cand.unitId} value={cand.unitId}>
-                                  Phòng #{cand.roomNumber} — {cand.roomTypeName}{' '}
-                                  {cand.isExactSameTier ? '(Đúng cùng hạng · 0đ)' : '(Hạng tương đương bù trừ · 0đ)'}
+                                  Phòng #{cand.roomNumber} — {cand.roomTypeName} (0đ)
                                 </option>
                               ))}
                             </select>
@@ -546,6 +549,23 @@ export function CheckInRoomIncidentDialog({
                                 }))
                               }
                               placeholder="Ghi chú bàn giao chìa khóa phòng mới cho khách..."
+                              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                            />
+
+                            <input
+                              type="number"
+                              min={1}
+                              step={1}
+                              disabled={!canExecuteSwap}
+                              value={guestCountByIncident[String(inc.id)] || ''}
+                              onChange={(e) =>
+                                setGuestCountByIncident((prev) => ({
+                                  ...prev,
+                                  [String(inc.id)]: e.target.value,
+                                }))
+                              }
+                              aria-label="Số khách thực tế vào phòng mới"
+                              placeholder="Số khách thực tế vào phòng (để trống = đủ như đã đặt)"
                               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
                             />
                           </div>
@@ -571,7 +591,7 @@ export function CheckInRoomIncidentDialog({
                       )}
 
                       {/* BƯỚC 4: QUẢN LÝ NGHIỆM THU MỞ LẠI PHÒNG LỖI CŨ SAU KHI ĐÃ XỬ LÝ TRIỆT ĐỂ */}
-                      {inc.status === 'COMPENSATED_SWAPPED_CHECKED_IN' && data.isActorManagerOrAdmin && (
+                      {['COMPENSATED_SWAPPED_CHECKED_IN', 'REFUNDED_NO_ROOM'].includes(inc.status) && data.isActorManagerOrAdmin && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2">
                           <span className="text-slate-600 dark:text-slate-300">
                             Phòng lỗi <strong>#{inc.defectiveRoomNumber}</strong> vẫn đang khóa{' '}

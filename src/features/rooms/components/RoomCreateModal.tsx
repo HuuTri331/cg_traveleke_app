@@ -18,8 +18,9 @@ import {
   RoomStatus,
 } from '@/types/room';
 import { Hotel } from '@/types/hotel';
-import { BedDouble, Users, DollarSign } from 'lucide-react';
+import { BedDouble, DollarSign } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
+import { findCapacityError, RoomCapacityFields } from './RoomCapacityFields';
 
 export interface RoomCreateModalProps {
   hotels: Hotel[];
@@ -84,6 +85,7 @@ export function RoomCreateModal({
     checkOutTime: '12:00:00',
     maxAdults: 2,
     maxChildren: 1,
+    maxGuests: 3,
     totalRooms: 5,
     availableRooms: 5,
     bedCount: 1,
@@ -116,6 +118,7 @@ export function RoomCreateModal({
         checkOutTime: '12:00:00',
         maxAdults: 2,
         maxChildren: 1,
+        maxGuests: 3,
         totalRooms: 5,
         availableRooms: 5,
         bedCount: 1,
@@ -169,6 +172,12 @@ export function RoomCreateModal({
       return;
     }
 
+    const capacityError = findCapacityError(formData);
+    if (capacityError) {
+      error('Sức chứa chưa đúng', capacityError);
+      return;
+    }
+
     try {
       setIsSubmitting(true);
       const createdRoom = await roomsApi.create({
@@ -177,6 +186,7 @@ export function RoomCreateModal({
         pricePerNight: Number(formData.pricePerNight),
         maxAdults: Number(formData.maxAdults),
         maxChildren: Number(formData.maxChildren),
+        maxGuests: Number(formData.maxGuests),
         totalRooms: Number(formData.totalRooms),
         availableRooms: Number(formData.availableRooms),
         bedCount: Number(formData.bedCount),
@@ -337,28 +347,11 @@ export function RoomCreateModal({
           />
         </div>
 
-        {/* Hàng 5: Người lớn & Trẻ em */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Input
-            label="Người lớn tối đa"
-            type="number"
-            min={1}
-            value={formData.maxAdults || 2}
-            onChange={(e) =>
-              setFormData((prev) => ({ ...prev, maxAdults: Number(e.target.value) }))
-            }
-            leftIcon={<Users className="h-4 w-4" />}
-          />
-          <Input
-            label="Trẻ em tối đa"
-            type="number"
-            min={0}
-            value={formData.maxChildren || 0}
-            onChange={(e) =>
-              setFormData((prev) => ({ ...prev, maxChildren: Number(e.target.value) }))
-            }
-          />
-        </div>
+        {/* Hàng 5: Sức chứa */}
+        <RoomCapacityFields
+          value={formData}
+          onChange={(capacity) => setFormData((prev) => ({ ...prev, ...capacity }))}
+        />
 
         {/* Hàng 6: Tổng số phòng & Số phòng trống */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -46,11 +46,6 @@ export interface AdminSearchTrendsResponse {
   topHotels: TopHotelOfMonth[];
 }
 
-export type CampaignDiscountScopeCategory =
-  | 'ROOM_ONLY'
-  | 'SERVICE_ONLY'
-  | 'BOTH_ROOM_AND_SERVICE';
-
 export interface AccessibleStatisticsHotelItem {
   id: string;
   name: string;
@@ -63,6 +58,8 @@ export interface AccessibleStatisticsHotelItem {
 export interface CompletedCustomerBookingPatternSlice {
   key: 'SINGLE_ROOM' | 'MULTI_ROOM_SAME_TYPE' | 'MULTI_TYPE_OR_REPEAT';
   label: string;
+  stayedGuestsCount: number;
+  guestPercentage: number;
   uniqueCustomersCount: number;
   percentage: number;
   description: string;
@@ -72,6 +69,8 @@ export interface CompletedCustomerDailyPoint {
   date: string;
   dayOfMonth: number;
   dayLabel: string;
+  stayedGuestsCount: number;
+  cumulativeStayedGuests: number;
   newUniqueCustomers: number;
   cumulativeUniqueCustomers: number;
   completedInvoicesCount: number;
@@ -83,6 +82,7 @@ export interface CompletedCustomerRoomTypePoint {
   roomTypeName: string;
   serviceTier: string;
   pricePerNight: number;
+  stayedGuestsCount: number;
   uniqueCustomersCount: number;
   completedRoomsCount: number;
   completedRoomNightsCount: number;
@@ -95,84 +95,84 @@ export interface CompletedCustomerSummaryRow {
   email: string;
   phone: string | null;
   countedAsUniqueCustomer: 1;
+  bookedGuestsCount: number;
+  stayedGuestsCount: number;
   completedInvoicesCount: number;
   totalRoomsRented: number;
   distinctRoomTypesCount: number;
   roomTypeNames: string[];
   firstCheckOutAt: string;
   latestCheckOutAt: string;
+  /** Đã gồm phụ thu khách ở thêm mà khách đã trả */
   totalPaidRevenueVnd: number;
 }
 
-export interface PromotionPieItemizedSlice {
-  key: string;
-  category: 'ROOM_RENTAL' | 'PAID_SERVICE';
-  serviceId: string | null;
+export interface PromotionSubsidyAmounts {
+  directRoomAmount: number;
+  directServiceAmount: number;
+  compensatedRoomAmount: number;
+  compensatedServiceAmount: number;
+  /** = 4 khoản trên cộng lại */
+  totalAmount: number;
+}
+
+export type PromotionSubsidySourceKey =
+  | 'DIRECT_ROOM'
+  | 'DIRECT_SERVICE'
+  | 'COMPENSATED_ROOM'
+  | 'COMPENSATED_SERVICE';
+
+export interface PromotionSubsidySource {
+  key: PromotionSubsidySourceKey;
   label: string;
-  shortLabel: string;
   amount: number;
   percentage: number;
-  invoicesCount: number;
+  ordersCount: number;
+  customersCount: number;
 }
 
-export interface PaidServiceDiscountBreakdownRow {
+export interface PromotionSubsidyServiceRow {
   serviceId: string;
   serviceName: string;
-  unit: string;
-  discountAmount: number;
-  invoicesCount: number;
-  percentageOfTotalSubsidy: number;
-  percentageOfServiceSubsidy: number;
+  directServiceAmount: number;
+  compensatedServiceAmount: number;
+  totalAmount: number;
+  percentage: number;
+  ordersCount: number;
 }
 
-export interface CampaignServiceDiscountSubItem {
-  serviceId: string;
-  serviceName: string;
-  discountAmount: number;
-  invoicesCount: number;
-}
+export type CampaignDiscountScopeCategory = 'ROOM_ONLY' | 'SERVICE_ONLY' | 'BOTH_ROOM_AND_SERVICE';
 
-export interface CampaignMonthlySubsidyRow {
+export interface PromotionSubsidyCampaignRow extends PromotionSubsidyAmounts {
   campaignId: string;
   code: string;
   name: string;
   status: string;
-  scopeCategory: CampaignDiscountScopeCategory;
-  scopeLabel: string;
+  /** null khi chương trình không còn trên hệ thống */
+  scopeCategory: CampaignDiscountScopeCategory | null;
   discountSummaryText: string;
-  originalStartDate: string;
-  originalEndInclusiveDate: string;
-  effectiveStartDate: string;
-  effectiveEndInclusiveDate: string;
-  isClippedToMonthBoundary: boolean;
-  participatingInvoicesCount: number;
-  excludedOutOfMonthInvoicesCount: number;
-  roomDiscountAmount: number;
-  serviceDiscountAmount: number;
-  totalDiscountAmount: number;
-  percentageOfTotalSubsidy: number;
-  services: CampaignServiceDiscountSubItem[];
-}
-
-export interface CampaignScopeSummaryItem {
-  scopeCategory: CampaignDiscountScopeCategory;
-  label: string;
-  campaignsCount: number;
-  participatingInvoicesCount: number;
-  roomDiscountAmount: number;
-  serviceDiscountAmount: number;
-  totalDiscountAmount: number;
+  startDate: string | null;
+  endInclusiveDate: string | null;
   percentage: number;
+  ordersCount: number;
 }
 
-export interface DailyPromotionSubsidyPoint {
+export interface PromotionSubsidyDailyPoint extends PromotionSubsidyAmounts {
   date: string;
-  dayOfMonth: number;
   dayLabel: string;
-  roomDiscountAmount: number;
-  serviceDiscountAmount: number;
-  totalDiscountAmount: number;
-  invoicesCount: number;
+}
+
+export interface MonthlyPromotionSubsidies extends PromotionSubsidyAmounts {
+  /** Trong số tiền bù của tháng, khách đã dùng bao nhiêu; chỉ để xem, không cộng vào tổng */
+  compensationUsedAmount: number;
+  ordersCount: number;
+  customersCount: number;
+  /** Số chương trình có phát sinh tiền giảm hoặc tiền bù trong tháng */
+  campaignsCount: number;
+  sources: PromotionSubsidySource[];
+  services: PromotionSubsidyServiceRow[];
+  campaigns: PromotionSubsidyCampaignRow[];
+  daily: PromotionSubsidyDailyPoint[];
 }
 
 export interface HotelMonthlyStatisticsResponse {
@@ -194,6 +194,10 @@ export interface HotelMonthlyStatisticsResponse {
     isCurrentMonth: boolean;
   };
   completedCustomers: {
+    /** Số khách thực tế đã ở và trả phòng xong */
+    totalStayedGuests: number;
+    totalBookedGuests: number;
+    /** Số tài khoản đứng tên đặt phòng */
     totalUniqueCustomers: number;
     totalCompletedInvoices: number;
     totalCompletedRooms: number;
@@ -206,21 +210,7 @@ export interface HotelMonthlyStatisticsResponse {
     byRoomType: CompletedCustomerRoomTypePoint[];
     customers: CompletedCustomerSummaryRow[];
   };
-  promotionSubsidies: {
-    grandTotalSubsidyAmount: number;
-    roomRentalDiscountAmount: number;
-    roomRentalDiscountedInvoicesCount: number;
-    paidServicesDiscountAmount: number;
-    paidServicesDiscountedInvoicesCount: number;
-    totalParticipatingInvoicesCount: number;
-    overlappingCampaignsCount: number;
-    clippedBoundaryCampaignsCount: number;
-    pieItemizedSlices: PromotionPieItemizedSlice[];
-    paidServicesBreakdown: PaidServiceDiscountBreakdownRow[];
-    campaignsBreakdown: CampaignMonthlySubsidyRow[];
-    byCampaignScope: CampaignScopeSummaryItem[];
-    dailySubsidyTimeline: DailyPromotionSubsidyPoint[];
-  };
+  promotionSubsidies: MonthlyPromotionSubsidies;
 }
 
 // ============================================================================
@@ -232,9 +222,13 @@ export interface RoomTypeRentalItemStat {
   serviceTier: string;
   pricePerNight: number;
   totalPhysicalInventory: number;
-  checkedInRoomsCount: number;
-  lateOrNoShowRoomsCount: number;
+  /** Số phòng được thuê trong tháng, gồm cả phòng khách đặt mà không đến ở */
   totalRentedRoomsCount: number;
+  /** Trong đó: khách đặt, không hủy, hết lịch vẫn không đến */
+  noShowRoomsCount: number;
+  /** Tới giờ nhận mà khách chưa đến; chưa cộng vào tổng */
+  lateRoomsCount: number;
+  /** Số đêm của các phòng đó rơi vào tháng này */
   totalRentedRoomNights: number;
   qualifyingInvoicesCount: number;
   percentageOfTotalRented: number;
@@ -247,11 +241,10 @@ export interface SingleMonthRoomTypeRentalStats {
   monthStartDate: string;
   monthEndInclusiveDate: string;
   totalRentedRoomsCount: number;
-  checkedInRoomsCount: number;
-  lateOrNoShowRoomsCount: number;
+  noShowRoomsCount: number;
+  lateRoomsCount: number;
   totalRentedRoomNights: number;
   qualifyingInvoicesCount: number;
-  excludedFutureUnarrivedInvoicesCount: number;
   roomTypes: RoomTypeRentalItemStat[];
 }
 
@@ -271,32 +264,41 @@ export interface HotelRoomTypeRentalComparisonResponse {
 // ============================================================================
 // TYPES ĐỘC LẬP CHO BIỂU ĐỒ 4: THỐNG KÊ SỐ LƯỢNG DỊCH VỤ TRẢ PHÍ ĐƯỢC ĐẶT MUA
 // ============================================================================
-export interface PaidServiceUsageItemStat {
+/** Lượt dùng và tiền của một dịch vụ trả phí (hoặc cộng cả tháng). */
+export interface PaidServiceUsageFigures {
+  /** Suất khách trả tiền mua kèm lúc đặt phòng */
+  preBookedUnitsCount: number;
+  /** Suất dịch vụ trả phí được tặng theo hạng phòng */
+  includedFreeUnitsCount: number;
+  /** Suất khách trả tiền mua thêm lúc đang ở */
+  inStayUnitsCount: number;
+  /** Tổng lượt dùng = 3 loại trên cộng lại */
+  totalUnitsOrdered: number;
+  totalOrdersCount: number;
+  /** Tiền theo giá gốc = tiền được giảm + tiền khách trả */
+  grossAmountVnd: number;
+  /** Tiền chương trình khuyến mãi giảm ngay trên hóa đơn */
+  discountAmountVnd: number;
+  /** Tiền khách đã trả sau khi giảm */
+  paidAmountVnd: number;
+  /** Tiền chương trình bù vào số dư của khách đã trả đủ từ trước; không làm đổi hóa đơn cũ */
+  compensatedAmountVnd: number;
+}
+
+export interface PaidServiceUsageItemStat extends PaidServiceUsageFigures {
   serviceId: string;
   serviceName: string;
   unit: string;
   baseUnitPrice: number;
-  preBookedUnitsCount: number;
-  inStayUnitsCount: number;
-  totalUnitsOrdered: number;
-  preBookedOrdersCount: number;
-  inStayOrdersCount: number;
-  totalOrdersCount: number;
-  totalRevenueVnd: number;
   percentageOfTotalUnits: number;
 }
 
-export interface SingleMonthPaidServiceUsageStats {
+export interface SingleMonthPaidServiceUsageStats extends PaidServiceUsageFigures {
   month: number;
   year: number;
   periodLabel: string;
   monthStartDate: string;
   monthEndInclusiveDate: string;
-  totalUnitsOrdered: number;
-  preBookedUnitsCount: number;
-  inStayUnitsCount: number;
-  totalOrdersCount: number;
-  totalPaidServiceRevenueVnd: number;
   services: PaidServiceUsageItemStat[];
 }
 
@@ -342,12 +344,18 @@ export interface MonthlyUniqueBookingCustomerRow {
   phone: string | null;
   countedAsUniqueCustomer: 1;
   bookingsCountInMonth: number;
+  /** Trong đó, số đơn khách không đến nhận phòng */
+  noShowBookingsCount: number;
   totalRoomsBooked: number;
   distinctRoomTypesCount: number;
   roomTypeNames: string[];
-  firstBookedAt: string;
-  latestBookedAt: string;
+  /** Ngày trả phòng; khách không đến thì là ngày trả phòng ghi trên vé */
+  firstEndedAt: string;
+  latestEndedAt: string;
+  /** Đã gồm phụ thu khách ở thêm mà khách đã trả */
   totalBookedValueVnd: number;
+  /** Phần phụ thu khách ở thêm nằm trong totalBookedValueVnd */
+  surchargeVnd: number;
   alsoBookedInOtherMonth: boolean;
 }
 
@@ -360,6 +368,8 @@ export interface SingleMonthBookingCustomersStats {
   daysInMonth: number;
   totalUniqueBookingCustomers: number;
   totalValidBookingsCount: number;
+  checkedOutBookingsCount: number;
+  noShowBookingsCount: number;
   totalRoomsBookedCount: number;
   singleBookingSingleTypeCustomersCount: number;
   multiTypeOrRepeatCustomersCount: number;
@@ -391,67 +401,60 @@ export interface HotelRoomBookingCustomersComparisonResponse {
 }
 
 // ============================================================================
-// TYPES ĐỘC LẬP CHO BIỂU ĐỒ 6: ĐƠN HÀNG ĐÃ THANH TOÁN VS ĐƠN HÀNG BỊ HỦY BỎ
+// BIỂU ĐỒ 6: ĐƠN ĐÃ THANH TOÁN, ĐÃ HUỶ VÀ THẤT BẠI
 // ============================================================================
-export interface OrderOutcomeCompositionSlice {
-  key: 'PAID_ACTIVE_ORDERS' | 'CANCELLED_ORDERS';
+export type OrderOutcomeGroup = 'PAID' | 'CANCELLED' | 'FAILED';
+
+export type OrderOutcomeStage =
+  | 'PAID_AWAITING_CHECKIN'
+  | 'PAID_CHECKED_IN'
+  | 'PAID_CHECKED_OUT'
+  | 'PAID_NOSHOW'
+  | 'CANCELLED_UNPAID'
+  | 'FAILED_AWAITING_REFUND'
+  | 'FAILED_REFUNDED'
+  | 'FAILED_PAYMENT_EXPIRED'
+  | 'FAILED_PAYMENT_ERROR';
+
+export interface OrderOutcomeCounts {
+  paidOrdersCount: number;
+  cancelledOrdersCount: number;
+  failedOrdersCount: number;
+}
+
+export interface OrderOutcomeStageStat {
+  key: OrderOutcomeStage;
+  group: OrderOutcomeGroup;
   label: string;
   ordersCount: number;
   percentage: number;
-  description: string;
 }
 
-export interface OrderDetailedSubStageSlice {
-  key:
-    | 'PAID_AWAITING_CHECKIN'
-    | 'PAID_CHECKED_IN'
-    | 'PAID_CHECKED_OUT'
-    | 'PAID_NOSHOW'
-    | 'CANCELLED_UNPAID'
-    | 'CANCELLED_AFTER_PAID';
-  group: 'PAID' | 'CANCELLED';
-  label: string;
-  ordersCount: number;
-  percentageOfTotalTracked: number;
-}
-
-export interface DailyPaidVsCancelledOrderPoint {
+export interface DailyOrderOutcomePoint extends OrderOutcomeCounts {
   date: string;
-  dayOfMonth: number;
   dayLabel: string;
-  paidOrdersCount: number;
-  cancelledOrdersCount: number;
-  cancelledUnpaidCount: number;
-  cancelledAfterPaidCount: number;
 }
 
-export interface SingleMonthPaidAndCancelledOrdersStats {
+export interface MonthlyOrderOutcomePoint extends OrderOutcomeCounts {
   month: number;
   year: number;
   periodLabel: string;
+}
+
+export interface SingleMonthOrderOutcomeStats extends MonthlyOrderOutcomePoint {
   monthStartDate: string;
   monthEndInclusiveDate: string;
-  daysInMonth: number;
-  totalTrackedOrdersCount: number;
-  paidOrdersCount: number;
-  paidOrdersBreakdown: {
-    awaitingCheckInOrdersCount: number;
-    checkedInOrdersCount: number;
-    checkedOutCompletedOrdersCount: number;
-    noShowPaidOrdersCount: number;
-    totalPaidValueVnd: number;
-  };
-  cancelledOrdersCount: number;
-  cancelledOrdersBreakdown: {
-    cancelledUnpaidOrdersCount: number;
-    cancelledAfterPaidOrdersCount: number;
-    totalCancelledValueVnd: number;
-  };
-  cancellationRatePercent: number;
-  paidSuccessRatePercent: number;
-  compositionSlices: OrderOutcomeCompositionSlice[];
-  detailedSubStageSlices: OrderDetailedSubStageSlice[];
-  dailyTimeline: DailyPaidVsCancelledOrderPoint[];
+  /** = 3 nhóm cộng lại, mỗi đơn chỉ nằm trong đúng một nhóm của đúng một tháng */
+  totalOrdersCount: number;
+  paidPercentage: number;
+  cancelledPercentage: number;
+  failedPercentage: number;
+  /** Giá trị các đơn đã thanh toán, đã gồm phụ thu khách ở thêm */
+  totalPaidValueVnd: number;
+  /** Phần phụ thu khách ở thêm nằm trong totalPaidValueVnd */
+  surchargeVnd: number;
+  stages: OrderOutcomeStageStat[];
+  dailyTimeline: DailyOrderOutcomePoint[];
 }
 
 export interface HotelPaidAndCancelledOrdersComparisonResponse {
@@ -463,18 +466,10 @@ export interface HotelPaidAndCancelledOrdersComparisonResponse {
     timezone: string;
   };
   evaluatedAt: string;
-  comparisonSummary: {
-    currentPaidOrdersCount: number;
-    previousPaidOrdersCount: number;
-    paidDeltaCount: number;
-    paidDeltaPercent: number | null;
-    currentCancelledOrdersCount: number;
-    previousCancelledOrdersCount: number;
-    cancelledDeltaCount: number;
-    cancelledDeltaPercent: number | null;
-  };
-  currentMonth: SingleMonthPaidAndCancelledOrdersStats;
-  previousMonth: SingleMonthPaidAndCancelledOrdersStats;
+  currentMonth: SingleMonthOrderOutcomeStats;
+  previousMonth: SingleMonthOrderOutcomeStats;
+  /** 6 tháng gần nhất tính tới tháng đang xem, cũ trước mới sau */
+  monthlyTrend: MonthlyOrderOutcomePoint[];
 }
 
 // ============================================================================
@@ -489,53 +484,53 @@ export interface StaffBasicIdentity {
   staffStatus: string;
 }
 
-export interface StaffConsultationLogItem {
-  bookingId: string;
-  bookingCode: string;
-  ticketCodes: string[];
-  consultantStaffId: string;
-  consultantStaffName: string;
-  consultedAt: string;
-  consultedLocalDate: string;
-  customerName: string;
-  customerPhone: string | null;
-  roomSummary: string;
-  bookingStatus: string;
-  estimatedTotalVnd: number;
-  checkInAt: string;
-  checkOutAt: string;
-  wasHandedOverForStay: boolean;
-  inStayServedByStaffIds: string[];
-  inStayServedByStaffNames: string[];
+/** 4 tiêu chí duy nhất dùng để chấm điểm lễ tân. */
+export type StaffScoreCriterion =
+  | 'ONLINE_BOOKING_SUPPORT'
+  | 'CHECK_IN'
+  | 'IN_STAY_SERVICE'
+  | 'CHECK_OUT';
+
+/** Điểm cộng dồn theo ca thực tế, không có điểm sàn và không giới hạn trên. */
+export interface StaffScoreSummary {
+  criteria: Array<{
+    criterion: StaffScoreCriterion;
+    label: string;
+    pointsPerCase: number;
+    casesCount: number;
+    points: number;
+  }>;
+  totalCases: number;
+  totalPoints: number;
 }
 
-export interface StaffInStayServingLogItem {
+export interface StaffScoreCaseLog {
+  criterion: StaffScoreCriterion;
+  points: number;
+  staffUserId: string;
+  staffName: string;
+  occurredAt: string;
+  localDate: string;
+  actions: string[];
   bookingId: string;
   bookingCode: string;
+  bookingStatus: string;
   ticketCodes: string[];
   allocatedRoomNumbers: string[];
-  servingStaffId: string;
-  servingStaffName: string;
-  servedAt: string;
-  servedLocalDate: string;
   customerName: string;
   roomSummary: string;
-  bookingStatus: string;
   estimatedTotalVnd: number;
-  performedActions: string[];
-  performedActionsCount: number;
   initialConsultantStaffId: string | null;
   initialConsultantStaffName: string | null;
-  isHandoverFromAnotherConsultant: boolean;
+  isSubstitute: boolean;
 }
 
-export interface StaffDailyEnergyPoint {
+export interface StaffDailyScorePoint {
   date: string;
   dayOfMonth: number;
   dayLabel: string;
-  consultationOrdersCount: number;
-  inStayServedOrdersCount: number;
-  totalDailyCases: number;
+  casesByCriterion: Record<StaffScoreCriterion, number>;
+  totalPoints: number;
 }
 
 export interface PersonalSingleMonthPerformanceStats {
@@ -545,17 +540,9 @@ export interface PersonalSingleMonthPerformanceStats {
   monthStartDate: string;
   monthEndInclusiveDate: string;
   daysInMonth: number;
-  consultationOrdersCount: number;
-  inStayServedOrdersCount: number;
-  totalCombinedCasesCount: number;
-  totalInStayActionsCount: number;
-  handoverAssistedOrdersCount: number;
-  activeWorkingDaysCount: number;
-  energyScore: number;
-  energyLevelLabel: string;
-  dailyTimeline: StaffDailyEnergyPoint[];
-  consultationLogs: StaffConsultationLogItem[];
-  inStayServingLogs: StaffInStayServingLogItem[];
+  score: StaffScoreSummary;
+  dailyTimeline: StaffDailyScorePoint[];
+  caseLogs: StaffScoreCaseLog[];
 }
 
 export interface PersonalStaffPerformanceResponse {
@@ -571,38 +558,15 @@ export interface PersonalStaffPerformanceResponse {
     timezone: string;
   } | null;
   evaluatedAt: string;
-  comparisonSummary: {
-    currentConsultationCount: number;
-    previousConsultationCount: number;
-    consultationDelta: number;
-    currentInStayServingCount: number;
-    previousInStayServingCount: number;
-    inStayServingDelta: number;
-    currentEnergyScore: number;
-    previousEnergyScore: number;
-  };
   currentMonth: PersonalSingleMonthPerformanceStats;
   previousMonth: PersonalSingleMonthPerformanceStats;
 }
 
-export interface TeamStaffRankingRow {
+export interface TeamStaffRankingRow extends StaffBasicIdentity {
   rank: number;
-  staffUserId: string;
-  fullName: string;
-  email: string;
-  phone: string | null;
-  staffRole: string;
-  staffStatus: string;
-  consultationOrdersCount: number;
-  inStayServedOrdersCount: number;
-  totalCombinedCasesCount: number;
-  totalInStayActionsCount: number;
-  handoverAssistedOrdersCount: number;
-  activeWorkingDaysCount: number;
-  workloadSharePercent: number;
-  previousMonthConsultationCount: number;
-  previousMonthInStayServedCount: number;
-  previousMonthCombinedCount: number;
+  score: StaffScoreSummary;
+  pointsSharePercent: number;
+  previousMonthTotalPoints: number;
 }
 
 export interface TopSevenStaffChartItem {
@@ -612,9 +576,7 @@ export interface TopSevenStaffChartItem {
   shortName: string;
   staffRole: string;
   casesCount: number;
-  otherFlowCasesCount: number;
   previousMonthCasesCount: number;
-  percentageOfTopTotal: number;
 }
 
 export interface HotelTeamSingleMonthPerformanceStats {
@@ -625,14 +587,10 @@ export interface HotelTeamSingleMonthPerformanceStats {
   monthEndInclusiveDate: string;
   totalStaffCount: number;
   activeParticipatingStaffCount: number;
-  totalConsultationCasesCount: number;
-  totalInStayServingCasesCount: number;
-  totalHandoverStayCasesCount: number;
+  score: StaffScoreSummary;
   staffLeaderboard: TeamStaffRankingRow[];
-  top7ConsultationStaff: TopSevenStaffChartItem[];
-  top7InStayServingStaff: TopSevenStaffChartItem[];
-  consultationLogs: StaffConsultationLogItem[];
-  inStayServingLogs: StaffInStayServingLogItem[];
+  topStaffByCriterion: Record<StaffScoreCriterion, TopSevenStaffChartItem[]>;
+  caseLogs: StaffScoreCaseLog[];
 }
 
 export interface HotelTeamStaffPerformanceResponse {
@@ -822,7 +780,7 @@ export const analyticsApi = {
   },
 
   /**
-   * Hiệu suất & năng lượng làm việc CÁ NHÂN (khóa chặt theo JWT người đăng nhập cho trang Profile)
+   * Điểm & ca làm việc CÁ NHÂN theo 4 tiêu chí (khóa chặt theo JWT người đăng nhập cho trang Profile)
    */
   getMyPersonalStaffPerformance: async (params?: {
     hotelId?: string;
@@ -839,7 +797,7 @@ export const analyticsApi = {
   },
 
   /**
-   * Hiệu suất toàn bộ nhân viên khách sạn + Top 7 Tư vấn + Top 7 Phục vụ lưu trú (CHỈ Quản lý KS & Admin)
+   * Điểm toàn bộ nhân viên khách sạn theo 4 tiêu chí + Top 7 của mỗi tiêu chí (CHỈ Quản lý KS & Admin)
    */
   getHotelTeamStaffPerformance: async (params?: {
     hotelId?: string;

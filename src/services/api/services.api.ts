@@ -77,7 +77,7 @@ export interface ServiceRequest {
   redeemedAmount?: number;
   redeemedQuota?: number;
   remainingPayable?: number;
-  settlementStatus?: 'UNPAID' | 'PARTIALLY_OFFSET' | 'SETTLED_BY_BENEFIT' | 'CANCELLED';
+  settlementStatus?: 'UNPAID' | 'PAID_ONLINE' | 'PARTIALLY_OFFSET' | 'SETTLED_BY_BENEFIT' | 'CANCELLED';
 }
 
 export interface BookingServiceSnapshot {

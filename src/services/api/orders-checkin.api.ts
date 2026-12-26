@@ -23,7 +23,32 @@ export interface OrderTicketServiceSnapshot {
   netAmount: number;
 }
 
-export interface OrderTicketSummary {
+export interface OrderGuestSummary {
+  bookedGuestCount: number;
+  arrivedGuestCount: number;
+  inHouseGuestCount: number;
+  departedGuestCount: number;
+  /** Trẻ dưới 9 tuổi trong số khách đã đặt và đã đến */
+  bookedChildrenCount: number;
+  arrivedChildrenCount: number;
+}
+
+export interface TicketGuestInfo {
+  bookedGuestCount: number;
+  /** null khi phòng chưa ghi số khách thực tế */
+  checkedInGuestCount: number | null;
+  bookedChildrenCount: number;
+  checkedInChildrenCount: number | null;
+  /** Tổng số người và số khách từ 9 tuổi tối đa của phòng */
+  maxGuestCount: number;
+  maxAdultCount: number;
+}
+
+export interface ArrivedGuestsPayload {
+  ticketGuestCounts?: Array<{ ticketId: string; guestCount: number; childrenCount?: number }>;
+}
+
+export interface OrderTicketSummary extends Partial<OrderGuestSummary> {
   totalTickets: number;
   totalActiveTickets: number;
   checkedInCount: number;
@@ -82,7 +107,7 @@ export interface CandidatePhysicalUnitOption {
   reason: string | null;
 }
 
-export interface ReadinessTicketItem {
+export interface ReadinessTicketItem extends TicketGuestInfo {
   ticketId: string;
   ticketIndex: number;
   ticketLabel: string;
@@ -170,7 +195,7 @@ export interface OrderCheckInReadinessResponse {
     unassignedCount: number;
     checkedOutCount: number;
     cancelledCount: number;
-  };
+  } & OrderGuestSummary;
   tickets: ReadinessTicketItem[];
   candidatesByRoomType: Record<string, CandidatePhysicalUnitOption[]>;
 }
@@ -212,7 +237,7 @@ export const ordersCheckInApi = {
     totalRooms: number;
     estimatedTotal: number;
     summary: OrderTicketSummary;
-    tickets: OrderTicketItem[];
+    tickets: Array<OrderTicketItem & TicketGuestInfo>;
   }> => {
     const res = await apiClient.get(`/orders/${encodeURIComponent(orderIdOrCode)}/tickets`);
     return res.data;
@@ -244,10 +269,9 @@ export const ordersCheckInApi = {
       assignments?: Array<{ ticketId: string; unitId: string }>;
       autoAssignIfUnassigned?: boolean;
       representativeName?: string;
-      arrivedGuestCount?: number;
       note?: string;
       commandId?: string;
-    },
+    } & ArrivedGuestsPayload,
   ): Promise<BatchCheckInResultResponse> => {
     const res = await apiClient.post(
       `/orders/${encodeURIComponent(orderIdOrCode)}/batch-check-in`,
@@ -262,7 +286,7 @@ export const ordersCheckInApi = {
       ticketIds?: string[];
       note?: string;
       commandId?: string;
-    },
+    } & ArrivedGuestsPayload,
   ): Promise<{
     orderId: string;
     orderCode: string;

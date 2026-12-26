@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { Doughnut, PolarArea, Bar as ChartJsBar } from 'react-chartjs-2';
+import { Doughnut, Bar as ChartJsBar } from 'react-chartjs-2';
 import type { ChartOptions } from 'chart.js';
 import {
   ResponsiveContainer,
@@ -16,29 +16,153 @@ import {
 import {
   CheckCircle2,
   XCircle,
+  AlertTriangle,
   BarChart3,
   PieChart as PieChartIcon,
-  Layers,
+  TrendingUp,
   CalendarDays,
   ArrowUpRight,
   ArrowDownRight,
   Minus,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
-import type { HotelPaidAndCancelledOrdersComparisonResponse } from '@/services/api/analytics.api';
+import type {
+  HotelPaidAndCancelledOrdersComparisonResponse,
+  OrderOutcomeCounts,
+  OrderOutcomeGroup,
+  OrderOutcomeStage,
+} from '@/services/api/analytics.api';
 import { formatCurrency, cn } from '@/lib/utils';
 
 type PeriodTab = 'CURRENT_MONTH' | 'PREVIOUS_MONTH' | 'COMPARE_BOTH';
-type OrdersOutcomeChartMode = 'DAILY_BAR' | 'DOUGHNUT' | 'SUBSTAGE_BAR' | 'POLAR';
+type OrdersOutcomeChartMode = 'DAILY_BAR' | 'DOUGHNUT' | 'SUBSTAGE_BAR' | 'MONTHLY_BAR';
 
-const SUBSTAGE_COLORS: Record<string, string> = {
+const STAGE_COLORS: Record<OrderOutcomeStage, string> = {
   PAID_AWAITING_CHECKIN: '#0284C7',
   PAID_CHECKED_IN: '#059669',
   PAID_CHECKED_OUT: '#1E4752',
   PAID_NOSHOW: '#0D9488',
-  CANCELLED_UNPAID: '#F59E0B',
-  CANCELLED_AFTER_PAID: '#E11D48',
+  CANCELLED_UNPAID: '#E11D48',
+  FAILED_AWAITING_REFUND: '#EA580C',
+  FAILED_REFUNDED: '#B45309',
+  FAILED_PAYMENT_EXPIRED: '#F59E0B',
+  FAILED_PAYMENT_ERROR: '#7C2D12',
 };
+
+const GROUPS: Array<{
+  key: OrderOutcomeGroup;
+  countKey: keyof OrderOutcomeCounts;
+  percentKey: 'paidPercentage' | 'cancelledPercentage' | 'failedPercentage';
+  label: string;
+  monthRule: string;
+  color: string;
+  icon: typeof CheckCircle2;
+  /** Tăng số đơn ở nhóm này là tin tốt hay tin xấu */
+  moreIsGood: boolean;
+  boxClass: string;
+  titleClass: string;
+  countClass: string;
+}> = [
+  {
+    key: 'PAID',
+    countKey: 'paidOrdersCount',
+    percentKey: 'paidPercentage',
+    label: 'Đơn đã thanh toán',
+    monthRule: 'Tính theo ngày thanh toán',
+    color: '#059669',
+    icon: CheckCircle2,
+    moreIsGood: true,
+    boxClass:
+      'border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/50 dark:bg-emerald-950/20',
+    titleClass: 'text-emerald-800 dark:text-emerald-300',
+    countClass: 'text-emerald-700 dark:text-emerald-400',
+  },
+  {
+    key: 'CANCELLED',
+    countKey: 'cancelledOrdersCount',
+    percentKey: 'cancelledPercentage',
+    label: 'Đơn đã hủy',
+    monthRule: 'Tính theo ngày hủy',
+    color: '#E11D48',
+    icon: XCircle,
+    moreIsGood: false,
+    boxClass: 'border-rose-200/80 dark:border-rose-800/50 bg-rose-50/50 dark:bg-rose-950/20',
+    titleClass: 'text-rose-800 dark:text-rose-300',
+    countClass: 'text-rose-700 dark:text-rose-400',
+  },
+  {
+    key: 'FAILED',
+    countKey: 'failedOrdersCount',
+    percentKey: 'failedPercentage',
+    label: 'Đơn thất bại',
+    monthRule: 'Tính theo ngày hủy, hết hạn hoặc lỗi',
+    color: '#D97706',
+    icon: AlertTriangle,
+    moreIsGood: false,
+    boxClass: 'border-amber-200/80 dark:border-amber-800/50 bg-amber-50/50 dark:bg-amber-950/20',
+    titleClass: 'text-amber-800 dark:text-amber-300',
+    countClass: 'text-amber-700 dark:text-amber-400',
+  },
+];
+
+const shortCounts = (month?: OrderOutcomeCounts) =>
+  `${month?.paidOrdersCount ?? 0} TT / ${month?.cancelledOrdersCount ?? 0} hủy / ${month?.failedOrdersCount ?? 0} thất bại`;
+
+function CountDelta({ delta, moreIsGood }: { delta: number; moreIsGood: boolean }) {
+  if (delta === 0) {
+    return (
+      <span className="inline-flex items-center text-[11px] font-semibold text-slate-400">
+        <Minus className="h-3 w-3" />0
+      </span>
+    );
+  }
+  const Icon = delta > 0 ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center text-[11px] font-bold',
+        delta > 0 === moreIsGood
+          ? 'text-emerald-600 dark:text-emerald-400'
+          : 'text-rose-600 dark:text-rose-400',
+      )}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      {delta > 0 ? `+${delta}` : delta}
+    </span>
+  );
+}
+
+function OrderCountsBarChart({
+  rows,
+  labelKey,
+}: {
+  rows: OrderOutcomeCounts[];
+  labelKey: 'dayLabel' | 'periodLabel';
+}) {
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <BarChart data={rows} margin={{ top: 10, right: 12, left: -14, bottom: 4 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
+        <XAxis dataKey={labelKey} tick={{ fontSize: 10 }} minTickGap={14} />
+        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+        <RechartsTooltip
+          formatter={(value, name) => [`${Number(value || 0)} đơn`, String(name)]}
+        />
+        <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
+        {GROUPS.map((group) => (
+          <Bar
+            key={group.key}
+            dataKey={group.countKey}
+            name={group.label}
+            fill={group.color}
+            radius={[4, 4, 0, 0]}
+            maxBarSize={18}
+          />
+        ))}
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
 
 export interface PaidAndCancelledOrdersChartCardProps {
   data: HotelPaidAndCancelledOrdersComparisonResponse | null;
@@ -60,50 +184,28 @@ export function PaidAndCancelledOrdersChartCard({
 
   const compareTwoMonthsRows = useMemo(() => {
     if (!data) return [];
-    return [
-      {
-        metric: 'Đơn đã thanh toán',
-        previousCount: data.previousMonth.paidOrdersCount,
-        currentCount: data.currentMonth.paidOrdersCount,
-      },
-      {
-        metric: 'Đơn bị hủy bỏ',
-        previousCount: data.previousMonth.cancelledOrdersCount,
-        currentCount: data.currentMonth.cancelledOrdersCount,
-      },
-      {
-        metric: 'Hủy khi chưa TT',
-        previousCount: data.previousMonth.cancelledOrdersBreakdown.cancelledUnpaidOrdersCount,
-        currentCount: data.currentMonth.cancelledOrdersBreakdown.cancelledUnpaidOrdersCount,
-      },
-      {
-        metric: 'Hủy sau khi đã TT',
-        previousCount: data.previousMonth.cancelledOrdersBreakdown.cancelledAfterPaidOrdersCount,
-        currentCount: data.currentMonth.cancelledOrdersBreakdown.cancelledAfterPaidOrdersCount,
-      },
-    ];
+    return GROUPS.map((group) => ({
+      metric: group.label,
+      previousCount: data.previousMonth[group.countKey],
+      currentCount: data.currentMonth[group.countKey],
+    }));
   }, [data]);
-
-  const compositionSlices = useMemo(
-    () => activeMonthStats?.compositionSlices || [],
-    [activeMonthStats],
-  );
 
   const circleData = useMemo(
     () => ({
-      labels: compositionSlices.map((s) => s.label),
+      labels: GROUPS.map((group) => group.label),
       datasets: [
         {
-          label: 'Số lượng hóa đơn',
-          data: compositionSlices.map((s) => s.ordersCount),
-          backgroundColor: ['#059669', '#E11D48'],
+          label: 'Số đơn',
+          data: GROUPS.map((group) => activeMonthStats?.[group.countKey] ?? 0),
+          backgroundColor: GROUPS.map((group) => group.color),
           borderColor: '#ffffff',
           borderWidth: 2,
           hoverOffset: 8,
         },
       ],
     }),
-    [compositionSlices],
+    [activeMonthStats],
   );
 
   const doughnutOptions: ChartOptions<'doughnut'> = useMemo(
@@ -120,7 +222,7 @@ export function PaidAndCancelledOrdersChartCard({
           callbacks: {
             label: (ctx) => {
               const val = Number(ctx.parsed || 0);
-              const total = activeMonthStats?.totalTrackedOrdersCount || 0;
+              const total = activeMonthStats?.totalOrdersCount || 0;
               const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
               return ` ${ctx.label}: ${val} đơn (${pct}%)`;
             },
@@ -132,7 +234,7 @@ export function PaidAndCancelledOrdersChartCard({
   );
 
   const subStageSlices = useMemo(
-    () => activeMonthStats?.detailedSubStageSlices || [],
+    () => activeMonthStats?.stages || [],
     [activeMonthStats],
   );
 
@@ -141,11 +243,9 @@ export function PaidAndCancelledOrdersChartCard({
       labels: subStageSlices.map((s) => s.label),
       datasets: [
         {
-          label: 'Số lượng hóa đơn (khử trùng 1 đơn = 1 lần)',
+          label: 'Số đơn',
           data: subStageSlices.map((s) => s.ordersCount),
-          backgroundColor: subStageSlices.map(
-            (s) => SUBSTAGE_COLORS[s.key] || '#64748B',
-          ),
+          backgroundColor: subStageSlices.map((s) => STAGE_COLORS[s.key]),
           borderRadius: 6,
           barThickness: 18,
         },
@@ -178,44 +278,6 @@ export function PaidAndCancelledOrdersChartCard({
     [],
   );
 
-  const polarData = useMemo(
-    () => ({
-      labels: subStageSlices.map((s) => s.label),
-      datasets: [
-        {
-          label: 'Số lượng hóa đơn',
-          data: subStageSlices.map((s) => s.ordersCount),
-          backgroundColor: subStageSlices.map(
-            (s) => SUBSTAGE_COLORS[s.key] || '#64748B',
-          ),
-          borderColor: '#ffffff',
-          borderWidth: 2,
-        },
-      ],
-    }),
-    [subStageSlices],
-  );
-
-  const polarOptions: ChartOptions<'polarArea'> = useMemo(
-    () => ({
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: {
-          position: 'bottom',
-          labels: { boxWidth: 10, padding: 8, font: { size: 10 } },
-        },
-      },
-      scales: {
-        r: { ticks: { stepSize: 1, font: { size: 10 } } },
-      },
-    }),
-    [],
-  );
-
-  const paidDelta = data?.comparisonSummary.paidDeltaCount ?? 0;
-  const cancelDelta = data?.comparisonSummary.cancelledDeltaCount ?? 0;
-
   return (
     <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs flex flex-col overflow-hidden h-full">
       {/* Header + Tab Badges */}
@@ -227,19 +289,19 @@ export function PaidAndCancelledOrdersChartCard({
                 6
               </span>
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                Đơn hàng đã thanh toán & Đơn hàng bị hủy bỏ
+                Đơn đã thanh toán, đã hủy và thất bại
               </h2>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Mỗi hóa đơn đã thanh toán (chờ check-in, checked-in hay check-out) chỉ tính{' '}
-              <strong className="text-slate-700 dark:text-slate-200">đúng +1 lần</strong>. Nếu đơn đã thanh toán bị hủy về sau, hệ thống tự động{' '}
-              <strong className="text-rose-600 dark:text-rose-400">-1 Đã thanh toán</strong> và{' '}
-              <strong className="text-rose-600 dark:text-rose-400">+1 Đơn bị hủy</strong>.
+              Mỗi đơn chỉ nằm trong một nhóm. Bị hủy khi khách chưa trả đồng nào là{' '}
+              <strong className="text-rose-600 dark:text-rose-400">đã hủy</strong>. Khách đã thanh toán rồi mới hủy là{' '}
+              <strong className="text-amber-600 dark:text-amber-400">thất bại</strong>, dù tiền hoàn đã về hay chưa,
+              cùng với đơn hết hạn hoặc lỗi thanh toán.
             </p>
           </div>
 
           <Badge variant="success" size="sm" className="shrink-0">
-            2 luồng độc lập
+            3 nhóm đơn
           </Badge>
         </div>
 
@@ -247,7 +309,7 @@ export function PaidAndCancelledOrdersChartCard({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div
             role="tablist"
-            aria-label="Chọn kỳ xem thống kê đơn thanh toán và đơn bị hủy"
+            aria-label="Chọn kỳ xem thống kê đơn hàng"
             className="inline-flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 p-1"
           >
             <button
@@ -271,9 +333,7 @@ export function PaidAndCancelledOrdersChartCard({
                     : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200',
                 )}
               >
-                {data?.currentMonth.periodLabel || '—'} •{' '}
-                {data?.currentMonth.paidOrdersCount ?? 0} TT /{' '}
-                {data?.currentMonth.cancelledOrdersCount ?? 0} hủy
+                {data?.currentMonth.periodLabel || '—'} • {shortCounts(data?.currentMonth)}
               </span>
             </button>
 
@@ -298,9 +358,7 @@ export function PaidAndCancelledOrdersChartCard({
                     : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200',
                 )}
               >
-                {data?.previousMonth.periodLabel || '—'} •{' '}
-                {data?.previousMonth.paidOrdersCount ?? 0} TT /{' '}
-                {data?.previousMonth.cancelledOrdersCount ?? 0} hủy
+                {data?.previousMonth.periodLabel || '—'} • {shortCounts(data?.previousMonth)}
               </span>
             </button>
 
@@ -323,7 +381,7 @@ export function PaidAndCancelledOrdersChartCard({
           {activePeriodTab !== 'COMPARE_BOTH' && (
             <div
               role="group"
-              aria-label="Chọn kiểu biểu đồ đơn đã thanh toán và đơn bị hủy"
+              aria-label="Chọn kiểu biểu đồ đơn hàng"
               className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 p-0.5 text-xs"
             >
               {(
@@ -331,7 +389,7 @@ export function PaidAndCancelledOrdersChartCard({
                   { id: 'DOUGHNUT', label: 'Vòng tròn', icon: PieChartIcon },
                   { id: 'SUBSTAGE_BAR', label: 'Chi tiết trạng thái', icon: BarChart3 },
                   { id: 'DAILY_BAR', label: 'Theo ngày', icon: CalendarDays },
-                  { id: 'POLAR', label: 'Polar', icon: Layers },
+                  { id: 'MONTHLY_BAR', label: '6 tháng', icon: TrendingUp },
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -360,78 +418,43 @@ export function PaidAndCancelledOrdersChartCard({
 
       {/* Body */}
       <div className="p-5 flex-1 flex flex-col gap-4">
-        {/* 2 khối đối chiếu rõ ràng: Đã thanh toán vs Bị hủy bỏ */}
-        <div className="grid grid-cols-2 gap-3 tabular-nums">
-          <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/50 dark:bg-emerald-950/20 px-3.5 py-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Đơn đã thanh toán
-              </span>
-              {paidDelta > 0 ? (
-                <span className="inline-flex items-center text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                  <ArrowUpRight className="h-3.5 w-3.5" />+{paidDelta}
-                </span>
-              ) : paidDelta < 0 ? (
-                <span className="inline-flex items-center text-[11px] font-bold text-rose-600 dark:text-rose-400">
-                  <ArrowDownRight className="h-3.5 w-3.5" />
-                  {paidDelta}
-                </span>
-              ) : (
-                <span className="inline-flex items-center text-[11px] font-semibold text-slate-400">
-                  <Minus className="h-3 w-3" />0
-                </span>
-              )}
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-xl font-bold text-emerald-700 dark:text-emerald-400">
-                {activeMonthStats?.paidOrdersCount ?? 0}
-              </span>
-              <span className="text-xs text-slate-500">
-                đơn ({activeMonthStats?.paidSuccessRatePercent ?? 0}%)
-              </span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              Chờ check-in: <strong>{activeMonthStats?.paidOrdersBreakdown.awaitingCheckInOrdersCount ?? 0}</strong> •
-              Checked-in: <strong>{activeMonthStats?.paidOrdersBreakdown.checkedInOrdersCount ?? 0}</strong> •
-              Check-out: <strong>{activeMonthStats?.paidOrdersBreakdown.checkedOutCompletedOrdersCount ?? 0}</strong>
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-rose-200/80 dark:border-rose-800/50 bg-rose-50/50 dark:bg-rose-950/20 px-3.5 py-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-800 dark:text-rose-300">
-                <XCircle className="h-3.5 w-3.5" />
-                Đơn bị hủy bỏ
-              </span>
-              {cancelDelta > 0 ? (
-                <span className="inline-flex items-center text-[11px] font-bold text-rose-600 dark:text-rose-400">
-                  <ArrowUpRight className="h-3.5 w-3.5" />+{cancelDelta}
-                </span>
-              ) : cancelDelta < 0 ? (
-                <span className="inline-flex items-center text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                  <ArrowDownRight className="h-3.5 w-3.5" />
-                  {cancelDelta}
-                </span>
-              ) : (
-                <span className="inline-flex items-center text-[11px] font-semibold text-slate-400">
-                  <Minus className="h-3 w-3" />0
-                </span>
-              )}
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-xl font-bold text-rose-700 dark:text-rose-400">
-                {activeMonthStats?.cancelledOrdersCount ?? 0}
-              </span>
-              <span className="text-xs text-slate-500">
-                đơn ({activeMonthStats?.cancellationRatePercent ?? 0}%)
-              </span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              Hủy chưa TT: <strong>{activeMonthStats?.cancelledOrdersBreakdown.cancelledUnpaidOrdersCount ?? 0}</strong> •
-              Hủy sau khi đã TT: <strong>{activeMonthStats?.cancelledOrdersBreakdown.cancelledAfterPaidOrdersCount ?? 0}</strong>
-            </p>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+          {GROUPS.map((group) => {
+            const Icon = group.icon;
+            return (
+              <div key={group.key} className={cn('rounded-xl border px-3.5 py-2.5', group.boxClass)}>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 text-xs font-semibold',
+                      group.titleClass,
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {group.label}
+                  </span>
+                  <CountDelta
+                    delta={
+                      (data?.currentMonth[group.countKey] ?? 0) -
+                      (data?.previousMonth[group.countKey] ?? 0)
+                    }
+                    moreIsGood={group.moreIsGood}
+                  />
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className={cn('text-xl font-bold', group.countClass)}>
+                    {activeMonthStats?.[group.countKey] ?? 0}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    đơn ({activeMonthStats?.[group.percentKey] ?? 0}%)
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {group.monthRule}
+                </p>
+              </div>
+            );
+          })}
         </div>
 
         {/* Khung biểu đồ chính */}
@@ -467,11 +490,13 @@ export function PaidAndCancelledOrdersChartCard({
                 />
               </BarChart>
             </ResponsiveContainer>
-          ) : !activeMonthStats || activeMonthStats.totalTrackedOrdersCount === 0 ? (
+          ) : chartMode === 'MONTHLY_BAR' ? (
+            <OrderCountsBarChart rows={data?.monthlyTrend || []} labelKey="periodLabel" />
+          ) : !activeMonthStats || activeMonthStats.totalOrdersCount === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-4">
               <CheckCircle2 className="h-9 w-9 text-slate-300 dark:text-slate-600 mb-2" />
               <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                Chưa phát sinh đơn đã thanh toán hoặc đơn bị hủy trong{' '}
+                Chưa có đơn đã thanh toán, đã hủy hay thất bại trong{' '}
                 {activeMonthStats?.periodLabel || 'kỳ này'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
@@ -489,41 +514,12 @@ export function PaidAndCancelledOrdersChartCard({
               data={subStageHorizontalBarData}
               options={subStageHorizontalBarOptions}
             />
-          ) : chartMode === 'DAILY_BAR' ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={activeMonthStats.dailyTimeline}
-                margin={{ top: 10, right: 12, left: -14, bottom: 4 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
-                <XAxis dataKey="dayLabel" tick={{ fontSize: 10 }} minTickGap={14} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <RechartsTooltip
-                  formatter={(value, name) => [`${Number(value || 0)} đơn`, String(name)]}
-                />
-                <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
-                <Bar
-                  dataKey="paidOrdersCount"
-                  name="Đơn đã thanh toán (khử trùng)"
-                  fill="#059669"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={18}
-                />
-                <Bar
-                  dataKey="cancelledOrdersCount"
-                  name="Đơn bị hủy bỏ"
-                  fill="#E11D48"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={18}
-                />
-              </BarChart>
-            </ResponsiveContainer>
           ) : (
-            <PolarArea data={polarData} options={polarOptions} />
+            <OrderCountsBarChart rows={activeMonthStats.dailyTimeline} labelKey="dayLabel" />
           )}
         </div>
 
-        {/* Bảng bóc tách đối chiếu rõ ràng từng giai đoạn của 2 luồng */}
+        {/* Số đơn theo từng trạng thái trong 3 nhóm */}
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
           <div className="bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-slate-700 dark:text-slate-200">
@@ -532,8 +528,11 @@ export function PaidAndCancelledOrdersChartCard({
             <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
               Giá trị đơn đã TT:{' '}
               <strong className="text-emerald-700 dark:text-emerald-400">
-                {formatCurrency(activeMonthStats?.paidOrdersBreakdown.totalPaidValueVnd ?? 0)}
+                {formatCurrency(activeMonthStats?.totalPaidValueVnd ?? 0)}
               </strong>
+              {(activeMonthStats?.surchargeVnd ?? 0) > 0 && (
+                <> (gồm {formatCurrency(activeMonthStats!.surchargeVnd)} phụ thu khách ở thêm)</>
+              )}
             </span>
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs tabular-nums">
@@ -545,7 +544,7 @@ export function PaidAndCancelledOrdersChartCard({
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     className="h-2.5 w-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: SUBSTAGE_COLORS[s.key] || '#64748B' }}
+                    style={{ backgroundColor: STAGE_COLORS[s.key] }}
                   />
                   <span className="text-slate-700 dark:text-slate-200 truncate">{s.label}</span>
                 </div>
@@ -554,7 +553,7 @@ export function PaidAndCancelledOrdersChartCard({
                     {s.ordersCount} đơn
                   </span>
                   <span className="text-[11px] text-slate-400 w-12 text-right">
-                    ({s.percentageOfTotalTracked}%)
+                    ({s.percentage}%)
                   </span>
                 </div>
               </div>

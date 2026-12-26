@@ -27,6 +27,7 @@ export interface ChatHotelResult {
 
   maxAdults: number;
   maxChildren: number;
+  maxGuests?: number;
 
   totalRooms: number;
   remainingRooms: string;

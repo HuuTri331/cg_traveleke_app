@@ -34,11 +34,21 @@ import {
 import { bookingPresenceApi } from '@/services/api/booking-presence.api';
 import { cancellationApi } from '@/services/api/cancellation.api';
 import {
+  EMPTY_TICKET_SELECTION,
+  TicketCancellationList,
+  TicketCancellationPicker,
+  TicketSelection,
+} from '@/components/booking/TicketCancellation';
+import { RoomIncidentRefundConfirm } from '@/components/booking/RoomIncidentRefund';
+import { useCustomerWallet, WalletBalanceCard } from '@/components/booking/CustomerWallet';
+import { summarizeBookingRefund } from '@/utils/refund-progress';
+import {
   guestConversationsApi,
   GuestMessageItem,
 } from '@/services/api/guest-conversations.api';
 import { StaffRatingForm } from '@/components/booking/StaffRatingForm';
 import { BookingBenefitPanel } from '@/components/promotions/BookingBenefitPanel';
+import { describeGuests, ExtraGuestInvoiceList } from '@/components/booking/ExtraGuestSurcharge';
 import { InStayServiceOrderModal } from '@/components/promotions/InStayServiceOrderModal';
 import type { BundledPaidServiceItem } from '@/services/api/prebooked-bundled-services.api';
 import {
@@ -141,6 +151,7 @@ export default function BookingHistory() {
     reason: '',
     submitting: false,
   });
+  const [ticketSelection, setTicketSelection] = useState<TicketSelection>(EMPTY_TICKET_SELECTION);
 
   const [lateNoticeModal, setLateNoticeModal] = useState<{
     isOpen: boolean;
@@ -171,6 +182,11 @@ export default function BookingHistory() {
     detail: null,
   });
 
+  const wallet = useCustomerWallet(isCustomerAuthenticated, bookings);
+  const detailWalletAmount = (wallet?.usages || [])
+    .filter((usage) => usage.bookingId === String(detailModal.detail?.id))
+    .reduce((total, usage) => total + usage.amount - usage.returnedAmount, 0);
+
   const handleOpenBookingDetail = async (bookingId: string) => {
     setDetailModal({ isOpen: true, loading: true, detail: null });
     try {
@@ -198,6 +214,11 @@ export default function BookingHistory() {
         setDetailModal({ isOpen: true, loading: false, detail: res.data });
       }
     } catch {}
+  };
+
+  const handleIncidentRefundAnswered = async (message: string) => {
+    toast.success('Đã ghi nhận câu trả lời của bạn', message);
+    await reloadCustomerBookings();
   };
 
   const handleRetryServiceInvoicePayment = async (inv: InStayServiceInvoiceItem) => {
@@ -545,6 +566,7 @@ export default function BookingHistory() {
       );
       return;
     }
+    setTicketSelection(EMPTY_TICKET_SELECTION);
     setPaidRefundCancelModal({
       isOpen: true,
       booking,
@@ -554,7 +576,13 @@ export default function BookingHistory() {
   };
 
   const handleSubmitPaidRefundCancel = async () => {
-    if (!paidRefundCancelModal.booking || !paidRefundCancelModal.reason.trim()) return;
+    if (
+      !paidRefundCancelModal.booking ||
+      !paidRefundCancelModal.reason.trim() ||
+      !ticketSelection.isValid
+    ) {
+      return;
+    }
     const liveCheck = evaluateClientPaidCancellationEligibility(
       paidRefundCancelModal.booking,
       new Date(),
@@ -574,14 +602,12 @@ export default function BookingHistory() {
     }
     try {
       setPaidRefundCancelModal((prev) => ({ ...prev, submitting: true }));
-      await cancellationApi.requestPaidBookingCancellation({
+      const result = await cancellationApi.requestPaidBookingCancellation({
         bookingId: paidRefundCancelModal.booking.id,
         reason: paidRefundCancelModal.reason.trim(),
+        ticketIds: ticketSelection.ticketIds,
       });
-      toast.success(
-        'Đã gửi yêu cầu hủy đơn',
-        'Nhân viên lễ tân đang phụ trách phục vụ hóa đơn của bạn (cùng Quản lý khách sạn) sẽ xác nhận hủy và hoàn tiền qua VNPay.',
-      );
+      toast.success('Đã gửi yêu cầu hủy', result.message);
       setPaidRefundCancelModal({
         isOpen: false,
         booking: null,
@@ -718,6 +744,8 @@ export default function BookingHistory() {
           </p>
         </div>
 
+        <WalletBalanceCard wallet={wallet} />
+
         {bookings.length === 0 ? (
           <div className="rounded-2xl border border-[#1E4752]/12 bg-white p-12 text-center space-y-4 shadow-2xs">
             <div className="w-14 h-14 rounded-2xl bg-[#1E4752]/[0.05] text-[#1E4752] flex items-center justify-center mx-auto">
@@ -743,12 +771,14 @@ export default function BookingHistory() {
                     booking.status,
                   );
                 const isCancelledOrder = booking.status === 'CANCELLED';
+                const refundSummary = summarizeBookingRefund(booking);
                 const isCancellationPending =
                   booking.cancellationStatus === 'PENDING' &&
                   booking.status !== 'CANCELLED' &&
                   booking.status !== 'REJECTED';
                 const isCancellationRejected =
                   booking.cancellationStatus === 'REJECTED' &&
+                  !booking.cancellationRoomIncidentId &&
                   booking.status !== 'CANCELLED' &&
                   booking.status !== 'REJECTED';
                 const cutoffMs = booking.gatewayExpireAt
@@ -789,7 +819,9 @@ export default function BookingHistory() {
                   ? evaluateClientPaidCancellationEligibility(booking, new Date(nowMs))
                   : null;
                 const effectiveDisplayStatus = isCancellationPending
-                  ? 'CANCELLATION_PENDING'
+                  ? booking.cancellationRoomIncidentId
+                    ? 'INCIDENT_REFUND_PENDING'
+                    : 'CANCELLATION_PENDING'
                   : isFailedOrder
                     ? 'PAYMENT_FAILED'
                     : isExpiredOrder
@@ -1034,10 +1066,7 @@ export default function BookingHistory() {
                           </p>
 
                           <p className="mt-0.5 font-semibold text-[#1E4752] tabular-nums">
-                            {
-                              booking.totalGuests
-                            }{' '}
-                            người
+                            {describeGuests(booking.totalGuests, booking.extraGuestInvoices)}
                           </p>
                         </div>
 
@@ -1237,14 +1266,30 @@ export default function BookingHistory() {
                           </div>
                         )}
 
-                        {isCancellationPending && (
+                        {isCancellationPending && booking.cancellationRoomIncidentId && (
+                          <RoomIncidentRefundConfirm
+                            requestId={String(booking.cancellationRequestId)}
+                            reason={booking.cancellationReason}
+                            refundAmount={booking.cancellationRefundAmount}
+                            keepsOtherRooms={booking.cancellationScope === 'PARTIAL'}
+                            onAnswered={handleIncidentRefundAnswered}
+                          />
+                        )}
+
+                        {isCancellationPending && !booking.cancellationRoomIncidentId && (
                           <div className="rounded-xl border border-[#E8A700]/55 bg-[#E8A700]/15 p-3.5 text-xs text-[#1E4752] leading-relaxed space-y-1.5">
                             <strong className="font-bold text-[#1E4752] flex items-center gap-1.5">
                               <Clock className="w-4 h-4 text-[#1E4752] shrink-0" />
-                              <span>Đơn đặt phòng đang chờ nhân viên lễ tân xác nhận hủy</span>
+                              <span>
+                                {booking.cancellationScope === 'PARTIAL'
+                                  ? 'Yêu cầu hủy một số vé đang chờ lễ tân xác nhận'
+                                  : 'Đơn đặt phòng đang chờ nhân viên lễ tân xác nhận hủy'}
+                              </span>
                             </strong>
                             <p>
-                              {booking.responsibleContact?.publicName ? (
+                              {booking.cancellationScope === 'PARTIAL' ? (
+                                'Sau khi lễ tân xác nhận, chỉ các vé bạn chọn bị hủy và được hoàn tiền. Các vé còn lại giữ nguyên hiệu lực.'
+                              ) : booking.responsibleContact?.publicName ? (
                                 <>
                                   Yêu cầu hủy đơn của bạn đã được chuyển trực tiếp tới nhân viên phụ trách{' '}
                                   <strong>{booking.responsibleContact.publicName}</strong> (cùng Ban quản lý khách sạn) để xác nhận cho hủy. Ngay khi được chấp nhận hủy, các phòng và dịch vụ trong hóa đơn sẽ trả về trạng thái trống và hóa đơn chuyển sang{' '}
@@ -1287,6 +1332,11 @@ export default function BookingHistory() {
                             </p>
                           </div>
                         )}
+
+                        <TicketCancellationList
+                          items={booking.ticketCancellations}
+                          className="text-[#1E4752]"
+                        />
 
                         {isCancelledOrder && (
                           <div className="rounded-xl border border-[#1E4752]/20 bg-[#1E4752]/[0.04] p-3.5 text-xs text-[#1E4752] leading-relaxed space-y-1.5">
@@ -1510,8 +1560,8 @@ export default function BookingHistory() {
                               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4752]/10 px-3 py-1 text-xs font-bold text-[#1E4752]/80">
                                 <Ban className="w-3.5 h-3.5" />
                                 <span>
-                                  {Number(booking.cancellationRefundAmount || 0) > 0
-                                    ? `Đã hủy & hoàn ${Number(booking.cancellationRefundAmount).toLocaleString('vi-VN')} ₫`
+                                  {refundSummary.amount > 0
+                                    ? `Đã hủy • ${refundSummary.received ? 'Đã hoàn' : 'Đang hoàn'} ${refundSummary.amount.toLocaleString('vi-VN')} ₫`
                                     : 'Đã hủy bỏ (Chưa thu tiền)'}
                                 </span>
                               </span>
@@ -1675,6 +1725,16 @@ export default function BookingHistory() {
                           </div>
                         </div>
                       </div>
+
+                      {(booking.extraGuestInvoices?.length ?? 0) > 0 && (
+                        <div className="mt-5 border-t border-[#1E4752]/12 pt-5">
+                          <ExtraGuestInvoiceList
+                            invoices={booking.extraGuestInvoices}
+                            viewer="guest"
+                            onChanged={() => void reloadCustomerBookings()}
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1980,9 +2040,9 @@ export default function BookingHistory() {
           : null;
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E4752]/55 p-4 backdrop-blur-xs">
-            <div className="lux-scale-in w-full max-w-md rounded-3xl border border-[#1E4752]/15 bg-white p-6 shadow-xl">
+            <div className="lux-scale-in max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-[#1E4752]/15 bg-white p-6 shadow-xl">
               <h3 className="font-display text-lg font-bold text-[#1E4752]">
-                Yêu Cầu Hủy Đơn Đã Thanh Toán & Hoàn Tiền
+                Yêu Cầu Hủy Vé & Hoàn Tiền
               </h3>
               <p className="mt-1 text-xs text-[#1E4752]/70">
                 Mã đơn:{' '}
@@ -2010,6 +2070,17 @@ export default function BookingHistory() {
                   </p>
                 )}
               </div>
+
+              {paidRefundCancelModal.booking && (
+                <div className="mt-4 text-[#1E4752]">
+                  <TicketCancellationPicker
+                    key={paidRefundCancelModal.booking.id}
+                    bookingId={paidRefundCancelModal.booking.id}
+                    disabled={paidRefundCancelModal.submitting}
+                    onChange={setTicketSelection}
+                  />
+                </div>
+              )}
 
               <div className="mt-4 space-y-1">
                 <label className="block text-xs font-bold text-[#1E4752]">
@@ -2039,6 +2110,7 @@ export default function BookingHistory() {
                   type="button"
                   disabled={
                     !paidRefundCancelModal.reason.trim() ||
+                    !ticketSelection.isValid ||
                     paidRefundCancelModal.submitting ||
                     Boolean(modalEval && !modalEval.canCancelPaidOrder)
                   }
@@ -2275,7 +2347,10 @@ export default function BookingHistory() {
                     <p className="text-xs font-semibold text-[#1E4752] mt-1.5">
                       Hạng phòng: <strong>{detailModal.detail.roomSummaryLabel || detailModal.detail.roomName || `#${detailModal.detail.roomId}`}</strong> •{' '}
                       {detailModal.detail.quantity || detailModal.detail.requestedRoomCount} phòng •{' '}
-                      {detailModal.detail.totalGuests} khách
+                      {describeGuests(
+                        detailModal.detail.totalGuests,
+                        detailModal.detail.extraGuestInvoices,
+                      )}
                     </p>
                   </div>
                   <BookingStatus
@@ -2283,14 +2358,29 @@ export default function BookingHistory() {
                       detailModal.detail.cancellationStatus === 'PENDING' &&
                       detailModal.detail.status !== 'CANCELLED' &&
                       detailModal.detail.status !== 'REJECTED'
-                        ? 'CANCELLATION_PENDING'
+                        ? detailModal.detail.cancellationRoomIncidentId
+                          ? 'INCIDENT_REFUND_PENDING'
+                          : 'CANCELLATION_PENDING'
                         : detailModal.detail.status
                     }
                   />
                 </div>
 
                 {detailModal.detail.cancellationStatus === 'PENDING' &&
-                  detailModal.detail.status !== 'CANCELLED' && (
+                  detailModal.detail.status !== 'CANCELLED' &&
+                  detailModal.detail.cancellationRoomIncidentId && (
+                    <RoomIncidentRefundConfirm
+                      requestId={String(detailModal.detail.cancellationRequestId)}
+                      reason={detailModal.detail.cancellationReason}
+                      refundAmount={detailModal.detail.cancellationRefundAmount}
+                      keepsOtherRooms={detailModal.detail.cancellationScope === 'PARTIAL'}
+                      onAnswered={handleIncidentRefundAnswered}
+                    />
+                  )}
+
+                {detailModal.detail.cancellationStatus === 'PENDING' &&
+                  detailModal.detail.status !== 'CANCELLED' &&
+                  !detailModal.detail.cancellationRoomIncidentId && (
                     <div className="rounded-2xl border border-[#E8A700]/55 bg-[#E8A700]/15 p-4 text-xs text-[#1E4752] space-y-1">
                       <p className="font-bold flex items-center gap-1.5">
                         <Clock className="w-4 h-4 shrink-0" />
@@ -2308,6 +2398,11 @@ export default function BookingHistory() {
                       )}
                     </div>
                   )}
+
+                <TicketCancellationList
+                  items={detailModal.detail.ticketCancellations}
+                  className="text-[#1E4752]"
+                />
 
                 {detailModal.detail.status === 'CANCELLED' && (
                   <div className="rounded-2xl border border-[#1E4752]/20 bg-[#1E4752]/[0.04] p-4 text-xs text-[#1E4752] space-y-1.5 tabular-nums">
@@ -2477,7 +2572,21 @@ export default function BookingHistory() {
                       {Number(detailModal.detail.estimatedTotal || 0).toLocaleString('vi-VN')} ₫
                     </span>
                   </div>
+                  {detailWalletAmount > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-[#1E4752]/70">Trong đó đã trừ số dư ví:</span>
+                      <span className="font-semibold">
+                        -{detailWalletAmount.toLocaleString('vi-VN')} ₫
+                      </span>
+                    </div>
+                  )}
                 </div>
+
+                <ExtraGuestInvoiceList
+                  invoices={detailModal.detail.extraGuestInvoices}
+                  viewer="guest"
+                  onChanged={() => void reloadCustomerBookings()}
+                />
 
                 {Array.isArray(detailModal.detail.inStayServiceInvoices) &&
                   detailModal.detail.inStayServiceInvoices.length > 0 && (
@@ -2687,6 +2796,11 @@ function BookingStatus({ status }: { status: string }) {
     string,
     { label: string; bg: string; text: string }
   > = {
+    INCIDENT_REFUND_PENDING: {
+      label: 'Chờ bạn xác nhận hoàn tiền',
+      bg: 'bg-[#E8A700]/20',
+      text: 'text-[#1E4752]',
+    },
     PAYMENT_PENDING: {
       label: 'Chờ thanh toán VNPay (20 phút)',
       bg: 'bg-[#E8A700]/20',

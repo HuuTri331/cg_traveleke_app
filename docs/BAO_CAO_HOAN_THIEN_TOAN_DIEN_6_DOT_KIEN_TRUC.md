@@ -119,7 +119,7 @@
 | **INV-02** | VNPay IPN, QueryDr, chống thanh toán trùng lặp | Chữ ký điện tử, transaction và outbox giữ nguyên. Lỗi phân công không làm rollback thanh toán tiền. |
 | **INV-03** | Inventory tính hold COMMITTED + HELD | Giữ nguyên kho phòng, không giải phóng COMMITTED khi No-show, không trừ tồn kho lần 2 khi check-in muộn. |
 | **INV-04** | Hủy booking và hoàn tiền qua CancellationsService | Không biến No-show thành CANCELLED; không gọi releaseCommittedHold ngoài quy trình hoàn tiền được duyệt. |
-| **INV-05** | Booking tại quầy `POST /bookings/front-desk` | Giữ nguyên luồng tại quầy, không âm thầm gộp vào luồng thanh toán VNPay. |
+| **INV-05** | Mọi đơn đều đặt online | Đã bỏ luồng đặt tại quầy / qua điện thoại; khách đến khách sạn cũng đặt trên website. |
 | **INV-06** | CRUD khách sạn, phòng, dịch vụ | Các trường dữ liệu mới bổ sung theo phương thức mở rộng (additive/optional), không phá vỡ DTO cũ. |
 | **INV-07** | Migration và dữ liệu cũ | Tương thích ngược: toàn bộ cột mới có giá trị default hợp lệ hoặc nullable, hỗ trợ legacy data không có handledBy. |
 | **INV-08** | Không phân công kép, Single-Writer outbox | Duy nhất Coordinator ghi nhận phân công chính thức; loại bỏ phân công trực tiếp tại BookingsService. |

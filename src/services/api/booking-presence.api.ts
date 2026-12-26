@@ -1,3 +1,4 @@
+import type { ArrivedGuestsPayload } from './orders-checkin.api';
 import { apiClient } from './client';
 import type { AdminBookingItem } from './booking.api';
 
@@ -25,7 +26,7 @@ export interface BookingPresenceEventItem {
   createdAt: string;
 }
 
-export interface ConfirmArrivalPayload {
+export interface ConfirmArrivalPayload extends ArrivedGuestsPayload {
   note?: string;
   commandId?: string;
   expectedPresenceVersion?: number;
@@ -197,6 +198,7 @@ export interface CheckInRoomIncidentDto {
     | 'REPORTED_AWAITING_MANAGER'
     | 'MANAGER_PAUSED_REMEDIATING'
     | 'COMPENSATED_SWAPPED_CHECKED_IN'
+    | 'REFUNDED_NO_ROOM'
     | 'DEFECTIVE_ROOM_RESOLVED';
   reportedByStaffId: string;
   reportedAt: string;
@@ -221,13 +223,17 @@ export interface SubstituteRoomCandidateDto {
   roomTypeId: string;
   roomTypeName: string;
   pricePerNight: number;
-  isExactSameTier: boolean;
-  isEquivalentTier: boolean;
-  compensationPriceDeltaVnd: number;
   housekeepingState: string;
 }
 
 export interface BookingRoomIncidentsResponse {
+  /** Yêu cầu hoàn tiền vì phòng sự cố đang chờ khách xác nhận. */
+  pendingRefund: { requestId: string; incidentId: string; refundAmount: number } | null;
+  /** Phòng cùng hạng không có khách nhưng còn đang dọn. */
+  cleaningRoomsBySourceType: Record<
+    string,
+    Array<{ roomNumber: string; expectedReadyAt: string | null }>
+  >;
   bookingId: string;
   bookingCode: string;
   hotelId: string;
@@ -398,6 +404,8 @@ export const bookingPresenceApi = {
         todayArrivalsCount: number;
         activeNoShowsCount: number;
         inHouseCount: number;
+        inHouseRooms: number;
+        inHouseGuests: number;
       };
     };
   }> => {
@@ -475,7 +483,7 @@ export const bookingPresenceApi = {
       earlyFeeWaiverReason?: string;
       note?: string;
       commandId?: string;
-    },
+    } & ArrivedGuestsPayload,
   ): Promise<{
     booking: AdminBookingItem;
     alreadyCheckedIn: boolean;
@@ -608,13 +616,13 @@ export const bookingPresenceApi = {
   },
 
   /**
-   * BƯỚC 3: Bù trừ đổi sang phòng khác cùng hạng / hạng tương tự (0đ phụ thu) & Check-in phòng mới cho khách
+   * BƯỚC 3: Đổi sang phòng khác đúng cùng hạng (0đ phụ thu) & Check-in phòng mới cho khách
    */
   compensateSwapAndCheckIn: async (
     incidentId: string | number,
     payload: {
       substituteUnitId: string;
-      allowEquivalentTierIfSameFull?: boolean;
+      arrivedGuestCount?: number;
       managerRemediationNote?: string;
       note?: string;
       commandId?: string;

@@ -39,6 +39,33 @@ const SERVICE_CHART_COLORS = [
 
 type PeriodTab = 'CURRENT_MONTH' | 'PREVIOUS_MONTH' | 'COMPARE_BOTH';
 type ServiceUsageChartMode = 'STACKED_BAR' | 'DOUGHNUT' | 'HORIZONTAL_BAR' | 'POLAR';
+type ServiceUsageMetric = 'UNITS' | 'MONEY';
+
+/** Lượt dùng tách theo nguồn; tiền tách phần khách trả và phần được giảm (cộng lại là giá gốc). */
+const METRICS = {
+  UNITS: {
+    totalKey: 'totalUnitsOrdered',
+    totalLabel: 'lượt dùng',
+    format: (value: number) => `${value} lượt`,
+    formatAxis: (value: number) => String(value),
+    series: [
+      { key: 'preBookedUnitsCount', name: 'Mua kèm lúc đặt phòng', color: '#1E4752' },
+      { key: 'includedFreeUnitsCount', name: 'Tặng kèm hạng phòng', color: '#E8A700' },
+      { key: 'inStayUnitsCount', name: 'Mua thêm lúc đang ở', color: '#059669' },
+    ],
+  },
+  MONEY: {
+    totalKey: 'paidAmountVnd',
+    totalLabel: 'khách đã trả',
+    format: formatCurrency,
+    formatAxis: (value: number) =>
+      new Intl.NumberFormat('vi-VN', { notation: 'compact' }).format(value),
+    series: [
+      { key: 'paidAmountVnd', name: 'Khách đã trả', color: '#059669' },
+      { key: 'discountAmountVnd', name: 'Được chương trình giảm', color: '#E8A700' },
+    ],
+  },
+} as const;
 
 export interface PaidServiceUsageChartCardProps {
   data: HotelPaidServiceUsageComparisonResponse | null;
@@ -49,55 +76,42 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
   // Mặc định hiển thị Tháng hiện tại trước; Quản lý click Tab Badge để xem Tháng trước
   const [activePeriodTab, setActivePeriodTab] = useState<PeriodTab>('CURRENT_MONTH');
   const [chartMode, setChartMode] = useState<ServiceUsageChartMode>('STACKED_BAR');
+  const [metric, setMetric] = useState<ServiceUsageMetric>('UNITS');
+  const view = METRICS[metric];
 
   const activeMonthStats = useMemo(() => {
     if (!data) return null;
     return activePeriodTab === 'PREVIOUS_MONTH' ? data.previousMonth : data.currentMonth;
   }, [data, activePeriodTab]);
 
-  const prevByServiceId = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const s of data?.previousMonth.services || []) {
-      map.set(s.serviceId, s.totalUnitsOrdered);
-    }
-    return map;
-  }, [data]);
+  const prevByServiceId = useMemo(
+    () => new Map((data?.previousMonth.services || []).map((s) => [s.serviceId, s])),
+    [data],
+  );
 
   const comparisonRows = useMemo(() => {
-    const currentServices = data?.currentMonth.services || [];
-    const previousServices = data?.previousMonth.services || [];
-    const allIds = new Map<string, string>();
-    for (const s of currentServices) {
-      allIds.set(s.serviceId, s.serviceName);
-    }
-    for (const s of previousServices) {
-      if (!allIds.has(s.serviceId)) {
-        allIds.set(s.serviceId, s.serviceName);
-      }
-    }
-    const currMap = new Map(
-      currentServices.map((s) => [s.serviceId, s.totalUnitsOrdered]),
-    );
-    return [...allIds.entries()].map(([sid, sName]) => ({
-      serviceId: sid,
-      serviceName: sName,
-      currentUnits: currMap.get(sid) ?? 0,
-      previousUnits: prevByServiceId.get(sid) ?? 0,
+    const current = new Map((data?.currentMonth.services || []).map((s) => [s.serviceId, s]));
+    return [...new Map([...prevByServiceId, ...current]).values()].map((s) => ({
+      serviceName: s.serviceName,
+      currentValue: current.get(s.serviceId)?.[view.totalKey] ?? 0,
+      previousValue: prevByServiceId.get(s.serviceId)?.[view.totalKey] ?? 0,
     }));
-  }, [data, prevByServiceId]);
+  }, [data, prevByServiceId, view]);
 
   const activeServices = useMemo(
     () => activeMonthStats?.services || [],
     [activeMonthStats?.services],
   );
 
+  const activeTotal = activeMonthStats?.[view.totalKey] ?? 0;
+
   const circleData = useMemo(
     () => ({
-      labels: activeServices.map((s) => `${s.serviceName} (${s.unit})`),
+      labels: activeServices.map((s) => s.serviceName),
       datasets: [
         {
-          label: 'Số lượng suất đặt mua',
-          data: activeServices.map((s) => s.totalUnitsOrdered),
+          label: view.totalLabel,
+          data: activeServices.map((s) => s[view.totalKey]),
           backgroundColor: activeServices.map(
             (_, idx) => SERVICE_CHART_COLORS[idx % SERVICE_CHART_COLORS.length],
           ),
@@ -107,7 +121,7 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
         },
       ],
     }),
-    [activeServices],
+    [activeServices, view],
   );
 
   const doughnutOptions: ChartOptions<'doughnut'> = useMemo(
@@ -124,15 +138,14 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
           callbacks: {
             label: (ctx) => {
               const val = Number(ctx.parsed || 0);
-              const total = activeMonthStats?.totalUnitsOrdered || 0;
-              const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
-              return ` ${ctx.label}: ${val} suất (${pct}%)`;
+              const pct = activeTotal > 0 ? ((val / activeTotal) * 100).toFixed(1) : '0.0';
+              return ` ${ctx.label}: ${view.format(val)} (${pct}%)`;
             },
           },
         },
       },
     }),
-    [activeMonthStats?.totalUnitsOrdered],
+    [activeTotal, view],
   );
 
   const polarOptions: ChartOptions<'polarArea'> = useMemo(
@@ -144,35 +157,35 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
           position: 'bottom',
           labels: { boxWidth: 11, padding: 10, font: { size: 11 } },
         },
+        tooltip: {
+          callbacks: { label: (ctx) => ` ${ctx.label}: ${view.format(Number(ctx.raw || 0))}` },
+        },
       },
       scales: {
-        r: { ticks: { stepSize: 1, font: { size: 10 } } },
+        r: {
+          ticks: {
+            precision: 0,
+            font: { size: 10 },
+            callback: (value) => view.formatAxis(Number(value)),
+          },
+        },
       },
     }),
-    [],
+    [view],
   );
 
   const horizontalBarData = useMemo(
     () => ({
       labels: activeServices.map((s) => s.serviceName),
-      datasets: [
-        {
-          label: 'Đặt mua kèm lúc đặt vé phòng',
-          data: activeServices.map((s) => s.preBookedUnitsCount),
-          backgroundColor: '#1E4752',
-          borderRadius: 5,
-          barThickness: 18,
-        },
-        {
-          label: 'Đặt mua thêm trong kỳ lưu trú',
-          data: activeServices.map((s) => s.inStayUnitsCount),
-          backgroundColor: '#059669',
-          borderRadius: 5,
-          barThickness: 18,
-        },
-      ],
+      datasets: view.series.map((series) => ({
+        label: series.name,
+        data: activeServices.map((s) => s[series.key as keyof typeof s] as number),
+        backgroundColor: series.color,
+        borderRadius: 5,
+        barThickness: 18,
+      })),
     }),
-    [activeServices],
+    [activeServices, view],
   );
 
   const horizontalBarOptions: ChartOptions<'bar'> = useMemo(
@@ -185,11 +198,16 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
           position: 'bottom',
           labels: { boxWidth: 11, font: { size: 11 } },
         },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => ` ${ctx.dataset.label}: ${view.format(Number(ctx.raw || 0))}`,
+          },
+        },
       },
       scales: {
         x: {
           stacked: true,
-          ticks: { stepSize: 1 },
+          ticks: { precision: 0, callback: (value) => view.formatAxis(Number(value)) },
           grid: { color: 'rgba(148, 163, 184, 0.16)' },
         },
         y: {
@@ -198,7 +216,7 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
         },
       },
     }),
-    [],
+    [view],
   );
 
   return (
@@ -212,18 +230,17 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                 4
               </span>
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                Dịch vụ trả phí được đặt mua & sử dụng
+                Lượt dùng & tiền dịch vụ trả phí
               </h2>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Cộng đúng <strong className="text-slate-700 dark:text-slate-200">số lượng suất</strong>{' '}
-              khách mua từ 2 luồng tách biệt:{' '}
-              <strong className="text-slate-700 dark:text-slate-200">mua kèm lúc đặt phòng</strong>{' '}
-              và{' '}
-              <strong className="text-slate-700 dark:text-slate-200">
-                mua thêm trong kỳ lưu trú
-              </strong>{' '}
-              nằm đúng trong khung tháng (VD: 3 suất + 2 suất = 5 suất).
+              Lượt dùng gồm suất khách{' '}
+              <strong className="text-slate-700 dark:text-slate-200">mua kèm lúc đặt phòng</strong>,
+              suất{' '}
+              <strong className="text-slate-700 dark:text-slate-200">tặng kèm hạng phòng</strong> và
+              suất <strong className="text-slate-700 dark:text-slate-200">mua thêm lúc đang ở</strong>
+              . Tính ngay khi khách đã thanh toán online, dù chưa dùng tới, và xếp vào tháng khách đặt
+              mua. Không tính đơn đã hủy, đã hoàn tiền và dịch vụ miễn phí chung của khách sạn.
             </p>
           </div>
           <Sparkles className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
@@ -257,7 +274,7 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                     : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300',
                 )}
               >
-                {data?.currentMonth.totalUnitsOrdered ?? 0} suất
+                {view.format(data?.currentMonth[view.totalKey] ?? 0)}
               </span>
             </button>
 
@@ -282,7 +299,7 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                     : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300',
                 )}
               >
-                {data?.previousMonth.totalUnitsOrdered ?? 0} suất
+                {view.format(data?.previousMonth[view.totalKey] ?? 0)}
               </span>
             </button>
 
@@ -302,12 +319,40 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
             </button>
           </div>
 
+          <div
+            role="group"
+            aria-label="Chọn số liệu trên biểu đồ"
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs"
+          >
+            {(
+              [
+                { id: 'UNITS', label: 'Lượt dùng' },
+                { id: 'MONEY', label: 'Số tiền' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={metric === m.id}
+                onClick={() => setMetric(m.id)}
+                className={cn(
+                  'rounded-lg px-2 py-1 font-semibold transition-all cursor-pointer',
+                  metric === m.id
+                    ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+                )}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
           {/* Bộ chuyển đổi kiểu biểu đồ */}
           {activePeriodTab !== 'COMPARE_BOTH' && (
             <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs">
               {(
                 [
-                  { id: 'STACKED_BAR', label: 'Cột 2 luồng', icon: BarChart3 },
+                  { id: 'STACKED_BAR', label: 'Cột', icon: BarChart3 },
                   { id: 'DOUGHNUT', label: 'Vành khuyên', icon: PieChartIcon },
                   { id: 'HORIZONTAL_BAR', label: 'Thanh ngang', icon: Layers },
                   { id: 'POLAR', label: 'Cực', icon: PieChartIcon },
@@ -354,23 +399,27 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
                         <XAxis dataKey="serviceName" tick={{ fontSize: 11 }} />
-                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fontSize: 11 }}
+                          tickFormatter={view.formatAxis}
+                        />
                         <RechartsTooltip
                           formatter={(val: unknown, name: unknown) => [
-                            `${Number(val || 0)} suất`,
+                            view.format(Number(val || 0)),
                             String(name || ''),
                           ]}
                         />
                         <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
                         <Bar
-                          dataKey="previousUnits"
+                          dataKey="previousValue"
                           name={`Tháng trước (${data?.previousMonth.periodLabel || ''})`}
                           fill="#94A3B8"
                           radius={[4, 4, 0, 0]}
                           maxBarSize={36}
                         />
                         <Bar
-                          dataKey="currentUnits"
+                          dataKey="currentValue"
                           name={`Tháng hiện tại (${data?.currentMonth.periodLabel || ''})`}
                           fill="#059669"
                           radius={[4, 4, 0, 0]}
@@ -397,53 +446,52 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                         >
                           <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
                           <XAxis dataKey="serviceName" tick={{ fontSize: 11 }} />
-                          <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                          <YAxis
+                            allowDecimals={false}
+                            tick={{ fontSize: 11 }}
+                            tickFormatter={view.formatAxis}
+                          />
                           <RechartsTooltip
                             formatter={(val: unknown, name: unknown) => [
-                              `${Number(val || 0)} suất`,
+                              view.format(Number(val || 0)),
                               String(name || ''),
                             ]}
                           />
                           <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
-                          <Bar
-                            dataKey="preBookedUnitsCount"
-                            stackId="svcUnits"
-                            name="Đặt mua kèm lúc đặt vé thuê phòng"
-                            fill="#1E4752"
-                            maxBarSize={44}
-                          />
-                          <Bar
-                            dataKey="inStayUnitsCount"
-                            stackId="svcUnits"
-                            name="Đặt mua thêm trong kỳ lưu trú"
-                            fill="#059669"
-                            radius={[5, 5, 0, 0]}
-                            maxBarSize={44}
-                          />
+                          {view.series.map((series, idx) => (
+                            <Bar
+                              key={series.key}
+                              dataKey={series.key}
+                              stackId="service"
+                              name={series.name}
+                              fill={series.color}
+                              radius={idx === view.series.length - 1 ? [5, 5, 0, 0] : undefined}
+                              maxBarSize={44}
+                            />
+                          ))}
                         </BarChart>
                       </ResponsiveContainer>
                     )}
 
                     {chartMode === 'DOUGHNUT' &&
-                      ((activeMonthStats?.totalUnitsOrdered ?? 0) > 0 ? (
+                      (activeTotal > 0 ? (
                         <div className="relative h-full w-full flex items-center justify-center">
                           <Doughnut data={circleData} options={doughnutOptions} />
                           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-10">
                             <span className="text-[10px] font-medium text-slate-500">
                               {activeMonthStats?.periodLabel}
                             </span>
-                            <span className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
-                              {activeMonthStats?.totalUnitsOrdered ?? 0}
+                            <span className="text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
+                              {metric === 'UNITS' ? activeTotal : formatCurrency(activeTotal)}
                             </span>
                             <span className="text-[10px] font-semibold text-emerald-600">
-                              tổng suất đặt
+                              {view.totalLabel}
                             </span>
                           </div>
                         </div>
                       ) : (
                         <div className="h-full flex items-center justify-center text-xs text-slate-500 text-center px-4">
-                          Chưa phát sinh lượt đặt mua dịch vụ trả phí trong{' '}
-                          {activeMonthStats?.periodLabel}.
+                          Chưa có khách dùng dịch vụ trả phí trong {activeMonthStats?.periodLabel}.
                         </div>
                       ))}
 
@@ -452,11 +500,11 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                     )}
 
                     {chartMode === 'POLAR' &&
-                      ((activeMonthStats?.totalUnitsOrdered ?? 0) > 0 ? (
+                      (activeTotal > 0 ? (
                         <PolarArea data={circleData} options={polarOptions} />
                       ) : (
                         <div className="h-full flex items-center justify-center text-xs text-slate-500 text-center px-4">
-                          Chưa có suất dịch vụ trả phí đặt mua trong {activeMonthStats?.periodLabel}.
+                          Chưa có khách dùng dịch vụ trả phí trong {activeMonthStats?.periodLabel}.
                         </div>
                       ))}
                   </>
@@ -471,16 +519,14 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                   <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold sticky top-0">
                     <tr>
                       <th className="px-3.5 py-2.5">Dịch vụ trả phí</th>
-                      <th className="px-3 py-2.5 text-center">Mua kèm vé phòng</th>
-                      <th className="px-3 py-2.5 text-center">Mua trong kỳ ở</th>
-                      <th className="px-3.5 py-2.5 text-right">
-                        Tổng suất ({activeMonthStats?.periodLabel})
-                      </th>
+                      <th className="px-3 py-2.5 text-right">Lượt dùng</th>
+                      <th className="px-3 py-2.5 text-right">Được giảm</th>
+                      <th className="px-3.5 py-2.5 text-right">Khách đã trả</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {activeServices.map((svc, idx) => {
-                      const prevVal = prevByServiceId.get(svc.serviceId) ?? 0;
+                      const prevVal = prevByServiceId.get(svc.serviceId)?.totalUnitsOrdered ?? 0;
                       const diff = svc.totalUnitsOrdered - prevVal;
                       const showDiff = activePeriodTab !== 'PREVIOUS_MONTH';
                       return (
@@ -502,16 +548,11 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                                   {svc.serviceName}
                                 </div>
                                 <div className="text-[10px] text-slate-500">
-                                  Doanh thu: {formatCurrency(svc.totalRevenueVnd)} ({svc.totalOrdersCount} đơn)
+                                  {svc.preBookedUnitsCount} mua kèm • {svc.includedFreeUnitsCount} tặng
+                                  • {svc.inStayUnitsCount} mua lúc ở
                                 </div>
                               </div>
                             </div>
-                          </td>
-                          <td className="px-3 py-2.5 text-center font-semibold text-slate-700 dark:text-slate-300">
-                            {svc.preBookedUnitsCount} {svc.unit}
-                          </td>
-                          <td className="px-3 py-2.5 text-center font-semibold text-emerald-700 dark:text-emerald-400">
-                            {svc.inStayUnitsCount} {svc.unit}
                           </td>
                           <td className="px-3.5 py-2.5 text-right">
                             <div className="inline-flex items-center justify-end gap-1.5">
@@ -548,6 +589,17 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
                               )}
                             </div>
                           </td>
+                          <td className="px-3 py-2.5 text-right font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                            {formatCurrency(svc.discountAmountVnd)}
+                            {svc.compensatedAmountVnd > 0 && (
+                              <div className="text-[10px] font-medium text-slate-500">
+                                + {formatCurrency(svc.compensatedAmountVnd)} bù vào số dư
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-extrabold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                            {formatCurrency(svc.paidAmountVnd)}
+                          </td>
                         </tr>
                       );
                     })}
@@ -558,16 +610,25 @@ export function PaidServiceUsageChartCard({ data, loading }: PaidServiceUsageCha
               <div className="rounded-xl bg-emerald-600/10 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-800/60 px-4 py-3 flex items-center justify-between">
                 <div>
                   <p className="text-[11px] font-medium text-emerald-900 dark:text-emerald-200">
-                    Tổng suất dịch vụ trả phí đặt mua ({activeMonthStats?.periodLabel} •{' '}
+                    Tổng tiền khách đã trả cho dịch vụ ({activeMonthStats?.periodLabel} •{' '}
                     {activeMonthStats?.totalOrdersCount ?? 0} hóa đơn)
                   </p>
                   <p className="text-lg font-extrabold text-emerald-800 dark:text-emerald-300">
-                    {activeMonthStats?.totalUnitsOrdered ?? 0} suất (
-                    {activeMonthStats?.preBookedUnitsCount ?? 0} mua kèm phòng +{' '}
-                    {activeMonthStats?.inStayUnitsCount ?? 0} mua trong kỳ ở)
+                    {formatCurrency(activeMonthStats?.paidAmountVnd ?? 0)} •{' '}
+                    {activeMonthStats?.totalUnitsOrdered ?? 0} lượt dùng
+                  </p>
+                  <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
+                    Giá gốc {formatCurrency(activeMonthStats?.grossAmountVnd ?? 0)}, được giảm{' '}
+                    {formatCurrency(activeMonthStats?.discountAmountVnd ?? 0)}
+                    {(activeMonthStats?.compensatedAmountVnd ?? 0) > 0 && (
+                      <>
+                        . Bù thêm vào số dư khách{' '}
+                        {formatCurrency(activeMonthStats?.compensatedAmountVnd ?? 0)}
+                      </>
+                    )}
                   </p>
                 </div>
-                <Badge variant="success" size="sm">
+                <Badge variant="success" size="sm" className="shrink-0">
                   {activePeriodTab === 'PREVIOUS_MONTH' ? 'Tháng trước' : 'Tháng hiện tại'}
                 </Badge>
               </div>

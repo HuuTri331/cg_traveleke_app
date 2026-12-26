@@ -1,43 +1,31 @@
 import { apiClient } from './client';
 
 export interface StaffKpiMetricScoreItem {
-  id: string;
   metricCode: string;
+  metricName: string;
+  /** Điểm mỗi ca. */
   weight: number;
-  eligible: boolean;
-  numerator: number;
-  denominator: number;
-  rawValue: number;
-  score: number;
+  /** Số ca đã làm trong kỳ. */
   evidenceCount: number;
-  noDataReason?: string | null;
+  score: number;
 }
 
 export interface StaffKpiPeriodScoreItem {
-  id: string;
   hotelId: string;
   staffUserId: string;
+  staffName: string;
   periodKey: string;
   policyVersion: string;
   calculationVersion: number;
+  /** Tổng điểm cộng dồn, không giới hạn ở 100. */
   totalScore: number;
-  coverageRatio: number;
   sampleCount: number;
   status: 'DRAFT' | 'APPROVED' | 'LOCKED';
   calculatedAt: string;
   approvedAt?: string | null;
   approvedBy?: string | null;
   reviewNote?: string | null;
-  metrics?: StaffKpiMetricScoreItem[];
-}
-
-export interface RequestKpiAdjustmentPayload {
-  staffUserId: string;
-  periodKey: string;
-  metricCode: string;
-  delta: number;
-  reason: string;
-  evidenceRef?: string;
+  metrics: StaffKpiMetricScoreItem[];
 }
 
 export const staffKpiApi = {
@@ -112,18 +100,4 @@ export const staffKpiApi = {
     );
     return response.data;
   },
-
-  /**
-   * Đề xuất hoặc duyệt điều chỉnh điểm KPI
-   */
-  requestAdjustment: async (
-    hotelId: string | number,
-    payload: RequestKpiAdjustmentPayload,
-  ): Promise<any> => {
-    const response = await apiClient.post('/staff-kpi/adjustments', payload, {
-      params: { hotelId },
-    });
-    return response.data;
-  },
 };
-

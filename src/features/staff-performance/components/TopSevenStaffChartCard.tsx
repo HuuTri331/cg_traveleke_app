@@ -14,38 +14,40 @@ import {
   Legend as RechartsLegend,
 } from 'recharts';
 import {
-  ConciergeBell,
   Trophy,
   BarChart3,
   PieChart as PieChartIcon,
   Layers,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
 import type { HotelTeamStaffPerformanceResponse } from '@/services/api/analytics.api';
 import { cn } from '@/lib/utils';
+import type { StaffScoreCriterionMeta } from '../staff-score-criteria';
 
-const TOP7_SERVE_COLORS = [
-  '#059669',
+const TOP7_COLORS = [
+  '#0284C7',
   '#1E4752',
+  '#4F46E5',
   '#0D9488',
   '#E8A700',
-  '#0284C7',
-  '#4F46E5',
+  '#2563EB',
   '#64748B',
 ];
 
 type PeriodTab = 'CURRENT_MONTH' | 'PREVIOUS_MONTH' | 'COMPARE_BOTH';
 type TopChartMode = 'RANKED_BAR' | 'HORIZONTAL_BAR' | 'DOUGHNUT' | 'POLAR';
 
-export interface TopSevenInStayServingStaffChartCardProps {
+export interface TopSevenStaffChartCardProps {
+  /** Tiêu chí dùng để xếp hạng trong thẻ này. */
+  criterion: StaffScoreCriterionMeta;
   data: HotelTeamStaffPerformanceResponse | null;
   loading: boolean;
 }
 
-export function TopSevenInStayServingStaffChartCard({
+export function TopSevenStaffChartCard({
+  criterion,
   data,
   loading,
-}: TopSevenInStayServingStaffChartCardProps) {
+}: TopSevenStaffChartCardProps) {
   const [activePeriodTab, setActivePeriodTab] = useState<PeriodTab>('CURRENT_MONTH');
   const [chartMode, setChartMode] = useState<TopChartMode>('HORIZONTAL_BAR');
 
@@ -55,29 +57,29 @@ export function TopSevenInStayServingStaffChartCard({
   }, [data, activePeriodTab]);
 
   const top7List = useMemo(
-    () => activeMonthStats?.top7InStayServingStaff || [],
-    [activeMonthStats],
+    () => activeMonthStats?.topStaffByCriterion[criterion.id] || [],
+    [activeMonthStats, criterion.id],
   );
 
   const compareRows = useMemo(() => {
     if (!data) return [];
-    return data.currentMonth.top7InStayServingStaff.map((item) => ({
+    return data.currentMonth.topStaffByCriterion[criterion.id].map((item) => ({
       shortName: item.shortName,
       fullName: item.fullName,
       currentCases: item.casesCount,
       previousCases: item.previousMonthCasesCount,
     }));
-  }, [data]);
+  }, [data, criterion.id]);
 
   const circleData = useMemo(
     () => ({
       labels: top7List.map((s) => `#${s.rank} ${s.fullName}`),
       datasets: [
         {
-          label: 'Số ca phục vụ lưu trú',
+          label: `Số ca ${criterion.shortLabel}`,
           data: top7List.map((s) => s.casesCount),
           backgroundColor: top7List.map(
-            (_, idx) => TOP7_SERVE_COLORS[idx % TOP7_SERVE_COLORS.length],
+            (_, idx) => TOP7_COLORS[idx % TOP7_COLORS.length],
           ),
           borderColor: '#ffffff',
           borderWidth: 2,
@@ -85,7 +87,7 @@ export function TopSevenInStayServingStaffChartCard({
         },
       ],
     }),
-    [top7List],
+    [top7List, criterion.shortLabel],
   );
 
   const doughnutOptions: ChartOptions<'doughnut'> = useMemo(
@@ -125,17 +127,17 @@ export function TopSevenInStayServingStaffChartCard({
       labels: top7List.map((s) => `#${s.rank} ${s.shortName}`),
       datasets: [
         {
-          label: 'Số ca phục vụ khách trong kỳ lưu trú',
+          label: `Số ca ${criterion.shortLabel}`,
           data: top7List.map((s) => s.casesCount),
           backgroundColor: top7List.map(
-            (_, idx) => TOP7_SERVE_COLORS[idx % TOP7_SERVE_COLORS.length],
+            (_, idx) => TOP7_COLORS[idx % TOP7_COLORS.length],
           ),
           borderRadius: 6,
           barThickness: 20,
         },
       ],
     }),
-    [top7List],
+    [top7List, criterion.shortLabel],
   );
 
   const horizontalBarOptions: ChartOptions<'bar'> = useMemo(
@@ -162,6 +164,7 @@ export function TopSevenInStayServingStaffChartCard({
     [],
   );
 
+  const CriterionIcon = criterion.icon;
   const hasNonZeroTop = top7List.some((x) => x.casesCount > 0);
 
   return (
@@ -170,29 +173,27 @@ export function TopSevenInStayServingStaffChartCard({
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-emerald-600 text-white">
+              <span
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white"
+                style={{ backgroundColor: criterion.color }}
+              >
                 <Trophy className="h-3.5 w-3.5" />
               </span>
               <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                Top 7 nhân viên Phục vụ khách lưu trú nhiều nhất
+                Top 7: {criterion.label}
               </h3>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Độc lập hoàn toàn với luồng Tư vấn: lấy tối đa{' '}
-              <strong className="text-slate-700 dark:text-slate-200">7 nhân viên cao nhất</strong>{' '}
-              sắp xếp từ lớn về bé theo số hóa đơn thực tế làm Check-in, phục vụ lưu trú, Check-out hoặc nhận thay ca khi đồng nghiệp nghỉ ốm.
+              Xếp giảm dần theo số ca nhân viên tự tay thực hiện ở tiêu chí này.
             </p>
           </div>
-          <Badge variant="success" size="sm" className="shrink-0">
-            Top 7 Phục vụ
-          </Badge>
         </div>
 
         {/* Tab Badges */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div
             role="tablist"
-            aria-label="Chọn kỳ xem Top 7 nhân viên phục vụ lưu trú"
+            aria-label={`Chọn kỳ xem Top 7 ${criterion.shortLabel}`}
             className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 p-1"
           >
             <button
@@ -203,7 +204,7 @@ export function TopSevenInStayServingStaffChartCard({
               className={cn(
                 'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all cursor-pointer tabular-nums',
                 activePeriodTab === 'CURRENT_MONTH'
-                  ? 'bg-emerald-600 text-white shadow-2xs'
+                  ? 'bg-sky-600 text-white shadow-2xs'
                   : 'text-slate-600 dark:text-slate-300',
               )}
             >
@@ -244,7 +245,7 @@ export function TopSevenInStayServingStaffChartCard({
               {(
                 [
                   { id: 'HORIZONTAL_BAR', label: 'Xếp hạng ngang', icon: BarChart3 },
-                  { id: 'RANKED_BAR', label: 'Cột dọc', icon: ConciergeBell },
+                  { id: 'RANKED_BAR', label: 'Cột dọc', icon: CriterionIcon },
                   { id: 'DOUGHNUT', label: 'Vòng tròn', icon: PieChartIcon },
                   { id: 'POLAR', label: 'Polar', icon: Layers },
                 ] as const
@@ -258,7 +259,7 @@ export function TopSevenInStayServingStaffChartCard({
                     className={cn(
                       'inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium cursor-pointer',
                       chartMode === m.id
-                        ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                        ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-2xs'
                         : 'text-slate-500',
                     )}
                   >
@@ -286,7 +287,7 @@ export function TopSevenInStayServingStaffChartCard({
                 <XAxis dataKey="shortName" tick={{ fontSize: 11 }} interval={0} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                 <RechartsTooltip
-                  formatter={(val, name) => [`${Number(val || 0)} ca phục vụ`, String(name)]}
+                  formatter={(val, name) => [`${Number(val || 0)} ca`, String(name)]}
                 />
                 <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
                 <Bar
@@ -299,7 +300,7 @@ export function TopSevenInStayServingStaffChartCard({
                 <Bar
                   dataKey="currentCases"
                   name={`Tháng này (${data?.currentMonth.periodLabel || ''})`}
-                  fill="#059669"
+                  fill={criterion.color}
                   radius={[5, 5, 0, 0]}
                   maxBarSize={28}
                 />
@@ -307,9 +308,9 @@ export function TopSevenInStayServingStaffChartCard({
             </ResponsiveContainer>
           ) : !hasNonZeroTop ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-4">
-              <ConciergeBell className="h-9 w-9 text-slate-300 dark:text-slate-600 mb-2" />
+              <CriterionIcon className="h-9 w-9 text-slate-300 dark:text-slate-600 mb-2" />
               <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                Chưa phát sinh ca phục vụ lưu trú trong {activeMonthStats?.periodLabel || 'kỳ này'}
+                Chưa phát sinh ca nào trong {activeMonthStats?.periodLabel || 'kỳ này'}
               </p>
             </div>
           ) : chartMode === 'HORIZONTAL_BAR' ? (
@@ -324,12 +325,12 @@ export function TopSevenInStayServingStaffChartCard({
                 <XAxis dataKey="shortName" tick={{ fontSize: 11 }} interval={0} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                 <RechartsTooltip
-                  formatter={(val) => [`${Number(val || 0)} ca phục vụ`, 'Số ca phục vụ lưu trú']}
+                  formatter={(val) => [`${Number(val || 0)} ca`, criterion.shortLabel]}
                 />
                 <Bar
                   dataKey="casesCount"
-                  name="Số ca phục vụ lưu trú"
-                  fill="#059669"
+                  name={criterion.shortLabel}
+                  fill={criterion.color}
                   radius={[6, 6, 0, 0]}
                   maxBarSize={36}
                 />
@@ -346,7 +347,7 @@ export function TopSevenInStayServingStaffChartCard({
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
           <div className="bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
             <span className="font-semibold text-slate-700 dark:text-slate-200">
-              Bảng xếp hạng Top 7 Phục vụ lưu trú ({activeMonthStats?.periodLabel || '—'})
+              Bảng xếp hạng ({activeMonthStats?.periodLabel || '—'})
             </span>
             <span className="text-[11px] text-slate-500">Từ lớn về bé</span>
           </div>
@@ -356,7 +357,7 @@ export function TopSevenInStayServingStaffChartCard({
             ) : (
               top7List.map((item) => (
                 <div
-                  key={`top7-serve-${item.staffUserId}`}
+                  key={`top7-${item.staffUserId}`}
                   className="px-3.5 py-2 flex items-center justify-between gap-2"
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -366,7 +367,7 @@ export function TopSevenInStayServingStaffChartCard({
                         item.rank === 1
                           ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                           : item.rank <= 3
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
                             : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
                       )}
                     >
@@ -377,12 +378,14 @@ export function TopSevenInStayServingStaffChartCard({
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                      {item.casesCount} ca phục vụ
+                    <span className={cn('font-bold', criterion.textClass)}>
+                      {item.casesCount} ca
                     </span>
-                    <span className="text-[11px] text-slate-400">
-                      ({item.otherFlowCasesCount} ca tư vấn)
-                    </span>
+                    {activePeriodTab !== 'PREVIOUS_MONTH' && (
+                      <span className="text-[11px] text-slate-400">
+                        (tháng trước: {item.previousMonthCasesCount})
+                      </span>
+                    )}
                   </div>
                 </div>
               ))

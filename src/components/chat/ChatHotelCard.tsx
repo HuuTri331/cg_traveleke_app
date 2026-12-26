@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 
 import type { ChatHotelResult } from '@/types/chat';
+import { describeCapacity } from '@/utils/room-capacity';
 
 interface ChatHotelCardProps {
   hotel: ChatHotelResult;
@@ -77,8 +78,7 @@ export default function ChatHotelCard({ hotel }: ChatHotelCardProps) {
           <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#1E4752]/75 tabular-nums">
             <Users className="h-3.5 w-3.5 text-[#1E4752]" />
             <span>
-              Tối đa {hotel.maxAdults} người lớn
-              {hotel.maxChildren > 0 ? `, ${hotel.maxChildren} trẻ em` : ''}
+              {describeCapacity(hotel)}
             </span>
           </div>
         </div>

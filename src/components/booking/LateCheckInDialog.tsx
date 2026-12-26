@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { bookingPresenceApi } from '@/services/api/booking-presence.api';
 import { AdminBookingDetail, AdminBookingItem } from '@/services/api/booking.api';
 import { evaluateClientArrivalWindow } from '@/utils/late-arrival-window';
+import { ArrivedGuestsSection, useArrivingGuests } from '@/components/booking/ArrivedGuestCount';
 
 interface LateCheckInDialogProps {
   isOpen: boolean;
@@ -38,6 +39,8 @@ export function LateCheckInDialog({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const guests = useArrivingGuests(isOpen && booking ? String(booking.id) : null);
+
   if (!booking) return null;
 
   const isFromNoShow = booking.status === 'NO_SHOW';
@@ -55,10 +58,12 @@ export function LateCheckInDialog({
     try {
       const res = isLateFlow
         ? await bookingPresenceApi.confirmLateCheckIn(booking.id, {
+            ticketGuestCounts: guests.payload,
             note: note.trim() || undefined,
             commandId: `late_ci_${booking.id}_${Date.now()}`,
           })
         : await bookingPresenceApi.confirmArrival(booking.id, {
+            ticketGuestCounts: guests.payload,
             note: note.trim() || undefined,
             commandId: `std_ci_${booking.id}_${Date.now()}`,
           });
@@ -195,6 +200,8 @@ export function LateCheckInDialog({
           </div>
         </div>
 
+        {!isBlockedPastCutoff && <ArrivedGuestsSection guests={guests} disabled={submitting} />}
+
         {errorMsg && (
           <div className="p-3 text-xs text-rose-700 bg-rose-50 dark:bg-rose-950/30 dark:text-rose-300 rounded-xl border border-rose-200 dark:border-rose-800/60">
             {errorMsg}
@@ -249,7 +256,9 @@ export function LateCheckInDialog({
               variant={isLateFlow ? 'warning' : 'primary'}
               size="sm"
               isLoading={submitting}
-              disabled={isBlockedPastCutoff || submitting}
+              disabled={
+                isBlockedPastCutoff || submitting || guests.status === 'loading' || guests.isInvalid
+              }
               leftIcon={
                 isFromNoShow ? (
                   <RotateCcw className="h-3.5 w-3.5" />

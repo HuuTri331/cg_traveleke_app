@@ -72,7 +72,10 @@ export interface Room {
   checkInTime: string;
   checkOutTime: string;
   maxAdults: number;
+  /** Trẻ dưới 9 tuổi */
   maxChildren: number;
+  /** Tổng số người tối đa của một phòng; null ở hạng phòng cũ = người lớn + trẻ em */
+  maxGuests?: number | null;
   totalRooms: number;
   availableRooms: number;
   bedCount: number;
@@ -100,6 +103,7 @@ export interface CreateRoomInput {
   checkOutTime?: string;
   maxAdults?: number;
   maxChildren?: number;
+  maxGuests?: number;
   totalRooms?: number;
   availableRooms?: number;
   bedCount?: number;
@@ -111,6 +115,15 @@ export interface CreateRoomInput {
   status?: RoomStatus;
   serviceIds?: number[];
   serviceAssignments?: RoomServiceTierAssignmentInput[];
+}
+
+/** Kết quả sửa hạng phòng, kèm cảnh báo các chương trình có mức giảm vượt ngưỡng theo giá mới */
+export type UpdateRoomResult = Room & { promotionWarnings?: string[] };
+
+/** Giá thuê bị khoá khi hạng phòng đang có khách lưu trú hoặc chương trình giảm giá thuê phòng đang chạy */
+export interface RoomPriceEditLock {
+  locked: boolean;
+  message: string | null;
 }
 
 export type UpdateRoomInput = Partial<CreateRoomInput> & {

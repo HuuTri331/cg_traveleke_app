@@ -17,12 +17,16 @@ import {
   BookingAssignmentHistoryItem,
 } from '@/services/api/booking-assignment.api';
 import { PresenceTimeline } from '@/components/booking/PresenceTimeline';
+import { ArrivedGuestsSection, useArrivingGuests } from '@/components/booking/ArrivedGuestCount';
+import { InStayExtraGuest } from '@/components/booking/InStayExtraGuest';
+import { describeGuests, ExtraGuestInvoiceList } from '@/components/booking/ExtraGuestSurcharge';
 import { LateCheckInDialog } from '@/components/booking/LateCheckInDialog';
 import { EarlyCheckInDialog } from '@/components/booking/EarlyCheckInDialog';
 import { CheckInRoomIncidentDialog } from '@/components/booking/CheckInRoomIncidentDialog';
 import { ExpiredUnarrivedReleaseDialog } from '@/components/booking/ExpiredUnarrivedReleaseDialog';
 import { StaffLateArrivalNoticeDialog } from '@/components/booking/StaffLateArrivalNoticeDialog';
 import { OrderBatchCheckInModal } from '@/components/booking/OrderBatchCheckInModal';
+import { LargeOrderSupportPanel } from '@/components/booking/LargeOrderSupportPanel';
 import { evaluateClientArrivalWindow } from '@/utils/late-arrival-window';
 import {
   evaluateClientPaidCancellationEligibility,
@@ -50,6 +54,16 @@ import {
   cancellationApi,
   CancellationRequestItem,
 } from '@/services/api/cancellation.api';
+import {
+  CancellationTicketBreakdown,
+  EMPTY_TICKET_SELECTION,
+  RefundOutcomeModal,
+  RefundProgressNote,
+  TicketCancellationList,
+  TicketCancellationPicker,
+  TicketSelection,
+} from '@/components/booking/TicketCancellation';
+import { summarizeBookingRefund } from '@/utils/refund-progress';
 import { hotelStaffApi } from '@/services/api/hotel-staff.api';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { formatCurrency } from '@/lib/utils';
@@ -309,6 +323,10 @@ export default function BookingsPage() {
     reason: '',
     submitting: false,
   });
+
+  const [ticketSelection, setTicketSelection] = useState<TicketSelection>(EMPTY_TICKET_SELECTION);
+  const [refundOutcomeRequest, setRefundOutcomeRequest] =
+    useState<CancellationRequestItem | null>(null);
 
   // Review Cancellation Modal
   const [reviewModal, setReviewModal] = useState<{
@@ -744,6 +762,9 @@ export default function BookingsPage() {
     return req.paymentStatus !== 'PAID' && Number(req.refundAmount || 0) <= 0;
   };
 
+  const isRefundReceived = (req: CancellationRequestItem): boolean =>
+    req.refundProgress ? req.refundProgress === 'RECEIVED' : req.paymentStatus === 'REFUNDED';
+
   const canCurrentStaffReviewCancellation = (target: {
     hotelId?: string;
     handledBy?: string | null;
@@ -794,6 +815,26 @@ export default function BookingsPage() {
       reason: b.cancellationReason || 'Khách hàng yêu cầu hủy đơn đặt phòng',
       status: 'PENDING',
       refundAmount: b.cancellationRefundAmount ?? '0.00',
+      roomIncidentId: b.cancellationRoomIncidentId ?? null,
+      scope: b.cancellationScope || 'FULL',
+      tickets: b.ticketCancellations?.find(
+        (c) => String(c.requestId) === String(b.cancellationRequestId),
+      )?.tickets,
+      keptTickets: (b.orderTickets || [])
+        .filter(
+          (t) =>
+            t.ticketStatus !== 'CANCELLED' &&
+            !b.ticketCancellations?.some(
+              (c) =>
+                String(c.requestId) === String(b.cancellationRequestId) &&
+                c.tickets.some((x) => String(x.ticketId) === String(t.id)),
+            ),
+        )
+        .map((t) => ({
+          ticketId: String(t.id),
+          ticketLabel: t.ticketLabel,
+          roomTypeName: t.roomTypeName,
+        })),
       createdAt: b.cancellationRequestedAt || b.createdAt,
       updatedAt: b.cancellationRequestedAt || b.createdAt,
     };
@@ -823,6 +864,7 @@ export default function BookingsPage() {
       });
       return;
     }
+    setTicketSelection(EMPTY_TICKET_SELECTION);
     setCancellationModal({
       isOpen: true,
       booking,
@@ -862,7 +904,13 @@ export default function BookingsPage() {
   };
 
   const handleSubmitPaidCancellation = async () => {
-    if (!cancellationModal.booking || !cancellationModal.reason.trim()) return;
+    if (
+      !cancellationModal.booking ||
+      !cancellationModal.reason.trim() ||
+      !ticketSelection.isValid
+    ) {
+      return;
+    }
     const liveCheck = evaluateClientPaidCancellationEligibility(
       cancellationModal.booking,
       new Date(),
@@ -884,14 +932,12 @@ export default function BookingsPage() {
     }
     try {
       setCancellationModal((prev) => ({ ...prev, submitting: true }));
-      await cancellationApi.requestPaidBookingCancellation({
+      const result = await cancellationApi.requestPaidBookingCancellation({
         bookingId: cancellationModal.booking.id,
         reason: cancellationModal.reason.trim(),
+        ticketIds: ticketSelection.ticketIds,
       });
-      setActionNotice({
-        type: 'success',
-        message: `Đã gửi yêu cầu hủy và hoàn tiền cho đơn ${cancellationModal.booking.bookingCode}. Đang chờ Quản lý khách sạn duyệt hoàn tiền.`,
-      });
+      setActionNotice({ type: 'success', message: result.message });
       setCancellationModal({
         isOpen: false,
         booking: null,
@@ -964,17 +1010,13 @@ export default function BookingsPage() {
   const handleConfirmPaidReview = async (targetReq: CancellationRequestItem) => {
     try {
       setReviewModal((prev) => ({ ...prev, submitting: true }));
-      await cancellationApi.reviewPaidBookingCancellation(targetReq.id, {
+      const result = await cancellationApi.reviewPaidBookingCancellation(targetReq.id, {
         action: reviewModal.action,
         reviewNote: reviewModal.reviewNote.trim() || undefined,
       });
-      const code = targetReq.bookingCode || targetReq.bookingId;
       setActionNotice({
         type: 'success',
-        message:
-          reviewModal.action === 'APPROVE'
-            ? `Đã duyệt yêu cầu hủy cho đơn ${code}. Hệ thống đã giải phóng phòng và kích hoạt hoàn tiền qua VNPay.`
-            : `Đã từ chối yêu cầu hủy & hoàn tiền đơn ${code}.`,
+        message: `Đơn ${targetReq.bookingCode || targetReq.bookingId}: ${result.message}`,
       });
       setReviewModal({
         isOpen: false,
@@ -1029,6 +1071,12 @@ export default function BookingsPage() {
     }
   };
 
+  const arrivingGuests = useArrivingGuests(
+    statusActionModal.isOpen && statusActionModal.nextStatus === 'CHECKED_IN' && statusActionModal.booking
+      ? String(statusActionModal.booking.id)
+      : null,
+  );
+
   const openStatusChangeDialog = (booking: AdminBookingItem, nextStatus: string, label: string) => {
     setStatusActionModal({
       isOpen: true,
@@ -1048,6 +1096,7 @@ export default function BookingsPage() {
       setStatusActionModal((prev) => ({ ...prev, submitting: true }));
       if (statusActionModal.nextStatus === 'CHECKED_IN') {
         await bookingPresenceApi.confirmArrival(statusActionModal.booking.id, {
+          ticketGuestCounts: arrivingGuests.payload,
           note: statusActionModal.note.trim() || undefined,
         });
       } else if (statusActionModal.nextStatus === 'COMPLETED') {
@@ -1391,7 +1440,8 @@ export default function BookingsPage() {
                               </div>
                             )}
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              {b.requestedRoomCount} phòng · {b.totalGuests} khách
+                              {b.requestedRoomCount} phòng ·{' '}
+                              {describeGuests(b.totalGuests, b.extraGuestInvoices)}
                             </div>
                             {b.ticketSummary && b.ticketSummary.totalTickets > 0 && (
                               <div className="mt-1 flex flex-wrap gap-1">
@@ -1415,6 +1465,11 @@ export default function BookingsPage() {
                                   <User className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400 shrink-0" />
                                   <span className="truncate max-w-[130px]">{b.handledByName}</span>
                                 </div>
+                                {b.supportStaff && (
+                                  <div className="mt-0.5 truncate max-w-[150px] text-[11px] text-slate-600 dark:text-slate-400">
+                                    Hỗ trợ: {b.supportStaff.name || `Nhân viên #${b.supportStaff.id}`}
+                                  </div>
+                                )}
                                 <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                                   <Badge
                                     size="sm"
@@ -1518,7 +1573,9 @@ export default function BookingsPage() {
                               b.status !== 'REJECTED' ? (
                                 <>
                                   <Badge variant="warning" dot>
-                                    Chờ xác nhận hủy
+                                    {b.cancellationRoomIncidentId
+                                      ? 'Chờ khách xác nhận hoàn tiền'
+                                      : 'Chờ xác nhận hủy'}
                                   </Badge>
                                   <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
                                     Gốc: {cfg.label}
@@ -1720,22 +1777,24 @@ export default function BookingsPage() {
                                     'lễ tân phụ trách';
                                   return (
                                     <>
-                                      <Button
-                                        variant="success"
-                                        size="sm"
-                                        disabled={!canAct}
-                                        title={
-                                          canAct
-                                            ? undefined
-                                            : `Hóa đơn này thuộc trách nhiệm của ${ownerLabel}. Chỉ chính lễ tân phụ trách hóa đơn này hoặc Quản lý khách sạn mới có quyền xác nhận hủy.`
-                                        }
-                                        leftIcon={<Check className="h-3.5 w-3.5" />}
-                                        onClick={() => {
-                                          if (reqObj && canAct) handleOpenReviewModal(reqObj, 'APPROVE');
-                                        }}
-                                      >
-                                        {isBookingUnpaid(b) ? 'Xác nhận cho hủy' : 'Chấp nhận hủy đơn'}
-                                      </Button>
+                                      {!b.cancellationRoomIncidentId && (
+                                        <Button
+                                          variant="success"
+                                          size="sm"
+                                          disabled={!canAct}
+                                          title={
+                                            canAct
+                                              ? undefined
+                                              : `Hóa đơn này thuộc trách nhiệm của ${ownerLabel}. Chỉ chính lễ tân phụ trách hóa đơn này hoặc Quản lý khách sạn mới có quyền xác nhận hủy.`
+                                          }
+                                          leftIcon={<Check className="h-3.5 w-3.5" />}
+                                          onClick={() => {
+                                            if (reqObj && canAct) handleOpenReviewModal(reqObj, 'APPROVE');
+                                          }}
+                                        >
+                                          {isBookingUnpaid(b) ? 'Xác nhận cho hủy' : 'Chấp nhận hủy đơn'}
+                                        </Button>
+                                      )}
                                       <Button
                                         variant="danger"
                                         size="sm"
@@ -1750,7 +1809,7 @@ export default function BookingsPage() {
                                           if (reqObj && canAct) handleOpenReviewModal(reqObj, 'REJECT');
                                         }}
                                       >
-                                        Từ chối hủy
+                                        {b.cancellationRoomIncidentId ? 'Rút yêu cầu hoàn tiền' : 'Từ chối hủy'}
                                       </Button>
                                     </>
                                   );
@@ -2339,8 +2398,13 @@ export default function BookingsPage() {
                                     {formatCurrency(Number(req.refundAmount || 0))}
                                   </span>
                                   <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                    Hoàn tiền VNPay
+                                    {req.scope === 'PARTIAL'
+                                      ? `Hủy ${req.tickets?.map((t) => t.ticketLabel).join(', ')}`
+                                      : 'Hủy toàn bộ đơn'}
                                   </span>
+                                  {req.status === 'APPROVED' && (
+                                    <RefundProgressNote progress={req.refundProgress} />
+                                  )}
                                 </div>
                               )}
                             </td>
@@ -2352,7 +2416,9 @@ export default function BookingsPage() {
                                   req.status === 'PENDING'
                                     ? 'warning'
                                     : req.status === 'APPROVED'
-                                      ? 'success'
+                                      ? unpaidReq || isRefundReceived(req)
+                                        ? 'success'
+                                        : 'warning'
                                       : 'danger'
                                 }
                               >
@@ -2363,7 +2429,9 @@ export default function BookingsPage() {
                                   : req.status === 'APPROVED'
                                     ? unpaidReq
                                       ? 'Đã hủy bỏ • Đã trả phòng & DV'
-                                      : 'Đã hủy • Đã hoàn tiền'
+                                      : isRefundReceived(req)
+                                        ? 'Đã hủy • Tiền đã về khách'
+                                        : 'Đã hủy • Đang hoàn tiền'
                                     : req.status === 'REJECTED'
                                       ? 'Đã từ chối hủy'
                                       : translateBookingStatusVi(req.status)}
@@ -2405,6 +2473,18 @@ export default function BookingsPage() {
                                 >
                                   Hóa đơn
                                 </Button>
+                                {req.status === 'APPROVED' &&
+                                  (req.refundProgress === 'NEEDS_STAFF' ||
+                                    req.refundProgress === 'PROCESSING') &&
+                                  canCurrentStaffReviewCancellation(req) && (
+                                    <Button
+                                      variant={req.refundProgress === 'NEEDS_STAFF' ? 'primary' : 'outline'}
+                                      size="sm"
+                                      onClick={() => setRefundOutcomeRequest(req)}
+                                    >
+                                      Xác nhận kết quả hoàn tiền
+                                    </Button>
+                                  )}
                                 {req.status === 'PENDING' ? (
                                   (() => {
                                     const canActReq = canCurrentStaffReviewCancellation(req);
@@ -2414,22 +2494,24 @@ export default function BookingsPage() {
                                       'lễ tân phụ trách hóa đơn';
                                     return (
                                       <>
-                                        <Button
-                                          variant="success"
-                                          size="sm"
-                                          disabled={!canActReq}
-                                          title={
-                                            canActReq
-                                              ? undefined
-                                              : `Hóa đơn này thuộc trách nhiệm của ${ownerName}. Chỉ chính nhân viên lễ tân phục vụ đơn này hoặc Quản lý khách sạn mới có quyền hủy đơn.`
-                                          }
-                                          leftIcon={<Check className="h-3.5 w-3.5" />}
-                                          onClick={() => {
-                                            if (canActReq) handleOpenReviewModal(req, 'APPROVE');
-                                          }}
-                                        >
-                                          {unpaidReq ? 'Xác nhận cho hủy' : 'Chấp nhận hủy đơn'}
-                                        </Button>
+                                        {!req.roomIncidentId && (
+                                          <Button
+                                            variant="success"
+                                            size="sm"
+                                            disabled={!canActReq}
+                                            title={
+                                              canActReq
+                                                ? undefined
+                                                : `Hóa đơn này thuộc trách nhiệm của ${ownerName}. Chỉ chính nhân viên lễ tân phục vụ đơn này hoặc Quản lý khách sạn mới có quyền hủy đơn.`
+                                            }
+                                            leftIcon={<Check className="h-3.5 w-3.5" />}
+                                            onClick={() => {
+                                              if (canActReq) handleOpenReviewModal(req, 'APPROVE');
+                                            }}
+                                          >
+                                            {unpaidReq ? 'Xác nhận cho hủy' : 'Chấp nhận hủy đơn'}
+                                          </Button>
+                                        )}
                                         <Button
                                           variant="danger"
                                           size="sm"
@@ -2444,7 +2526,7 @@ export default function BookingsPage() {
                                             if (canActReq) handleOpenReviewModal(req, 'REJECT');
                                           }}
                                         >
-                                          Từ chối
+                                          {req.roomIncidentId ? 'Rút yêu cầu' : 'Từ chối'}
                                         </Button>
                                       </>
                                     );
@@ -2634,7 +2716,9 @@ export default function BookingsPage() {
                 selectedBookingDetail.status !== 'REJECTED' ? (
                   <>
                     <Badge variant="warning" dot>
-                      Chờ xác nhận hủy
+                      {selectedBookingDetail.cancellationRoomIncidentId
+                        ? 'Chờ khách xác nhận hoàn tiền'
+                        : 'Chờ xác nhận hủy'}
                     </Badge>
                     <Badge
                       variant={STATUS_CONFIG[selectedBookingDetail.status]?.variant || 'neutral'}
@@ -2667,20 +2751,28 @@ export default function BookingsPage() {
                       <h4 className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 text-xs sm:text-sm">
                         <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
                         <span>
-                          {isBookingUnpaid(selectedBookingDetail)
-                            ? 'Khách hàng gửi yêu cầu hủy đơn chưa thanh toán — Chờ lễ tân xác nhận'
-                            : 'Yêu cầu hủy đơn đã thanh toán — Chờ quản lý duyệt hoàn tiền VNPay'}
+                          {selectedBookingDetail.cancellationRoomIncidentId
+                            ? 'Phòng gặp sự cố, hết phòng cùng hạng để đổi: chờ khách xác nhận hoàn tiền'
+                            : isBookingUnpaid(selectedBookingDetail)
+                              ? 'Khách hàng gửi yêu cầu hủy đơn chưa thanh toán — Chờ lễ tân xác nhận'
+                              : 'Yêu cầu hủy vé đã thanh toán — Chờ lễ tân phụ trách hoặc quản lý xác nhận'}
                         </span>
                       </h4>
                       <p className="text-xs text-amber-900/85 dark:text-amber-200/85 leading-relaxed">
-                        {isBookingUnpaid(selectedBookingDetail)
+                        {selectedBookingDetail.cancellationRoomIncidentId
+                          ? `Hoàn ${formatCurrency(Number(selectedBookingDetail.cancellationRefundAmount || 0))}. Nhờ khách mở đơn trong mục Lịch sử đặt phòng và bấm "Đồng ý hoàn tiền", hệ thống sẽ tự hủy phòng và gửi lệnh hoàn sang VNPay.`
+                          : isBookingUnpaid(selectedBookingDetail)
                           ? 'Khi lễ tân bấm "Xác nhận cho hủy", toàn bộ phòng khách đã chọn trong hóa đơn sẽ trả về vị trí trống ngay lập tức, dịch vụ đi kèm được hoàn trả nguyên trạng và hóa đơn chuyển sang trạng thái Đã hủy bỏ.'
-                          : 'Khi quản lý duyệt hủy đơn, phòng được giải phóng về trạng thái trống và kích hoạt hoàn tiền qua cổng VNPay.'}
+                          : 'Khi xác nhận, phòng của các vé bị hủy được trả trống và hệ thống gửi lệnh hoàn sang VNPay. Chỉ khi tiền về tài khoản khách mới báo hoàn thành công.'}
                       </p>
                       <div className="text-[11px] text-slate-800 dark:text-slate-200 bg-white/85 dark:bg-slate-900/75 rounded-lg border border-amber-200 dark:border-amber-800/60 p-2.5 space-y-0.5 tabular-nums">
                         {selectedBookingDetail.cancellationReason && (
                           <p>
-                            <strong>Lý do hủy khách gửi:</strong> {selectedBookingDetail.cancellationReason}
+                            <strong>
+                              {selectedBookingDetail.cancellationRoomIncidentId
+                                ? 'Lý do hoàn tiền:'
+                                : 'Lý do hủy khách gửi:'}
+                            </strong> {selectedBookingDetail.cancellationReason}
                           </p>
                         )}
                         {selectedBookingDetail.cancellationRequestedByName && (
@@ -2711,24 +2803,26 @@ export default function BookingsPage() {
                         'lễ tân phụ trách';
                       return (
                         <div className="shrink-0 flex items-center gap-2">
-                          <Button
-                            size="sm"
-                            variant="success"
-                            disabled={!canActDetail}
-                            title={
-                              canActDetail
-                                ? undefined
-                                : `Chỉ ${ownerLabel} (người phụ trách phục vụ hóa đơn này) hoặc Quản lý khách sạn mới có quyền xác nhận hủy.`
-                            }
-                            leftIcon={<Check className="h-3.5 w-3.5" />}
-                            onClick={() => {
-                              if (reqObj && canActDetail) handleOpenReviewModal(reqObj, 'APPROVE');
-                            }}
-                          >
-                            {isBookingUnpaid(selectedBookingDetail)
-                              ? 'Xác nhận cho hủy'
-                              : 'Chấp nhận hủy đơn'}
-                          </Button>
+                          {!selectedBookingDetail.cancellationRoomIncidentId && (
+                            <Button
+                              size="sm"
+                              variant="success"
+                              disabled={!canActDetail}
+                              title={
+                                canActDetail
+                                  ? undefined
+                                  : `Chỉ ${ownerLabel} (người phụ trách phục vụ hóa đơn này) hoặc Quản lý khách sạn mới có quyền xác nhận hủy.`
+                              }
+                              leftIcon={<Check className="h-3.5 w-3.5" />}
+                              onClick={() => {
+                                if (reqObj && canActDetail) handleOpenReviewModal(reqObj, 'APPROVE');
+                              }}
+                            >
+                              {isBookingUnpaid(selectedBookingDetail)
+                                ? 'Xác nhận cho hủy'
+                                : 'Chấp nhận hủy đơn'}
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="danger"
@@ -2743,7 +2837,9 @@ export default function BookingsPage() {
                               if (reqObj && canActDetail) handleOpenReviewModal(reqObj, 'REJECT');
                             }}
                           >
-                            Từ chối hủy
+                            {selectedBookingDetail.cancellationRoomIncidentId
+                              ? 'Rút yêu cầu hoàn tiền'
+                              : 'Từ chối hủy'}
                           </Button>
                         </div>
                       );
@@ -2751,6 +2847,11 @@ export default function BookingsPage() {
                   </div>
                 </div>
               )}
+
+            <TicketCancellationList
+              items={selectedBookingDetail.ticketCancellations}
+              className="text-slate-700 dark:text-slate-300"
+            />
 
             {selectedBookingDetail.status === 'CANCELLED' && (
               <div className="rounded-xl border border-slate-300 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60 space-y-2.5 tabular-nums">
@@ -2793,9 +2894,11 @@ export default function BookingsPage() {
                   )}
                   <p>
                     <strong>Số tiền hoàn / đối soát:</strong>{' '}
-                    {Number(selectedBookingDetail.cancellationRefundAmount || 0) > 0
-                      ? `${formatCurrency(Number(selectedBookingDetail.cancellationRefundAmount))} (Hoàn VNPay)`
-                      : '0 ₫ (Đơn chưa thanh toán)'}
+                    {(() => {
+                      const refund = summarizeBookingRefund(selectedBookingDetail);
+                      if (refund.amount <= 0) return '0 ₫ (Đơn chưa thanh toán)';
+                      return `${formatCurrency(refund.amount)} (${refund.received ? 'tiền đã về khách' : 'đang hoàn, tiền chưa về khách'})`;
+                    })()}
                   </p>
                   {selectedBookingDetail.cancellationReviewNote && (
                     <p className="sm:col-span-2">
@@ -2881,7 +2984,10 @@ export default function BookingsPage() {
                   </p>
                   <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                     Quy mô: {selectedBookingDetail.requestedRoomCount} phòng ·{' '}
-                    {selectedBookingDetail.totalGuests} khách
+                    {describeGuests(
+                      selectedBookingDetail.totalGuests,
+                      selectedBookingDetail.extraGuestInvoices,
+                    )}
                   </p>
                   <p className="text-slate-600 dark:text-slate-400 mt-0.5 font-medium inline-flex items-center gap-1 flex-wrap">
                     <span>Nhận: {new Date(selectedBookingDetail.checkInAt).toLocaleDateString('vi-VN')}</span>
@@ -2973,6 +3079,19 @@ export default function BookingsPage() {
                     KPI các thao tác trước đó.
                   </span>
                 </p>
+              )}
+
+              {selectedBookingDetail.requestedRoomCount > 1 && (
+                <LargeOrderSupportPanel
+                  key={selectedBookingDetail.id}
+                  bookingId={String(selectedBookingDetail.id)}
+                  refreshKey={`${selectedBookingDetail.status}:${selectedBookingDetail.handledBy}:${(
+                    selectedBookingDetail.orderTickets || []
+                  )
+                    .map((t) => t.ticketStatus)
+                    .join(',')}`}
+                  onChanged={fetchBookings}
+                />
               )}
             </div>
 
@@ -3398,6 +3517,31 @@ export default function BookingsPage() {
                     </div>
                   </div>
                 )}
+
+              {selectedBookingDetail.status === 'CHECKED_IN' && (
+                <InStayExtraGuest
+                  key={selectedBookingDetail.id}
+                  bookingId={String(selectedBookingDetail.id)}
+                  hotelId={String(selectedBookingDetail.hotelId)}
+                  onChanged={() => {
+                    void handleOpenDetail(selectedBookingDetail.id);
+                    void fetchBookings();
+                  }}
+                />
+              )}
+
+              {(selectedBookingDetail.extraGuestInvoices?.length ?? 0) > 0 && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-700">
+                  <ExtraGuestInvoiceList
+                    invoices={selectedBookingDetail.extraGuestInvoices}
+                    viewer="staff"
+                    onChanged={() => {
+                      void handleOpenDetail(selectedBookingDetail.id);
+                      void fetchBookings();
+                    }}
+                  />
+                </div>
+              )}
 
               {Array.isArray(selectedBookingDetail.inStayServiceInvoices) &&
                 selectedBookingDetail.inStayServiceInvoices.length > 0 && (
@@ -3833,6 +3977,23 @@ export default function BookingsPage() {
             .
           </p>
 
+          {statusActionModal.nextStatus === 'CHECKED_IN' && (
+            <ArrivedGuestsSection guests={arrivingGuests} disabled={statusActionModal.submitting} />
+          )}
+
+          {statusActionModal.nextStatus === 'COMPLETED' && statusActionModal.booking && (
+            <p className="rounded-xl border border-slate-200 p-3.5 tabular-nums text-slate-700 dark:border-slate-800 dark:text-slate-300">
+              Trả phòng lần này:{' '}
+              <strong className="text-slate-900 dark:text-slate-100">
+                {statusActionModal.booking.ticketSummary?.inHouseGuestCount ??
+                  statusActionModal.booking.totalGuests}{' '}
+                khách rời đi
+              </strong>
+              {statusActionModal.booking.ticketSummary &&
+                `, trả ${statusActionModal.booking.ticketSummary.checkedInCount} phòng`}
+            </p>
+          )}
+
           {statusActionModal.nextStatus === 'COMPLETED' && (
             <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/50">
               <div>
@@ -3900,6 +4061,10 @@ export default function BookingsPage() {
               variant="primary"
               size="sm"
               isLoading={statusActionModal.submitting}
+              disabled={
+                statusActionModal.nextStatus === 'CHECKED_IN' &&
+                (arrivingGuests.status === 'loading' || arrivingGuests.isInvalid)
+              }
               onClick={handleConfirmStatusChange}
             >
               Xác nhận thay đổi
@@ -4141,9 +4306,20 @@ export default function BookingsPage() {
             <p className="mt-1 leading-relaxed">
               {isBookingUnpaid(cancellationModal.booking)
                 ? 'Đơn đặt phòng này chưa thu tiền (0 ₫). Sau khi ghi nhận yêu cầu hủy, lễ tân khách sạn có thể bấm xác nhận cho hủy để trả phòng trống và khôi phục nguyên trạng dịch vụ ngay lập tức.'
-                : 'Sau khi gửi yêu cầu, Quản lý khách sạn hoặc Quản trị viên sẽ thẩm định. Khi được phê duyệt, quỹ phòng giữ được giải phóng ngay và hệ thống tự động thực hiện lệnh hoàn tiền qua cổng VNPay.'}
+                : 'Chọn hủy toàn bộ hoặc chỉ một số vé. Yêu cầu cần lễ tân phụ trách hoặc quản lý đọc và xác nhận, sau đó hệ thống mới trả phòng và gửi lệnh hoàn sang VNPay.'}
             </p>
           </div>
+
+          {cancellationModal.booking && !isBookingUnpaid(cancellationModal.booking) && (
+            <div className="text-slate-700 dark:text-slate-300">
+              <TicketCancellationPicker
+                key={cancellationModal.booking.id}
+                bookingId={cancellationModal.booking.id}
+                disabled={cancellationModal.submitting}
+                onChange={setTicketSelection}
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -4172,7 +4348,10 @@ export default function BookingsPage() {
             <Button
               variant="danger"
               size="sm"
-              disabled={!cancellationModal.reason.trim()}
+              disabled={
+                !cancellationModal.reason.trim() ||
+                (!isBookingUnpaid(cancellationModal.booking) && !ticketSelection.isValid)
+              }
               isLoading={cancellationModal.submitting}
               onClick={
                 isBookingUnpaid(cancellationModal.booking)
@@ -4200,7 +4379,9 @@ export default function BookingsPage() {
             ? isCancellationReqUnpaid(reviewModal.request)
               ? 'Xác Nhận Cho Hủy Đơn Đặt Phòng Chưa Thanh Toán'
               : 'Duyệt Hủy Đơn & Kích Hoạt Hoàn Tiền VNPay'
-            : 'Từ Chối Yêu Cầu Hủy Đơn Đặt Phòng'
+            : reviewModal.request?.roomIncidentId
+              ? 'Rút Lại Yêu Cầu Hoàn Tiền'
+              : 'Từ Chối Yêu Cầu Hủy Đơn Đặt Phòng'
         }
         subtitle={`Mã đơn: ${reviewModal.request?.bookingCode || reviewModal.request?.bookingId}`}
         maxWidth="md"
@@ -4226,18 +4407,25 @@ export default function BookingsPage() {
               </div>
             ) : (
               <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                Bạn sắp phê duyệt hủy đơn đặt phòng đã thanh toán này. Trạng thái đơn sẽ chuyển sang{' '}
-                <strong className="text-rose-600 dark:text-rose-400">Đã hủy bỏ</strong>, giải phóng phòng cùng dịch vụ về trạng thái trống khả dụng và kích hoạt hoàn tiền{' '}
+                Kiểm tra lại các vé và số tiền dưới đây. Khi xác nhận, phòng và dịch vụ của các vé này được trả trống và lệnh hoàn{' '}
                 <strong className="text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
                   {formatCurrency(Number(reviewModal.request?.refundAmount || 0))}
                 </strong>{' '}
-                qua VNPay.
+                được gửi sang VNPay. Khách chỉ nhận thông báo thành công khi tiền đã về tài khoản.
               </p>
             )
+          ) : reviewModal.request?.roomIncidentId ? (
+            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+              Khách sẽ không còn thấy yêu cầu xác nhận hoàn tiền này. Đơn giữ nguyên để bạn đổi phòng cùng hạng hoặc lập lại yêu cầu.
+            </p>
           ) : (
             <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
               Bạn sắp từ chối yêu cầu hủy đơn này. Đơn đặt phòng sẽ thoát trạng thái <em>Chờ xác nhận hủy</em> và giữ nguyên trạng thái trước đó để khách hàng tiếp tục thanh toán hoặc lưu trú.
             </p>
+          )}
+
+          {reviewModal.request && !isCancellationReqUnpaid(reviewModal.request) && (
+            <CancellationTicketBreakdown request={reviewModal.request} />
           )}
 
           <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 space-y-1">
@@ -4291,11 +4479,27 @@ export default function BookingsPage() {
                 ? isCancellationReqUnpaid(reviewModal.request)
                   ? 'Xác nhận cho hủy đơn'
                   : 'Xác nhận duyệt hoàn tiền'
-                : 'Xác nhận từ chối hủy'}
+                : reviewModal.request?.roomIncidentId
+                  ? 'Rút lại yêu cầu'
+                  : 'Xác nhận từ chối hủy'}
             </Button>
           </div>
         </div>
       </Modal>
+
+      {refundOutcomeRequest && (
+        <RefundOutcomeModal
+          key={refundOutcomeRequest.id}
+          request={refundOutcomeRequest}
+          onClose={() => setRefundOutcomeRequest(null)}
+          onDone={(message) => {
+            setRefundOutcomeRequest(null);
+            setActionNotice({ type: 'success', message });
+            fetchCancellations();
+            fetchBookings();
+          }}
+        />
+      )}
 
       {/* ======================================================== */}
       {/* MODAL 6: LỊCH SỬ PHÂN CÔNG NHÂN SỰ */}

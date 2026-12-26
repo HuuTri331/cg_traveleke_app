@@ -12,6 +12,8 @@ export interface InvoiceCartRoomItem {
   childrenCount: number;
   maxAdults: number;
   maxChildren: number;
+  /** Giỏ lưu từ trước chưa có trường này */
+  maxGuests?: number | null;
   availableRooms?: number;
   bedCount?: number;
   bedType?: string;

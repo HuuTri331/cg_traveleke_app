@@ -5,7 +5,9 @@ import {
   Room,
   RoomAssignedService,
   RoomImage,
+  RoomPriceEditLock,
   UpdateRoomInput,
+  UpdateRoomResult,
 } from '@/types/room';
 import { PaginatedResponse } from '@/types/common';
 import type { RoomService } from './services.api';
@@ -54,9 +56,15 @@ export const roomsApi = {
     return res.data;
   },
 
+  // Xem giá thuê của hạng phòng có đang bị khoá sửa không
+  getPriceEditLock: async (id: string | number): Promise<RoomPriceEditLock> => {
+    const res = await apiClient.get<RoomPriceEditLock>(`/rooms/${id}/price-edit-lock`);
+    return res.data;
+  },
+
   // Cập nhật thông tin phòng
-  update: async (id: string | number, data: UpdateRoomInput): Promise<Room> => {
-    const res = await apiClient.patch<Room>(`/rooms/${id}`, data);
+  update: async (id: string | number, data: UpdateRoomInput): Promise<UpdateRoomResult> => {
+    const res = await apiClient.patch<UpdateRoomResult>(`/rooms/${id}`, data);
     return res.data;
   },
 

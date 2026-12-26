@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import Link from 'next/link';
+import { DiscountReviewNotice } from '@/components/promotions/DiscountReviewNotice';
 import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -41,6 +43,7 @@ function extractApiErrMsg(err: unknown, fallback: string): string {
 export default function RoomsPage() {
   const { user, isAdmin } = useAuth();
   const [managedHotelIds, setManagedHotelIds] = useState<string[]>([]);
+  const [promotionWarnings, setPromotionWarnings] = useState<string[]>([]);
 
   const {
     rooms,
@@ -207,6 +210,24 @@ export default function RoomsPage() {
         }
       />
 
+      <DiscountReviewNotice
+        warnings={promotionWarnings}
+        action={
+          <div className="flex gap-4 pt-1 font-semibold">
+            <Link href="/promotions" className="underline">
+              Đi tới chương trình giảm giá
+            </Link>
+            <button
+              type="button"
+              onClick={() => setPromotionWarnings([])}
+              className="underline cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+        }
+      />
+
       <RoomTable
         rooms={rooms}
         hotels={hotels}
@@ -242,7 +263,10 @@ export default function RoomsPage() {
         hotels={manageableHotels.length > 0 ? manageableHotels : hotels}
         isOpen={editModalOpen}
         onClose={() => setEditModalOpen(false)}
-        onSuccess={refresh}
+        onSuccess={(warnings) => {
+          setPromotionWarnings(warnings);
+          refresh();
+        }}
       />
 
       <RoomDetailModal

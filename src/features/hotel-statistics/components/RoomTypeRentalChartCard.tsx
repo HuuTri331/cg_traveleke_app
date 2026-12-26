@@ -21,7 +21,6 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Minus,
-  Info,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import type { HotelRoomTypeRentalComparisonResponse } from '@/services/api/analytics.api';
@@ -39,7 +38,13 @@ const ROOM_CHART_COLORS = [
 ];
 
 type PeriodTab = 'CURRENT_MONTH' | 'PREVIOUS_MONTH' | 'COMPARE_BOTH';
-type RoomRentalChartMode = 'STACKED_BAR' | 'DOUGHNUT' | 'HORIZONTAL_BAR' | 'POLAR';
+type RoomRentalChartMode = 'BAR' | 'DOUGHNUT' | 'HORIZONTAL_BAR' | 'POLAR';
+type RoomRentalMetric = 'ROOMS' | 'NIGHTS';
+
+const METRICS = {
+  ROOMS: { key: 'totalRentedRoomsCount', unit: 'phòng', label: 'Số phòng được thuê' },
+  NIGHTS: { key: 'totalRentedRoomNights', unit: 'đêm', label: 'Số đêm trong tháng' },
+} as const;
 
 export interface RoomTypeRentalChartCardProps {
   data: HotelRoomTypeRentalComparisonResponse | null;
@@ -49,43 +54,44 @@ export interface RoomTypeRentalChartCardProps {
 export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCardProps) {
   // Mặc định hiển thị Tháng hiện tại trước; Quản lý click Tab Badge để chuyển xem Tháng trước
   const [activePeriodTab, setActivePeriodTab] = useState<PeriodTab>('CURRENT_MONTH');
-  const [chartMode, setChartMode] = useState<RoomRentalChartMode>('STACKED_BAR');
+  const [chartMode, setChartMode] = useState<RoomRentalChartMode>('BAR');
+  const [metric, setMetric] = useState<RoomRentalMetric>('ROOMS');
+  const { key: metricKey, unit: metricUnit, label: metricLabel } = METRICS[metric];
 
   const activeMonthStats = useMemo(() => {
     if (!data) return null;
     return activePeriodTab === 'PREVIOUS_MONTH' ? data.previousMonth : data.currentMonth;
   }, [data, activePeriodTab]);
 
-  const prevByRoomId = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const r of data?.previousMonth.roomTypes || []) {
-      map.set(r.roomTypeId, r.totalRentedRoomsCount);
-    }
-    return map;
-  }, [data?.previousMonth.roomTypes]);
+  const prevByRoomId = useMemo(
+    () => new Map((data?.previousMonth.roomTypes || []).map((r) => [r.roomTypeId, r])),
+    [data?.previousMonth.roomTypes],
+  );
 
-  const comparisonRows = useMemo(() => {
-    const currList = data?.currentMonth.roomTypes || [];
-    return currList.map((r) => ({
-      roomTypeId: r.roomTypeId,
-      roomTypeName: r.roomTypeName,
-      currentCount: r.totalRentedRoomsCount,
-      previousCount: prevByRoomId.get(r.roomTypeId) ?? 0,
-    }));
-  }, [data?.currentMonth.roomTypes, prevByRoomId]);
+  const comparisonRows = useMemo(
+    () =>
+      (data?.currentMonth.roomTypes || []).map((r) => ({
+        roomTypeName: r.roomTypeName,
+        currentCount: r[metricKey],
+        previousCount: prevByRoomId.get(r.roomTypeId)?.[metricKey] ?? 0,
+      })),
+    [data?.currentMonth.roomTypes, prevByRoomId, metricKey],
+  );
 
   const activeRoomTypes = useMemo(
     () => activeMonthStats?.roomTypes || [],
     [activeMonthStats?.roomTypes],
   );
 
+  const activeTotal = activeMonthStats?.[metricKey] ?? 0;
+
   const circleData = useMemo(
     () => ({
       labels: activeRoomTypes.map((r) => r.roomTypeName),
       datasets: [
         {
-          label: 'Số lượng phòng đã đặt thuê',
-          data: activeRoomTypes.map((r) => r.totalRentedRoomsCount),
+          label: metricLabel,
+          data: activeRoomTypes.map((r) => r[metricKey]),
           backgroundColor: activeRoomTypes.map(
             (_, idx) => ROOM_CHART_COLORS[idx % ROOM_CHART_COLORS.length],
           ),
@@ -95,7 +101,7 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
         },
       ],
     }),
-    [activeRoomTypes],
+    [activeRoomTypes, metricKey, metricLabel],
   );
 
   const doughnutOptions: ChartOptions<'doughnut'> = useMemo(
@@ -112,15 +118,14 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
           callbacks: {
             label: (ctx) => {
               const val = Number(ctx.parsed || 0);
-              const total = activeMonthStats?.totalRentedRoomsCount || 0;
-              const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
-              return ` ${ctx.label}: ${val} phòng (${pct}%)`;
+              const pct = activeTotal > 0 ? ((val / activeTotal) * 100).toFixed(1) : '0.0';
+              return ` ${ctx.label}: ${val} ${metricUnit} (${pct}%)`;
             },
           },
         },
       },
     }),
-    [activeMonthStats?.totalRentedRoomsCount],
+    [activeTotal, metricUnit],
   );
 
   const polarOptions: ChartOptions<'polarArea'> = useMemo(
@@ -134,7 +139,7 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
         },
       },
       scales: {
-        r: { ticks: { stepSize: 1, font: { size: 10 } } },
+        r: { ticks: { precision: 0, font: { size: 10 } } },
       },
     }),
     [],
@@ -145,22 +150,15 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
       labels: activeRoomTypes.map((r) => r.roomTypeName),
       datasets: [
         {
-          label: 'Đã hoàn tất thủ tục Check-in',
-          data: activeRoomTypes.map((r) => r.checkedInRoomsCount),
+          label: metricLabel,
+          data: activeRoomTypes.map((r) => r[metricKey]),
           backgroundColor: '#1E4752',
-          borderRadius: 5,
-          barThickness: 18,
-        },
-        {
-          label: 'Đã thanh toán không hủy & qua giờ Check-in (Trễ / No-show)',
-          data: activeRoomTypes.map((r) => r.lateOrNoShowRoomsCount),
-          backgroundColor: '#E8A700',
           borderRadius: 5,
           barThickness: 18,
         },
       ],
     }),
-    [activeRoomTypes],
+    [activeRoomTypes, metricKey, metricLabel],
   );
 
   const horizontalBarOptions: ChartOptions<'bar'> = useMemo(
@@ -176,12 +174,10 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
       },
       scales: {
         x: {
-          stacked: true,
-          ticks: { stepSize: 1 },
+          ticks: { precision: 0 },
           grid: { color: 'rgba(148, 163, 184, 0.16)' },
         },
         y: {
-          stacked: true,
           grid: { display: false },
         },
       },
@@ -204,11 +200,9 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
               </h2>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Chỉ tính hóa đơn đã qua giai đoạn{' '}
-              <strong className="text-slate-700 dark:text-slate-200">Check-in nhận phòng</strong>,
-              hoặc đơn đã thanh toán không hủy đã qua giờ check-in (trễ /{' '}
-              <strong className="text-slate-700 dark:text-slate-200">No-show</strong>). Loại trừ đơn
-              hủy, hết hạn, chưa thanh toán hoặc chưa tới giờ check-in.
+              Tính mọi phòng khách đã đặt và không hủy: cộng khi khách check-in, hoặc khi hết lịch trả phòng
+              mà khách <strong className="text-slate-700 dark:text-slate-200">không đến</strong>. Khách
+              ở qua 2 tháng thì mỗi tháng tính đúng số đêm của tháng đó.
             </p>
           </div>
           <BedDouble className="h-5 w-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
@@ -242,7 +236,7 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                     : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300',
                 )}
               >
-                {data?.currentMonth.totalRentedRoomsCount ?? 0} phòng
+                {data?.currentMonth[metricKey] ?? 0} {metricUnit}
               </span>
             </button>
 
@@ -267,7 +261,7 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                     : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300',
                 )}
               >
-                {data?.previousMonth.totalRentedRoomsCount ?? 0} phòng
+                {data?.previousMonth[metricKey] ?? 0} {metricUnit}
               </span>
             </button>
 
@@ -287,12 +281,40 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
             </button>
           </div>
 
+          <div
+            role="group"
+            aria-label="Chọn số liệu trên biểu đồ"
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs"
+          >
+            {(
+              [
+                { id: 'ROOMS', label: 'Số phòng' },
+                { id: 'NIGHTS', label: 'Số đêm' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={metric === m.id}
+                onClick={() => setMetric(m.id)}
+                className={cn(
+                  'rounded-lg px-2 py-1 font-semibold transition-all cursor-pointer',
+                  metric === m.id
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+                )}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
           {/* Bộ chuyển đổi kiểu biểu đồ */}
           {activePeriodTab !== 'COMPARE_BOTH' && (
             <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs">
               {(
                 [
-                  { id: 'STACKED_BAR', label: 'Cột', icon: BarChart3 },
+                  { id: 'BAR', label: 'Cột', icon: BarChart3 },
                   { id: 'DOUGHNUT', label: 'Vành khuyên', icon: PieChartIcon },
                   { id: 'HORIZONTAL_BAR', label: 'Thanh ngang', icon: Layers },
                   { id: 'POLAR', label: 'Cực', icon: PieChartIcon },
@@ -341,7 +363,7 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                       <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                       <RechartsTooltip
                         formatter={(val: unknown, name: unknown) => [
-                          `${Number(val || 0)} phòng`,
+                          `${Number(val || 0)} ${metricUnit}`,
                           String(name || ''),
                         ]}
                       />
@@ -368,7 +390,7 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                   </div>
                 ) : (
                   <>
-                    {chartMode === 'STACKED_BAR' && (
+                    {chartMode === 'BAR' && (
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart
                           data={activeRoomTypes}
@@ -379,23 +401,15 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                           <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                           <RechartsTooltip
                             formatter={(val: unknown, name: unknown) => [
-                              `${Number(val || 0)} phòng`,
+                              `${Number(val || 0)} ${metricUnit}`,
                               String(name || ''),
                             ]}
                           />
                           <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
                           <Bar
-                            dataKey="checkedInRoomsCount"
-                            stackId="rented"
-                            name="Đã qua thủ tục Check-in"
+                            dataKey={metricKey}
+                            name={metricLabel}
                             fill="#1E4752"
-                            maxBarSize={44}
-                          />
-                          <Bar
-                            dataKey="lateOrNoShowRoomsCount"
-                            stackId="rented"
-                            name="Đã thanh toán không hủy & qua giờ Check-in (Trễ / No-show)"
-                            fill="#E8A700"
                             radius={[5, 5, 0, 0]}
                             maxBarSize={44}
                           />
@@ -404,7 +418,7 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                     )}
 
                     {chartMode === 'DOUGHNUT' &&
-                      ((activeMonthStats?.totalRentedRoomsCount ?? 0) > 0 ? (
+                      (activeTotal > 0 ? (
                         <div className="relative h-full w-full flex items-center justify-center">
                           <Doughnut data={circleData} options={doughnutOptions} />
                           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-10">
@@ -412,16 +426,16 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                               {activeMonthStats?.periodLabel}
                             </span>
                             <span className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
-                              {activeMonthStats?.totalRentedRoomsCount ?? 0}
+                              {activeTotal}
                             </span>
                             <span className="text-[10px] font-semibold text-sky-600">
-                              phòng đã thuê
+                              {metric === 'ROOMS' ? 'phòng được thuê' : 'đêm được thuê'}
                             </span>
                           </div>
                         </div>
                       ) : (
                         <div className="h-full flex items-center justify-center text-xs text-slate-500 text-center px-4">
-                          Chưa phát sinh lượt phòng đã qua giai đoạn check-in trong{' '}
+                          Chưa có {metricUnit} nào được ghi nhận trong{' '}
                           {activeMonthStats?.periodLabel}.
                         </div>
                       ))}
@@ -431,11 +445,11 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                     )}
 
                     {chartMode === 'POLAR' &&
-                      ((activeMonthStats?.totalRentedRoomsCount ?? 0) > 0 ? (
+                      (activeTotal > 0 ? (
                         <PolarArea data={circleData} options={polarOptions} />
                       ) : (
                         <div className="h-full flex items-center justify-center text-xs text-slate-500 text-center px-4">
-                          Chưa có dữ liệu phòng đã thuê trong {activeMonthStats?.periodLabel}.
+                          Chưa có {metricUnit} nào được ghi nhận trong {activeMonthStats?.periodLabel}.
                         </div>
                       ))}
                   </>
@@ -450,16 +464,16 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                   <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold sticky top-0">
                     <tr>
                       <th className="px-3.5 py-2.5">Loại phòng</th>
-                      <th className="px-3 py-2.5 text-center">Đã Check-in</th>
-                      <th className="px-3 py-2.5 text-center">Trễ / No-show</th>
+                      <th className="px-3 py-2.5 text-right">Phòng được thuê</th>
+                      <th className="px-3 py-2.5 text-right">Trễ / No-show</th>
                       <th className="px-3.5 py-2.5 text-right">
-                        Tổng đặt thuê ({activeMonthStats?.periodLabel})
+                        Số đêm ({activeMonthStats?.periodLabel})
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {activeRoomTypes.map((rt, idx) => {
-                      const prevVal = prevByRoomId.get(rt.roomTypeId) ?? 0;
+                      const prevVal = prevByRoomId.get(rt.roomTypeId)?.totalRentedRoomsCount ?? 0;
                       const diff = rt.totalRentedRoomsCount - prevVal;
                       const showDiff = activePeriodTab !== 'PREVIOUS_MONTH';
                       return (
@@ -480,12 +494,6 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                                 {rt.roomTypeName}
                               </span>
                             </div>
-                          </td>
-                          <td className="px-3 py-2.5 text-center font-semibold text-slate-700 dark:text-slate-300">
-                            {rt.checkedInRoomsCount} phòng
-                          </td>
-                          <td className="px-3 py-2.5 text-center font-semibold text-amber-700 dark:text-amber-300">
-                            {rt.lateOrNoShowRoomsCount} phòng
                           </td>
                           <td className="px-3.5 py-2.5 text-right">
                             <div className="inline-flex items-center justify-end gap-1.5">
@@ -522,35 +530,38 @@ export function RoomTypeRentalChartCard({ data, loading }: RoomTypeRentalChartCa
                               )}
                             </div>
                           </td>
+                          <td className="px-3 py-2.5 text-right font-semibold text-slate-700 dark:text-slate-300">
+                            {rt.lateRoomsCount} / {rt.noShowRoomsCount}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-semibold text-slate-700 dark:text-slate-300">
+                            {rt.totalRentedRoomNights} đêm
+                          </td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
-
-              {(activeMonthStats?.excludedFutureUnarrivedInvoicesCount ?? 0) > 0 && (
-                <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-                  <Info className="h-3.5 w-3.5 text-sky-600 shrink-0" />
-                  <span>
-                    Đã tự động chưa cộng{' '}
-                    <strong>{activeMonthStats!.excludedFutureUnarrivedInvoicesCount}</strong> hóa
-                    đơn đặt trước thành công nhưng chưa tới thời gian làm thủ tục check-in.
-                  </span>
-                </div>
-              )}
+              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                <strong>Trễ</strong>: tới giờ nhận mà khách chưa đến, chưa cộng vào cột “Phòng được thuê”.{' '}
+                <strong>No-show</strong>: hết lịch trả phòng khách vẫn không đến, đã cộng.
+              </p>
 
               <div className="rounded-xl bg-sky-600/10 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-800/60 px-4 py-3 flex items-center justify-between">
                 <div>
                   <p className="text-[11px] font-medium text-sky-900 dark:text-sky-200">
-                    Tổng số lượng phòng đặt thuê ({activeMonthStats?.periodLabel} •{' '}
-                    {activeMonthStats?.qualifyingInvoicesCount ?? 0} hóa đơn hợp lệ)
+                    Tổng phòng được thuê ({activeMonthStats?.periodLabel} •{' '}
+                    {activeMonthStats?.qualifyingInvoicesCount ?? 0} hóa đơn)
                   </p>
                   <p className="text-lg font-extrabold text-sky-800 dark:text-sky-300">
-                    {activeMonthStats?.totalRentedRoomsCount ?? 0} phòng (
-                    {activeMonthStats?.checkedInRoomsCount ?? 0} đã check-in •{' '}
-                    {activeMonthStats?.lateOrNoShowRoomsCount ?? 0} trễ/no-show giữ đơn)
+                    {activeMonthStats?.totalRentedRoomsCount ?? 0} phòng •{' '}
+                    {activeMonthStats?.totalRentedRoomNights ?? 0} đêm
                   </p>
+                  {(activeMonthStats?.noShowRoomsCount ?? 0) > 0 && (
+                    <p className="text-[11px] text-sky-900 dark:text-sky-200">
+                      Trong đó {activeMonthStats?.noShowRoomsCount} phòng khách đặt nhưng không đến ở.
+                    </p>
+                  )}
                 </div>
                 <Badge variant="info" size="sm">
                   {activePeriodTab === 'PREVIOUS_MONTH' ? 'Tháng trước' : 'Tháng hiện tại'}

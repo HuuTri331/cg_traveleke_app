@@ -254,7 +254,7 @@ export default function HotelStatisticsPage() {
       errors.push(
         orderOutcomesRes.reason instanceof Error
           ? orderOutcomesRes.reason.message
-          : 'Không thể nạp biểu đồ đơn đã thanh toán & đơn bị hủy.',
+          : 'Không thể nạp biểu đồ đơn đã thanh toán, đã hủy và thất bại.',
       );
     }
     setLoadingOrderOutcomes(false);
@@ -476,19 +476,19 @@ export default function HotelStatisticsPage() {
             </Badge>
           </div>
           <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-            Khách duy nhất hoàn tất trả phòng
+            Khách đã ở và trả phòng xong
           </p>
           {loadingHotels || loadingOverview ? (
             <div className="mt-1.5 h-7 w-24 rounded ops-skeleton" />
           ) : (
             <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-slate-100">
-              {monthlyOverview?.completedCustomers.totalUniqueCustomers ?? 0}{' '}
+              {monthlyOverview?.completedCustomers.totalStayedGuests ?? 0}{' '}
               <span className="text-xs font-semibold text-slate-500">khách</span>
             </div>
           )}
           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            Từ {monthlyOverview?.completedCustomers.totalCompletedInvoices ?? 0} hóa đơn COMPLETED &
-            qua check-out
+            Từ {monthlyOverview?.completedCustomers.totalCompletedInvoices ?? 0} hóa đơn,{' '}
+            {monthlyOverview?.completedCustomers.totalCompletedRooms ?? 0} phòng đã trả
           </p>
         </div>
 
@@ -503,18 +503,19 @@ export default function HotelStatisticsPage() {
             </Badge>
           </div>
           <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-            Tổng tiền ưu đãi hỗ trợ khách trong tháng
+            Tổng giá trị chương trình giảm giá trong tháng
           </p>
           {loadingHotels || loadingOverview ? (
             <div className="mt-1.5 h-7 w-32 rounded ops-skeleton" />
           ) : (
             <div className="mt-1 text-2xl font-bold text-amber-700 dark:text-amber-300">
-              {formatCurrency(monthlyOverview?.promotionSubsidies.grandTotalSubsidyAmount ?? 0)}
+              {formatCurrency(monthlyOverview?.promotionSubsidies.totalAmount ?? 0)}
             </div>
           )}
           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            {monthlyOverview?.promotionSubsidies.overlappingCampaignsCount ?? 0} chương trình •{' '}
-            {monthlyOverview?.promotionSubsidies.totalParticipatingInvoicesCount ?? 0} đơn
+            {monthlyOverview?.promotionSubsidies.campaignsCount ?? 0} chương trình •{' '}
+            {monthlyOverview?.promotionSubsidies.customersCount ?? 0} khách •{' '}
+            {monthlyOverview?.promotionSubsidies.ordersCount ?? 0} đơn
           </p>
         </div>
 
@@ -529,19 +530,24 @@ export default function HotelStatisticsPage() {
             </Badge>
           </div>
           <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-            Tổng phòng đã đặt thuê ({activePeriodLabel})
+            Phòng khách đã nhận ({activePeriodLabel})
           </p>
           {loadingHotels || loadingRoomRentals ? (
             <div className="mt-1.5 h-7 w-28 rounded ops-skeleton" />
           ) : (
             <div className="mt-1 text-2xl font-bold text-sky-700 dark:text-sky-300">
               {roomRentalStats?.currentMonth.totalRentedRoomsCount ?? 0}{' '}
-              <span className="text-xs font-semibold text-slate-500">phòng</span>
+              <span className="text-xs font-semibold text-slate-500">
+                phòng • {roomRentalStats?.currentMonth.totalRentedRoomNights ?? 0} đêm
+              </span>
             </div>
           )}
           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
             Tháng trước ({roomRentalStats?.previousMonth.periodLabel || '—'}):{' '}
-            <strong>{roomRentalStats?.previousMonth.totalRentedRoomsCount ?? 0} phòng</strong>
+            <strong>
+              {roomRentalStats?.previousMonth.totalRentedRoomsCount ?? 0} phòng •{' '}
+              {roomRentalStats?.previousMonth.totalRentedRoomNights ?? 0} đêm
+            </strong>
           </p>
         </div>
 
@@ -556,19 +562,24 @@ export default function HotelStatisticsPage() {
             </Badge>
           </div>
           <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-            Tổng suất dịch vụ trả phí ({activePeriodLabel})
+            Lượt dùng dịch vụ trả phí ({activePeriodLabel})
           </p>
           {loadingHotels || loadingPaidServices ? (
             <div className="mt-1.5 h-7 w-28 rounded ops-skeleton" />
           ) : (
             <div className="mt-1 text-2xl font-bold text-emerald-700 dark:text-emerald-400">
               {paidServiceStats?.currentMonth.totalUnitsOrdered ?? 0}{' '}
-              <span className="text-xs font-semibold text-slate-500">suất</span>
+              <span className="text-xs font-semibold text-slate-500">
+                lượt • khách trả {formatCurrency(paidServiceStats?.currentMonth.paidAmountVnd ?? 0)}
+              </span>
             </div>
           )}
           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
             Tháng trước ({paidServiceStats?.previousMonth.periodLabel || '—'}):{' '}
-            <strong>{paidServiceStats?.previousMonth.totalUnitsOrdered ?? 0} suất</strong>
+            <strong>
+              {paidServiceStats?.previousMonth.totalUnitsOrdered ?? 0} lượt •{' '}
+              {formatCurrency(paidServiceStats?.previousMonth.paidAmountVnd ?? 0)}
+            </strong>
           </p>
         </div>
 
@@ -612,7 +623,7 @@ export default function HotelStatisticsPage() {
             </Badge>
           </div>
           <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-            Đơn đã thanh toán / Đơn bị hủy ({activePeriodLabel})
+            Đơn đã thanh toán / Đã hủy / Thất bại ({activePeriodLabel})
           </p>
           {loadingHotels || loadingOrderOutcomes ? (
             <div className="mt-1.5 h-7 w-32 rounded ops-skeleton" />
@@ -625,6 +636,10 @@ export default function HotelStatisticsPage() {
               <span className="text-rose-600 dark:text-rose-400">
                 {orderOutcomesStats?.currentMonth.cancelledOrdersCount ?? 0}
               </span>{' '}
+              <span className="text-sm font-semibold text-slate-400">/</span>{' '}
+              <span className="text-amber-600 dark:text-amber-400">
+                {orderOutcomesStats?.currentMonth.failedOrdersCount ?? 0}
+              </span>{' '}
               <span className="text-xs font-semibold text-slate-500">đơn</span>
             </div>
           )}
@@ -632,7 +647,8 @@ export default function HotelStatisticsPage() {
             Tháng trước ({orderOutcomesStats?.previousMonth.periodLabel || '—'}):{' '}
             <strong>
               {orderOutcomesStats?.previousMonth.paidOrdersCount ?? 0} TT /{' '}
-              {orderOutcomesStats?.previousMonth.cancelledOrdersCount ?? 0} hủy
+              {orderOutcomesStats?.previousMonth.cancelledOrdersCount ?? 0} hủy /{' '}
+              {orderOutcomesStats?.previousMonth.failedOrdersCount ?? 0} thất bại
             </strong>
           </p>
         </div>

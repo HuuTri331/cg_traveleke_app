@@ -107,7 +107,6 @@ export interface PromotionCampaignPackageConfig {
   serviceSelectionMode?: 'NONE' | 'ALL_ROOM_SERVICES' | 'SELECTED_ROOM_SERVICES';
   serviceDiscountType?: 'PERCENT' | 'FIXED_AMOUNT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED';
   serviceDiscountValue?: number;
-  maxDiscountedNights?: number | null;
 }
 
 export interface PromotionCampaignItem {
@@ -126,16 +125,9 @@ export interface PromotionCampaignItem {
   stayEndExclusiveDate: string;
   bookableStartAt?: string | null;
   bookableEndAt?: string | null;
-  serviceStartHour?: number | null;
-  serviceEndHour?: number | null;
   discountType: 'PERCENT' | 'FIXED_AMOUNT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED';
   discountValue: number;
   floorPrice: number;
-  maxDiscountPerNight?: number | null;
-  maxDiscountPerBooking?: number | null;
-  minNights: number;
-  minRooms: number;
-  minGuests: number;
   minOrderAmount?: number;
   benefitKind: 'ROOM_PRICE_ADJUSTMENT' | 'SERVICE_BENEFIT_CREDIT' | 'INCLUDED_QUOTA';
   existingBookingsEligible: boolean;
@@ -153,6 +145,10 @@ export interface PromotionCampaignItem {
   usedOrdersCount?: number;
   hasOrdersUsed?: boolean;
   canEdit?: boolean;
+  /** Chỉ được sửa mức giảm: chương trình tạm dừng, đã có đơn dùng và mức giảm vượt ngưỡng */
+  discountEditOnly?: boolean;
+  /** Có nội dung khi giá phòng đã đổi làm mức giảm vượt ngưỡng cho phép */
+  discountReviewWarning?: string | null;
   editLockCode?: 'STAFF_READ_ONLY' | 'CAMPAIGN_ENDED' | 'LOCKED_ACTIVE_WITH_ORDERS' | null;
   editLockReason?: string | null;
 }
@@ -589,23 +585,10 @@ export interface CampaignMutationPayload {
   stayStartDate?: string;
   stayEndDate?: string;
   stayEndExclusiveDate?: string;
-  bookableStartAt?: string | null;
-  bookableEndAt?: string | null;
-  serviceStartHour?: number;
-  serviceEndHour?: number;
   discountType?: 'PERCENT' | 'FIXED_AMOUNT' | 'SERVICE_CREDIT' | 'PACKAGE_FIXED';
   discountValue?: number;
-  floorPrice?: number;
-  maxDiscountPerNight?: number;
-  maxDiscountPerBooking?: number;
-  minNights?: number;
-  minRooms?: number;
-  minGuests?: number;
-  benefitKind?: 'ROOM_PRICE_ADJUSTMENT' | 'SERVICE_BENEFIT_CREDIT' | 'INCLUDED_QUOTA';
   existingBookingsEligible?: boolean;
   retroactiveMode?: boolean;
-  budgetTotal?: number;
-  maxRedemptions?: number;
   packageConfig?: PromotionCampaignPackageConfig;
 }
 
@@ -634,11 +617,8 @@ export const promotionsApi = {
   },
 
   createCampaign: async (
-    payload: CampaignMutationPayload & { hotelId: string; code: string; name: string; stayStartDate: string; discountValue: number },
-  ): Promise<{
-    campaign: PromotionCampaignItem;
-    conflictWarnings: Array<{ conflictingCampaignId: string; conflictingCode: string; conflictingName: string; reason: string }>;
-  }> => {
+    payload: CampaignMutationPayload & { hotelId: string; name: string; stayStartDate: string; discountValue: number },
+  ): Promise<{ campaign: PromotionCampaignItem }> => {
     const res = await apiClient.post(`/promotions/hotels/${payload.hotelId}/campaigns`, payload);
     return res.data;
   },
@@ -647,10 +627,7 @@ export const promotionsApi = {
     hotelId: string | number,
     campaignId: string | number,
     payload: CampaignMutationPayload,
-  ): Promise<{
-    campaign: PromotionCampaignItem;
-    conflictWarnings: Array<{ conflictingCampaignId: string; conflictingCode: string; conflictingName: string; reason: string }>;
-  }> => {
+  ): Promise<{ campaign: PromotionCampaignItem }> => {
     const res = await apiClient.patch(`/promotions/hotels/${hotelId}/campaigns/${campaignId}`, payload);
     return res.data;
   },
@@ -659,6 +636,7 @@ export const promotionsApi = {
     campaign: PromotionCampaignItem;
     canPublish: boolean;
     conflicts: Array<{ conflictingCampaignId: string; conflictingCode: string; conflictingName: string; reason: string }>;
+    discountReviewWarning?: string | null;
   }> => {
     const res = await apiClient.post(`/promotions/campaigns/${campaignId}/preview`);
     return res.data;
@@ -666,6 +644,11 @@ export const promotionsApi = {
 
   activateCampaign: async (campaignId: string | number): Promise<PromotionCampaignItem> => {
     const res = await apiClient.post(`/promotions/campaigns/${campaignId}/activate`);
+    return res.data;
+  },
+
+  resumeCampaign: async (campaignId: string | number): Promise<PromotionCampaignItem> => {
+    const res = await apiClient.post(`/promotions/campaigns/${campaignId}/resume`);
     return res.data;
   },
 
@@ -873,17 +856,6 @@ export const promotionsApi = {
     );
     return res.data;
   },
-
-  createInStayServiceInvoice: async (
-    bookingId: string | number,
-    payload: CreateInStayServiceInvoiceInput,
-  ): Promise<InStayServiceInvoiceCreatedResult> => {
-    const res = await apiClient.post(
-      `/promotions/booking/${bookingId}/in-stay-service-invoices`,
-      payload,
-    );
-    return res.data;
-  },
 };
 
 export interface InStayPurchasableServiceOption {
@@ -921,12 +893,6 @@ export interface InStayServiceInvoicePreviewInput {
   useBenefitBalance?: boolean;
 }
 
-export interface CreateInStayServiceInvoiceInput extends InStayServiceInvoicePreviewInput {
-  paymentMethod?: 'DIRECT_PAYMENT' | 'BENEFIT_BALANCE' | 'COMBINED';
-  paymentReference?: string;
-  note?: string;
-}
-
 export interface InStayServiceInvoicePreviewResult {
   bookingId: string;
   bookingCode: string;
@@ -955,12 +921,4 @@ export interface InStayServiceInvoicePreviewResult {
   availableCustomerServiceBalance: number;
   benefitBalanceApplied: number;
   finalPayableAmount: number;
-}
-
-export interface InStayServiceInvoiceCreatedResult extends InStayServiceInvoicePreviewResult {
-  invoiceCode: string;
-  serviceRequestId: number;
-  paymentStatus: 'PAID_IMMEDIATELY';
-  remainingCustomerServiceBalance: number;
-  createdAt: string;
 }

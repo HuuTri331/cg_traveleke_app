@@ -5,7 +5,6 @@ import {
   Award,
   AlertCircle,
   Calendar,
-  Layers,
   FileText,
   RefreshCw,
   Building2,
@@ -16,17 +15,6 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { Breadcrumb } from '@/components/dashboard/Breadcrumb';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-
-const METRIC_NAMES: Record<string, string> = {
-  FIRST_RESPONSE_SLA: 'Tốc độ phản hồi ban đầu (First Response SLA)',
-  PRE_ARRIVAL_PREP: 'Liên hệ chuẩn bị trước nhận phòng (Pre-Arrival)',
-  CHECKIN_CHECKOUT_PROCESS: 'Chuẩn hóa quy trình nhận & trả phòng',
-  SERVICE_REQUEST_SLA: 'Thời gian xử lý dịch vụ phòng (Service SLA)',
-  COMPLAINT_RESOLUTION: 'Giải quyết phản ánh & khiếu nại',
-  COMPLIANCE_ACCURACY: 'Tuân thủ quy trình & bằng chứng xác thực',
-  GUEST_RATING: 'Điểm đánh giá từ khách lưu trú',
-  MANAGER_EVALUATION: 'Đánh giá & điều chỉnh của quản lý',
-};
 
 interface StaffHotelMatch {
   staffUserId?: string | number;
@@ -103,21 +91,11 @@ export default function MyKpiPage() {
     }
   }, [hotelId, fetchKpi]);
 
-  const getScoreColor = (score: number) => {
-    if (score >= 85)
-      return 'text-emerald-700 bg-emerald-50/70 border-emerald-200 dark:text-emerald-300 dark:bg-emerald-950/30 dark:border-emerald-800';
-    if (score >= 70)
-      return 'text-sky-700 bg-sky-50/70 border-sky-200 dark:text-sky-300 dark:bg-sky-950/30 dark:border-sky-800';
-    if (score >= 50)
-      return 'text-amber-700 bg-amber-50/70 border-amber-200 dark:text-amber-300 dark:bg-amber-950/30 dark:border-amber-800';
-    return 'text-red-700 bg-red-50/70 border-red-200 dark:text-red-300 dark:bg-red-950/30 dark:border-red-800';
-  };
-
   return (
     <div className="space-y-6">
       <Breadcrumb
-        pageTitle="Bảng điểm KPI & chất lượng phục vụ"
-        description="Đo lường công bằng theo thang 100 điểm, tự động tái cân bằng trọng số khi tiêu chí không phát sinh mẫu."
+        pageTitle="Bảng điểm KPI của tôi"
+        description="Điểm cộng dồn từ những việc chính bạn đã làm theo 4 tiêu chí, không giới hạn điểm tối đa."
         actions={
           <>
             {myHotels.length > 1 && (
@@ -169,8 +147,8 @@ export default function MyKpiPage() {
 
       {loading ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {[0, 1, 2].map((i) => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {[0, 1].map((i) => (
               <div key={i} className="h-28 rounded-xl ops-skeleton" />
             ))}
           </div>
@@ -182,148 +160,75 @@ export default function MyKpiPage() {
             Chưa có bản ghi điểm KPI cho chu kỳ {periodKey}.
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Hệ thống tự động tổng hợp khi có dữ liệu nhiệm vụ hoặc đánh giá từ khách lưu trú.
+            Điểm tự động được cộng khi bạn hoàn thành một trong 4 tiêu chí.
           </p>
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
-            <div
-              className={`p-5 rounded-xl border shadow-2xs flex flex-col justify-between ${
-                kpiData.sampleCount === 0
-                  ? 'text-slate-600 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 dark:text-slate-300'
-                  : getScoreColor(Number(kpiData.totalScore))
-              }`}
-            >
-              <div className="flex justify-between items-center">
-                <span className="text-xs font-semibold">Tổng điểm chuẩn hóa</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 tabular-nums">
+            <div className="p-5 rounded-xl border border-brand-200 dark:border-brand-800 bg-brand-50/60 dark:bg-brand-950/30 shadow-2xs">
+              <div className="flex justify-between items-center text-brand-700 dark:text-brand-300">
+                <span className="text-xs font-semibold">Tổng điểm kỳ {kpiData.periodKey}</span>
                 <Award className="w-4.5 h-4.5" />
               </div>
-              <div className="mt-3">
-                {kpiData.sampleCount === 0 ? (
-                  <>
-                    <div className="text-lg font-bold text-slate-800 dark:text-slate-100">
-                      Chưa đủ dữ liệu
-                    </div>
-                    <div className="text-xs mt-1 text-slate-500 dark:text-slate-400">
-                      Chưa phát sinh tác vụ hoặc đánh giá có chứng cứ trong kỳ
-                    </div>
-                  </>
+              <div className="mt-3 text-3xl font-bold text-slate-900 dark:text-slate-100">
+                {kpiData.totalScore} <span className="text-sm font-semibold">điểm</span>
+              </div>
+              <div className="mt-2">
+                {kpiData.status === 'DRAFT' ? (
+                  <Badge variant="default" size="sm">Tạm tính, chờ quản lý duyệt</Badge>
                 ) : (
-                  <>
-                    <div className="text-3xl font-bold">
-                      {kpiData.totalScore} <span className="text-sm font-semibold">/ 100</span>
-                    </div>
-                    <div className="text-xs mt-1 font-medium opacity-85">
-                      Trạng thái kỳ:{' '}
-                      {kpiData.status === 'APPROVED'
-                        ? 'Đã duyệt'
-                        : kpiData.sampleCount < 3
-                        ? 'Tạm tính (mẫu < 3)'
-                        : 'Dự thảo'}
-                    </div>
-                  </>
+                  <Badge variant="success" size="sm">
+                    {kpiData.status === 'LOCKED' ? 'Đã khóa' : 'Đã duyệt'}
+                  </Badge>
                 )}
               </div>
             </div>
 
-            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xs flex flex-col justify-between">
+            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xs">
               <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                <span className="text-xs font-semibold">Độ phủ dữ liệu</span>
-                <Layers className="w-4.5 h-4.5" />
-              </div>
-              <div className="mt-3">
-                <div className="text-3xl font-bold text-slate-900 dark:text-slate-100">
-                  {kpiData.coverageRatio}%
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Tỷ trọng các tiêu chí có phát sinh nghiệp vụ thực tế
-                </div>
-              </div>
-            </div>
-
-            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xs flex flex-col justify-between">
-              <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                <span className="text-xs font-semibold">Tổng số mẫu đánh giá</span>
+                <span className="text-xs font-semibold">Số ca đã thực hiện</span>
                 <FileText className="w-4.5 h-4.5" />
               </div>
-              <div className="mt-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-3xl font-bold text-slate-900 dark:text-slate-100">
-                    {kpiData.sampleCount}
-                  </span>
-                  {kpiData.sampleCount < 3 && (
-                    <Badge variant="warning" size="sm">Mẫu nhỏ (&lt;3)</Badge>
-                  )}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Nhiệm vụ, sự kiện và phản hồi của khách
-                </div>
+              <div className="mt-3 text-3xl font-bold text-slate-900 dark:text-slate-100">
+                {kpiData.sampleCount}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+                Đơn bị khách hủy không được tính
               </div>
             </div>
           </div>
 
-          {/* Breakdown Table */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xs overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap justify-between items-center gap-2">
+            <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Phân rã chi tiết 8 tiêu chí năng lực
+                Điểm theo 4 tiêu chí
               </h2>
-              <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
-                Chính sách: {kpiData.policyVersion}
-              </span>
             </div>
-
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                   <tr>
-                    <th className="px-4 py-3">Tiêu chí đánh giá</th>
-                    <th className="px-3 py-3 text-center">Trọng số</th>
-                    <th className="px-3 py-3 text-center">Đạt được</th>
-                    <th className="px-3 py-3 text-center">Tỷ lệ mẫu</th>
-                    <th className="px-4 py-3">Trạng thái dữ liệu</th>
+                    <th className="px-4 py-3">Tiêu chí</th>
+                    <th className="px-3 py-3 text-center">Số ca</th>
+                    <th className="px-3 py-3 text-center">Điểm mỗi ca</th>
+                    <th className="px-4 py-3 text-right">Điểm đạt được</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {kpiData.metrics?.map((metric) => (
-                    <tr
-                      key={metric.id || metric.metricCode}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-                    >
-                      <td className="px-4 py-3.5">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">
-                          {METRIC_NAMES[metric.metricCode] || metric.metricCode}
-                        </div>
-                        <div className="text-[11px] text-slate-400 font-mono">{metric.metricCode}</div>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                  {kpiData.metrics.map((metric) => (
+                    <tr key={metric.metricCode}>
+                      <td className="px-4 py-3.5 font-semibold text-slate-900 dark:text-slate-100">
+                        {metric.metricName}
                       </td>
-                      <td className="tabular-nums px-3 py-3.5 text-center font-semibold text-slate-700 dark:text-slate-300">
-                        {metric.weight} đ
+                      <td className="px-3 py-3.5 text-center text-slate-700 dark:text-slate-300">
+                        {metric.evidenceCount}
                       </td>
-                      <td className="tabular-nums px-3 py-3.5 text-center">
-                        {metric.eligible ? (
-                          <span className="font-bold text-brand-600 dark:text-brand-300">
-                            {metric.score} đ
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 italic">N/A</span>
-                        )}
+                      <td className="px-3 py-3.5 text-center text-slate-700 dark:text-slate-300">
+                        {metric.weight}
                       </td>
-                      <td className="tabular-nums px-3 py-3.5 text-center text-xs text-slate-600 dark:text-slate-400">
-                        {metric.eligible ? `${metric.numerator} / ${metric.denominator}` : '—'}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs">
-                        {metric.eligible ? (
-                          <span className="tabular-nums inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            Đủ dữ liệu ({metric.evidenceCount} chứng cứ)
-                          </span>
-                        ) : (
-                          <span className="text-slate-500 dark:text-slate-400">
-                            {metric.noDataReason || 'Không phát sinh nghiệp vụ trong kỳ (tái cân bằng trọng số)'}
-                          </span>
-                        )}
+                      <td className="px-4 py-3.5 text-right font-bold text-brand-600 dark:text-brand-300">
+                        {metric.score}
                       </td>
                     </tr>
                   ))}

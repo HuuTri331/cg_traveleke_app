@@ -24,6 +24,7 @@ import {
   Edit,
   Mail,
 } from 'lucide-react';
+import { describeCapacity } from '@/utils/room-capacity';
 
 export interface HotelDetailModalProps {
   hotel: Hotel | null;
@@ -381,8 +382,7 @@ export function HotelDetailModal({
 
                     <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-gray-800 text-xs-plus">
                       <span className="text-gray-500">
-                        Sức chứa: <strong>{r.maxAdults} NL</strong>
-                        {r.maxChildren > 0 ? ` • ${r.maxChildren} TE` : ''}
+                        {describeCapacity(r)}
                       </span>
 
                       <div className="flex items-center gap-2">

@@ -16,6 +16,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
+import { ArrivedGuestsSection, useArrivingGuests } from '@/components/booking/ArrivedGuestCount';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Textarea } from '@/components/ui/Textarea';
@@ -74,6 +75,7 @@ export function EarlyCheckInDialog({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const bookingId = booking?.id ? String(booking.id) : '';
+  const guests = useArrivingGuests(isOpen && bookingId ? bookingId : null);
 
   const loadReadiness = useCallback(async () => {
     if (!bookingId) return null;
@@ -228,6 +230,7 @@ export function EarlyCheckInDialog({
       const res = await bookingPresenceApi.confirmEarlyCheckIn(booking.id, {
         unitId: !assignments?.length && singleUnitId ? singleUnitId : undefined,
         assignments,
+        ticketGuestCounts: guests.payload,
         acknowledgeEarlyFeeCollected: totalEarlyFeeVnd > 0 && !waiveByManager ? acknowledgeFeeCollected : undefined,
         earlyFeePaymentMethod: totalEarlyFeeVnd > 0 && !waiveByManager ? paymentMethod : undefined,
         earlyFeeReceiptRef: receiptRef.trim() || undefined,
@@ -667,6 +670,8 @@ export function EarlyCheckInDialog({
                 )
               )}
 
+              <ArrivedGuestsSection guests={guests} disabled={submitting} />
+
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Ghi chú lễ tân phụ trách (tùy chọn)
@@ -701,6 +706,8 @@ export function EarlyCheckInDialog({
                   isLoading={submitting}
                   disabled={
                     submitting ||
+                    guests.status === 'loading' ||
+                    guests.isInvalid ||
                     !canOperatorExecute ||
                     !allSelectedReadyForEarlyCheckIn ||
                     !isFeeRequirementSatisfied

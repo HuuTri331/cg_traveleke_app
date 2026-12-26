@@ -170,7 +170,9 @@ export default function RoomBoardPage() {
                         ? 'Chờ Quản lý đình chỉ'
                         : inc.status === 'MANAGER_PAUSED_REMEDIATING'
                           ? 'Đang xử lý · Chờ đổi khách'
-                          : `Đã đổi khách sang P.#${inc.substituteRoomNumber}`}
+                          : inc.status === 'REFUNDED_NO_ROOM'
+                            ? 'Hết phòng cùng hạng · Đã hoàn tiền khách'
+                            : `Đã đổi khách sang P.#${inc.substituteRoomNumber}`}
                     </Badge>
                   </div>
                   <p className="text-slate-700 dark:text-slate-300">{inc.incidentDescription}</p>
@@ -198,7 +200,9 @@ export default function RoomBoardPage() {
                           Tạm hoãn & Chỉ đạo xử lý triệt để
                         </Button>
                       )}
-                      {inc.status === 'COMPENSATED_SWAPPED_CHECKED_IN' && (
+                      {['COMPENSATED_SWAPPED_CHECKED_IN', 'REFUNDED_NO_ROOM'].includes(
+                        inc.status,
+                      ) && (
                         <Button
                           size="sm"
                           variant="success"

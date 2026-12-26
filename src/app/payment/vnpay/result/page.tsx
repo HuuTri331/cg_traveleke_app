@@ -18,11 +18,14 @@ import { useToast } from '@/components/ui/Toast';
 import { apiClient } from '@/services/api/client';
 import { bookingApi } from '@/services/api/booking.api';
 import { inStayServiceOrdersApi } from '@/services/api/in-stay-service-orders.api';
+import { extraGuestSurchargeApi } from '@/services/api/extra-guest-surcharge.api';
 import { clearInvoiceCart } from '@/utils/invoice-cart-storage';
 
 interface PaymentStatusPayload {
   orderKind?: 'IN_STAY_SERVICE' | string;
   serviceInvoiceId?: string;
+  extraGuestInvoiceId?: string;
+  extraGuestCount?: number;
   invoiceCode?: string;
   orderStatus?: string;
   roomNumber?: string | null;
@@ -36,6 +39,8 @@ interface PaymentStatusPayload {
   paymentStatus?: string;
   holdStatus?: string;
   estimatedTotal?: string | number;
+  walletAmount?: number;
+  gatewayAmount?: number;
   payment?: {
     status?: string;
     vnpTransactionNo?: string;
@@ -137,7 +142,8 @@ function PaymentResultContent() {
 
         if (pStatus === 'PAID' && (!hStatus || hStatus === 'COMMITTED')) {
           setPaymentStatus('PAID');
-          if (typeof window !== 'undefined') {
+          // Trả phụ thu không liên quan tới giỏ phòng khách đang chọn dở
+          if (typeof window !== 'undefined' && data.orderKind !== 'EXTRA_GUEST_SURCHARGE') {
             clearInvoiceCart();
             sessionStorage.removeItem('traveleke_pending_order');
             sessionStorage.removeItem('traveleke_order_cutoff');
@@ -150,6 +156,11 @@ function PaymentResultContent() {
               router.replace('/booking-history');
             }
           }, 1800);
+        } else if (pStatus === 'REFUNDING') {
+          setPaymentStatus('PENDING');
+          setErrorMessage(
+            'Phiếu phụ thu này đã được trả trước đó hoặc đã hủy, nên khoản vừa trả đang được hoàn lại. Theo dõi tiến độ trong Lịch sử đặt phòng.',
+          );
         } else if (pStatus === 'PAID_REQUIRES_REVIEW' || (pStatus === 'PAID' && hStatus && hStatus !== 'COMMITTED')) {
           setPaymentStatus('PENDING');
           setErrorMessage(
@@ -187,11 +198,32 @@ function PaymentResultContent() {
     };
   }, [txnRef, vnpResponseCode, searchParams, router]);
 
+  const isExtraGuestPayment = Boolean(txnRef?.startsWith('XGS-'));
   const isServiceOrderPayment =
     Boolean(txnRef?.startsWith('SRV-')) ||
     bookingDetails?.orderKind === 'IN_STAY_SERVICE';
 
   const handleRetryPayment = async () => {
+    if (isExtraGuestPayment) {
+      if (!bookingDetails?.extraGuestInvoiceId) {
+        router.push('/booking-history');
+        return;
+      }
+      setIsRetrying(true);
+      try {
+        const res = await extraGuestSurchargeApi.startPayment(bookingDetails.extraGuestInvoiceId);
+        window.location.assign(res.paymentUrl);
+      } catch (err: unknown) {
+        setIsRetrying(false);
+        toast.error(
+          'Không thể mở lại thanh toán phụ thu',
+          extractApiError(err, 'Vui lòng thử lại trong Lịch sử đặt phòng.'),
+        );
+        router.push('/booking-history');
+      }
+      return;
+    }
+
     if (isServiceOrderPayment && bookingDetails?.serviceInvoiceId) {
       setIsRetrying(true);
       try {
@@ -240,8 +272,9 @@ function PaymentResultContent() {
     }
   };
 
+  const walletAmount = Number(bookingDetails?.walletAmount || 0);
   const amountDisplay = bookingDetails?.estimatedTotal
-    ? Number(bookingDetails.estimatedTotal).toLocaleString('vi-VN')
+    ? Number(bookingDetails.gatewayAmount ?? bookingDetails.estimatedTotal).toLocaleString('vi-VN')
     : vnpAmount
     ? (Number(vnpAmount) / 100).toLocaleString('vi-VN')
     : '0';
@@ -264,32 +297,36 @@ function PaymentResultContent() {
             </span>
 
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1E4752] tracking-tight">
-              {isServiceOrderPayment
+              {isExtraGuestPayment
+                ? 'Đã thanh toán phụ thu khách ở thêm'
+                : isServiceOrderPayment
                 ? 'Thanh toán đặt mua dịch vụ phòng hoàn tất'
                 : 'Thanh toán đặt phòng hoàn tất'}
             </h1>
             <p className="text-sm text-[#1E4752]/75 mt-2 max-w-md">
-              {isServiceOrderPayment
+              {isExtraGuestPayment
+                ? `Phiếu phụ thu${bookingDetails?.extraGuestCount ? ` cho ${bookingDetails.extraGuestCount} khách ở thêm` : ''} đã được đính kèm hóa đơn đặt phòng của quý khách.`
+                : isServiceOrderPayment
                 ? 'Cảm ơn quý khách đã đặt mua dịch vụ trong kỳ lưu trú! Hệ thống đã gửi Gmail xác nhận kèm lời cảm ơn và chuyển đơn tới lễ tân kiểm tra xác nhận.'
                 : 'Cảm ơn quý khách. Đơn đặt phòng của bạn đã được thanh toán thành công và chuyển tới khách sạn để phân công đón tiếp.'}
             </p>
 
             <div className="w-full bg-[#1E4752]/[0.03] rounded-xl p-5 my-7 text-left border border-[#1E4752]/12 divide-y divide-[#1E4752]/10">
-              {isServiceOrderPayment && bookingDetails?.invoiceCode && (
+              {(isServiceOrderPayment || isExtraGuestPayment) && bookingDetails?.invoiceCode && (
                 <div className="pb-3 flex justify-between items-center text-sm">
-                  <span className="text-[#1E4752]/70">Mã hóa đơn dịch vụ:</span>
+                  <span className="text-[#1E4752]/70">{isExtraGuestPayment ? 'Mã phiếu phụ thu:' : 'Mã hóa đơn dịch vụ:'}</span>
                   <span className="font-bold text-[#1E4752] font-mono text-base tabular-nums">
                     {bookingDetails.invoiceCode}
                   </span>
                 </div>
               )}
 
-              <div className={`${isServiceOrderPayment && bookingDetails?.invoiceCode ? 'py-3' : 'pb-3'} flex justify-between items-center text-sm`}>
+              <div className={`${(isServiceOrderPayment || isExtraGuestPayment) && bookingDetails?.invoiceCode ? 'py-3' : 'pb-3'} flex justify-between items-center text-sm`}>
                 <span className="text-[#1E4752]/70">
                   {isServiceOrderPayment ? 'Thuộc đợt lưu trú (Đơn phòng):' : 'Mã đơn đặt phòng:'}
                 </span>
                 <span className="font-bold text-[#1E4752] font-mono text-base tabular-nums">
-                  {bookingDetails?.bookingCode || txnRef?.split('-')[0] || '---'}
+                  {bookingDetails?.bookingCode || (isExtraGuestPayment ? '---' : txnRef?.split('-')[0]) || '---'}
                   {isServiceOrderPayment && bookingDetails?.roomNumber
                     ? ` • P.${bookingDetails.roomNumber}`
                     : ''}
@@ -320,8 +357,27 @@ function PaymentResultContent() {
                 </span>
               </div>
 
+              {walletAmount > 0 && (
+                <div className="py-3 space-y-2 text-sm text-[#1E4752]">
+                  <div className="flex justify-between">
+                    <span className="text-[#1E4752]/70">Tổng hóa đơn:</span>
+                    <span className="font-semibold tabular-nums">
+                      {Number(bookingDetails?.estimatedTotal).toLocaleString('vi-VN')} ₫
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#1E4752]/70">Đã trừ số dư ví:</span>
+                    <span className="font-semibold tabular-nums">
+                      -{walletAmount.toLocaleString('vi-VN')} ₫
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="pt-3 flex justify-between items-center text-sm">
-                <span className="text-[#1E4752] font-semibold">Tổng tiền thanh toán:</span>
+                <span className="text-[#1E4752] font-semibold">
+                  {walletAmount > 0 ? 'Đã trả qua VNPay:' : 'Tổng tiền thanh toán:'}
+                </span>
                 <span className="font-extrabold text-[#1E4752] text-lg tabular-nums">
                   {amountDisplay} ₫
                 </span>
@@ -332,12 +388,16 @@ function PaymentResultContent() {
               <Clock className="w-5 h-5 text-[#1E4752] shrink-0 mt-0.5" />
               <div>
                 <p className="text-sm font-bold text-[#1E4752]">
-                  {isServiceOrderPayment
+                  {isExtraGuestPayment
+                    ? 'Mời quý khách nhận phòng tại quầy lễ tân'
+                    : isServiceOrderPayment
                     ? 'Đã thanh toán — Đang chờ nhân viên lễ tân kiểm tra & xác nhận'
                     : 'Đã thanh toán — Đang chờ khách sạn xác nhận nhận phòng'}
                 </p>
                 <p className="text-xs text-[#1E4752]/80 mt-0.5 leading-relaxed">
-                  {isServiceOrderPayment
+                  {isExtraGuestPayment
+                    ? 'Màn hình của lễ tân tự cập nhật, quý khách không cần chờ xác nhận thêm.'
+                    : isServiceOrderPayment
                     ? 'Hóa đơn dịch vụ đã được đặt nằm cạnh hóa đơn thuê phòng của đợt lưu trú này trong mục Đơn hàng của tôi. Ngay khi lễ tân xác nhận, dịch vụ sẽ chuyển sang trạng thái Sẵn sàng đáp ứng.'
                     : 'Lễ tân khách sạn sẽ kiểm tra thông tin và gửi thông báo xác nhận phòng qua Email và ứng dụng cho bạn.'}
                 </p>

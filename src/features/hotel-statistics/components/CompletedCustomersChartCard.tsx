@@ -68,8 +68,8 @@ export function CompletedCustomersChartCard({
       labels: slices.map((s) => s.label),
       datasets: [
         {
-          label: 'Số khách hàng duy nhất',
-          data: slices.map((s) => s.uniqueCustomersCount),
+          label: 'Số khách đã ở',
+          data: slices.map((s) => s.stayedGuestsCount),
           backgroundColor: ['#1E4752', '#0284C7', '#E8A700'],
           borderColor: '#ffffff',
           borderWidth: 2,
@@ -93,16 +93,19 @@ export function CompletedCustomersChartCard({
           callbacks: {
             label: (ctx) => {
               const val = Number(ctx.parsed || 0);
-              const total = data?.totalUniqueCustomers || 0;
+              const total = data?.totalStayedGuests || 0;
               const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
-              return ` ${ctx.label}: ${val} khách duy nhất (${pct}%)`;
+              return ` ${ctx.label}: ${val} khách (${pct}%)`;
             },
           },
         },
       },
     }),
-    [data?.totalUniqueCustomers],
+    [data?.totalStayedGuests],
   );
+
+  const guestsOf = (key: 'SINGLE_ROOM' | 'MULTI_ROOM_SAME_TYPE' | 'MULTI_TYPE_OR_REPEAT') =>
+    data?.byBookingPattern.find((s) => s.key === key)?.stayedGuestsCount ?? 0;
 
   const radarData = useMemo(() => {
     const rt = data?.byRoomType || [];
@@ -110,8 +113,8 @@ export function CompletedCustomersChartCard({
       labels: rt.map((r) => r.roomTypeName),
       datasets: [
         {
-          label: 'Khách duy nhất (1 người = 1)',
-          data: rt.map((r) => r.uniqueCustomersCount),
+          label: 'Số khách đã ở',
+          data: rt.map((r) => r.stayedGuestsCount),
           backgroundColor: 'rgba(30, 71, 82, 0.22)',
           borderColor: '#1E4752',
           pointBackgroundColor: '#1E4752',
@@ -140,18 +143,20 @@ export function CompletedCustomersChartCard({
                 1
               </span>
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                Khách hàng hoàn tất thuê phòng & đã check-out ({periodLabel})
+                Khách hàng hoàn tất lưu trú ({periodLabel})
               </h2>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Hóa đơn đã <strong className="text-slate-700 dark:text-slate-200">COMPLETED</strong> và{' '}
-              <strong className="text-slate-700 dark:text-slate-200">qua giờ trả phòng</strong>: dù
-              đặt phòng đơn giản nhất hay 3–4 loại phòng đều quy chuẩn tính{' '}
-              <strong className="text-brand-700 dark:text-brand-300">1 khách</strong>.
+              Đếm{' '}
+              <strong className="text-slate-700 dark:text-slate-200">
+                số người thực tế đã check-in ở từng phòng
+              </strong>
+              , của các hóa đơn đã trả phòng xong và qua giờ trả phòng. Một hóa đơn 4 phòng có 7 người
+              đến ở thì tính 7 khách.
             </p>
           </div>
           <Badge variant="brand" size="sm">
-            1 người = 1 khách
+            Theo số người ở
           </Badge>
         </div>
 
@@ -212,8 +217,8 @@ export function CompletedCustomersChartCard({
                       />
                       <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
                       <Bar
-                        dataKey="newUniqueCustomers"
-                        name="Khách duy nhất mới"
+                        dataKey="stayedGuestsCount"
+                        name="Khách trả phòng xong"
                         fill="#1E4752"
                         radius={[4, 4, 0, 0]}
                         maxBarSize={22}
@@ -227,8 +232,8 @@ export function CompletedCustomersChartCard({
                       />
                       <Line
                         type="monotone"
-                        dataKey="cumulativeUniqueCustomers"
-                        name="Lũy kế khách duy nhất"
+                        dataKey="cumulativeStayedGuests"
+                        name="Lũy kế số khách"
                         stroke="#E8A700"
                         strokeWidth={2.5}
                         dot={false}
@@ -239,15 +244,15 @@ export function CompletedCustomersChartCard({
 
                 {chartMode === 'PATTERN_DOUGHNUT' && (
                   <div className="relative h-full w-full flex items-center justify-center">
-                    {(data?.totalUniqueCustomers ?? 0) > 0 ? (
+                    {(data?.totalStayedGuests ?? 0) > 0 ? (
                       <>
                         <Doughnut data={doughnutData} options={doughnutOptions} />
                         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-12">
                           <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            Tổng khách duy nhất
+                            Tổng số khách
                           </span>
                           <span className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
-                            {data?.totalUniqueCustomers ?? 0}
+                            {data?.totalStayedGuests ?? 0}
                           </span>
                         </div>
                       </>
@@ -278,8 +283,8 @@ export function CompletedCustomersChartCard({
                       <RechartsTooltip />
                       <RechartsLegend wrapperStyle={{ fontSize: 11 }} />
                       <Bar
-                        dataKey="uniqueCustomersCount"
-                        name="Khách duy nhất đã ở"
+                        dataKey="stayedGuestsCount"
+                        name="Số khách đã ở"
                         fill="#1E4752"
                         radius={[0, 4, 4, 0]}
                         barSize={14}
@@ -321,8 +326,8 @@ export function CompletedCustomersChartCard({
                             <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
                             <RechartsTooltip />
                             <Bar
-                              dataKey="uniqueCustomersCount"
-                              name="Khách duy nhất"
+                              dataKey="stayedGuestsCount"
+                              name="Số khách đã ở"
                               fill="#1E4752"
                               radius={[4, 4, 0, 0]}
                             />
@@ -339,8 +344,8 @@ export function CompletedCustomersChartCard({
                           <RechartsTooltip />
                           <Area
                             type="monotone"
-                            dataKey="cumulativeUniqueCustomers"
-                            name="Lũy kế khách hoàn tất"
+                            dataKey="cumulativeStayedGuests"
+                            name="Lũy kế số khách"
                             stroke="#1E4752"
                             fill="rgba(30, 71, 82, 0.18)"
                             strokeWidth={2}
@@ -358,10 +363,10 @@ export function CompletedCustomersChartCard({
               <div className="grid grid-cols-3 gap-2">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5">
                   <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                    Đặt 1 phòng (= 1)
+                    Đặt 1 phòng
                   </span>
                   <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    {data?.singleRoomCustomersCount ?? 0} khách
+                    {guestsOf('SINGLE_ROOM')} khách
                   </span>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5">
@@ -369,15 +374,15 @@ export function CompletedCustomersChartCard({
                     Nhiều phòng cùng loại
                   </span>
                   <span className="text-sm font-bold text-sky-700 dark:text-sky-300">
-                    {data?.multiRoomSameTypeCustomersCount ?? 0} khách
+                    {guestsOf('MULTI_ROOM_SAME_TYPE')} khách
                   </span>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5">
                   <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                    3–4 loại phòng / lặp lại
+                    Nhiều loại phòng / nhiều đơn
                   </span>
                   <span className="text-sm font-bold text-amber-700 dark:text-amber-300">
-                    {data?.multiTypeOrRepeatCustomersCount ?? 0} khách
+                    {guestsOf('MULTI_TYPE_OR_REPEAT')} khách
                   </span>
                 </div>
               </div>
@@ -385,11 +390,17 @@ export function CompletedCustomersChartCard({
               <div className="rounded-xl bg-brand-600 text-white px-4 py-3 flex items-center justify-between gap-2">
                 <div>
                   <p className="text-[11px] text-white/80">
-                    Tổng khách hàng duy nhất hoàn tất lưu trú ({data?.totalCompletedInvoices ?? 0}{' '}
-                    đơn • {data?.totalCompletedRooms ?? 0} phòng)
+                    Tổng khách hoàn tất lưu trú ({data?.totalCompletedInvoices ?? 0} đơn •{' '}
+                    {data?.totalCompletedRooms ?? 0} phòng • {data?.totalUniqueCustomers ?? 0} tài
+                    khoản đặt)
                   </p>
                   <p className="text-lg font-extrabold text-[#F5C451]">
-                    {data?.totalUniqueCustomers ?? 0} khách hàng duy nhất
+                    {data?.totalStayedGuests ?? 0} khách
+                    {(data?.totalBookedGuests ?? 0) !== (data?.totalStayedGuests ?? 0) && (
+                      <span className="ml-1.5 text-[11px] font-medium text-white/80">
+                        (đã đặt {data?.totalBookedGuests ?? 0})
+                      </span>
+                    )}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -411,10 +422,10 @@ export function CompletedCustomersChartCard({
                   <table className="w-full text-left text-xs tabular-nums">
                     <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-semibold sticky top-0">
                       <tr>
-                        <th className="px-3 py-2">Khách hàng</th>
+                        <th className="px-3 py-2">Người đặt</th>
                         <th className="px-3 py-2 text-center">Đơn / Phòng</th>
                         <th className="px-3 py-2">Check-out</th>
-                        <th className="px-3 py-2 text-right">Tính</th>
+                        <th className="px-3 py-2 text-right">Khách ở / đặt</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -439,7 +450,7 @@ export function CompletedCustomersChartCard({
                           </td>
                           <td className="px-3 py-2 text-right">
                             <Badge variant="success" size="sm">
-                              +1 khách
+                              {c.stayedGuestsCount}/{c.bookedGuestsCount} khách
                             </Badge>
                           </td>
                         </tr>

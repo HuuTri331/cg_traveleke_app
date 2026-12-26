@@ -25,6 +25,7 @@ import {
   Lock,
   ChevronDown,
 } from 'lucide-react';
+import { describeCapacity, maxGuestsOf } from '@/utils/room-capacity';
 
 export interface RoomTableProps {
   rooms: Room[];
@@ -312,8 +313,10 @@ export function RoomTable({
                     <td className="px-4 sm:px-5 py-3.5 tabular-nums">
                       <div className="flex items-center gap-1 text-xs text-slate-700 dark:text-slate-300">
                         <Users className="h-3.5 w-3.5 text-slate-400" />
-                        <span>{room.maxAdults} NL</span>
-                        {room.maxChildren > 0 && <span>· {room.maxChildren} TE</span>}
+                        <span title={describeCapacity(room)}>
+                          {maxGuestsOf(room)} người · {room.maxAdults} NL
+                          {room.maxChildren > 0 && ` · ${room.maxChildren} TE`}
+                        </span>
                       </div>
                     </td>
 

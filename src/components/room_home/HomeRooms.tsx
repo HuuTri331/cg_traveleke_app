@@ -14,11 +14,11 @@ import {
   Maximize2,
   Star,
   User,
-  Users,
-} from 'lucide-react';
+  } from 'lucide-react';
 
 import { homeRoomApi } from '@/services/api/home-room.api';
 import { Room, RoomSearchParams } from '@/types/room';
+import { describeCapacity, maxGuestsOf } from '@/utils/room-capacity';
 
 interface HomeRoomsProps {
   hotelId?: string;
@@ -180,6 +180,7 @@ export default function HomeRooms({ hotelId }: HomeRoomsProps) {
       bedType: room.bedType || 'Tiêu chuẩn',
       maxAdults: room.maxAdults || 2,
       maxChildren: room.maxChildren ?? 0,
+      maxGuests: maxGuestsOf(room),
       availableRooms: room.availableRooms || 1,
       checkInTime: '14:00:00',
       checkOutTime: '12:00:00',
@@ -450,14 +451,8 @@ export default function HomeRooms({ hotelId }: HomeRoomsProps) {
                             </span>
                             <span className="inline-flex items-center gap-1 rounded-lg border border-[#1E4752]/12 bg-[#1E4752]/[0.04] px-2.5 py-1 font-medium">
                               <User className="h-3.5 w-3.5 text-[#1E4752]/75" />
-                              <span>{room.maxAdults} người lớn</span>
+                              <span>{describeCapacity(room)}</span>
                             </span>
-                            {Number(room.maxChildren) > 0 && (
-                              <span className="inline-flex items-center gap-1 rounded-lg border border-[#1E4752]/12 bg-[#1E4752]/[0.04] px-2.5 py-1 font-medium">
-                                <Users className="h-3.5 w-3.5 text-[#1E4752]/75" />
-                                <span>{room.maxChildren} trẻ em</span>
-                              </span>
-                            )}
                           </div>
 
                           <p className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-[#1E4752]">

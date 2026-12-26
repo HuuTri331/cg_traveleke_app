@@ -47,7 +47,7 @@ export default function ProfilePage() {
     <div className="space-y-6 pb-10">
       <Breadcrumb
         pageTitle="Hồ Sơ Tài Khoản & Hiệu Suất Cá Nhân"
-        description="Quản lý thông tin liên hệ, bảo mật tài khoản và theo dõi thống kê hiệu suất — năng lượng làm việc riêng của bạn trong tháng hiện tại và tháng trước."
+        description="Quản lý thông tin liên hệ, bảo mật tài khoản và theo dõi điểm hiệu suất làm việc riêng của bạn trong tháng hiện tại và tháng trước."
         items={[{ label: 'Tài khoản nội bộ' }, { label: 'Hồ sơ & hiệu suất cá nhân' }]}
       />
 
